@@ -37,6 +37,12 @@ var directorStyleTerms = map[string]string{
 	"realistic":  "photorealistic live-action photograph, natural lighting, 35mm lens, true-to-life skin and fabric textures",
 }
 
+// DirectorStyles lists the style ids in the order the style picker shows them.
+var DirectorStyles = []string{"cinematic", "anime", "3d", "watercolor", "clay", "realistic"}
+
+// DirectorStyleTerm is the art-style wording prompts use for a style id ("" when unknown).
+func DirectorStyleTerm(style string) string { return directorStyleTerms[style] }
+
 const directorPromptLimit = 2400
 
 // Matches the Director cast limit and stays within Seedream's multi-reference input.

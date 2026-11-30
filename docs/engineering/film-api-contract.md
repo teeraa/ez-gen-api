@@ -25,7 +25,7 @@ Status: DRAFT (2026-11-12). Code written without a local Go toolchain: `go build
   Seedance rejects realistic face references. `prepared` in responses says the element is usable.
 - **Episode** = a `director_projects` row of a film series; its film document (shots + video
   state) lives in `film_episodes`. `revision` advances on client writes only.
-- **Shot**: `seconds` 4–15, `transition` `cut` | `continue` (first shot must be `cut`),
+- **Shot**: `seconds` 4–15, `transition` `cut` (opens a scene) | `angle` (new camera angle in the same scene, its own clip built from the references) | `continue` (starts on the previous clip's last frame); the first shot is always `cut` (`angle` there is stored as `cut`),
   ≤4 characters, ≤1 location, ≤3 props, `action` ≤2000, `camera` ≤300, `audio` ≤600,
   ≤6 dialogue lines (speaker must be a character of the shot, line ≤300, delivery ≤120),
   ≤40 shots, total ≤600 s.

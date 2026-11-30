@@ -489,7 +489,7 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 			// (that made lips drift without telling anyone): fail, refunded, and say what to change.
 			msg := "บริการวิดีโอไม่รับเสียงอ้างอิงของตัวละครในช็อตนี้ (ไม่ได้สร้างวิดีโอและคืนแต้มแล้ว) กรุณาลองใหม่"
 			if task.Mode == "continue" {
-				msg = "บริการวิดีโอไม่รับเสียงอ้างอิงคู่กับช็อตแบบต่อเนื่อง (ไม่ได้สร้างวิดีโอและคืนแต้มแล้ว) กรุณาเปลี่ยนช็อตนี้เป็น \"เริ่มฉากใหม่\" หรือเลือกเสียงแบบพากย์ทับเอง"
+				msg = "บริการวิดีโอไม่รับเสียงอ้างอิงคู่กับช็อตแบบต่อเนื่อง (ไม่ได้สร้างวิดีโอและคืนแต้มแล้ว) กรุณาเปลี่ยนช็อตนี้เป็น \"เปลี่ยนมุมกล้อง (ฉากเดิม)\" หรือ \"เริ่มฉากใหม่\" แล้วลองใหม่"
 			}
 			return f.videoFail(c, j, in, true, "AUDIO_REFERENCE_REFUSED", msg, fmt.Errorf("film audio reference refused native=%t mode=%s http=%d code=%s param=%s: %w", in.Native, task.Mode, diag.HTTPStatus, diag.ProviderCode, diag.Param, e))
 		}

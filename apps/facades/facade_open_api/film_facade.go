@@ -258,6 +258,24 @@ type filmDraft struct {
 	Native bool `json:"native,omitempty"`
 }
 
+// filmDraftAllowed: a draft can only be finalized at 1080p, so a 720p series makes its clips at
+// 720p directly instead (a draft would end as a 1080p clip it did not ask for).
+func filmDraftAllowed(resolution string) bool { return resolution == "1080p" }
+
+// filmFinalResolution is the resolution a draft is finalized at.
+func filmFinalResolution(m modelark.ModelConfig) string {
+	return directorVideoResolution("1080p", m)
+}
+
+// filmHashTransition: a new scene and a new angle are made the same way (from the references), so
+// moving a shot between them keeps its clip; only "continue" starts from another clip's frame.
+func filmHashTransition(t string) string {
+	if t == "angle" {
+		return "cut"
+	}
+	return t
+}
+
 // filmSourceChanged reports whether a continuation clip started on a frame that is no longer the
 // previous shot's last frame (the previous shot was regenerated, removed or reordered).
 func filmSourceChanged(shots []filmShot, i int) bool {
@@ -335,7 +353,7 @@ func filmShotHash(sh *filmShot, elements map[string]*models.FilmElement, style s
 		Audio, Style               string
 		Dialogue                   []filmLine
 		Refs                       []ref
-	}{sh.Seconds, sh.Transition, sh.Action, sh.Camera, sh.Audio, style, sh.Dialogue, refs})
+	}{sh.Seconds, filmHashTransition(sh.Transition), sh.Action, sh.Camera, sh.Audio, style, sh.Dialogue, refs})
 	// Shots without blocking or cuts keep the hash they had before those fields existed.
 	if sh.Blocking != "" {
 		base = storyHash(struct{ Base, Blocking string }{base, sh.Blocking})
@@ -756,7 +774,7 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 		return dto.FilmEpisode{}, e
 	}
 	filmed := filmFilmed(s.Style)
-	out := dto.FilmEpisode{ProjectID: p.ID.String(), SeriesID: s.ID.String(), EpisodeNumber: p.EpisodeNumber, EpisodeTitle: p.EpisodeTitle, Revision: ep.Revision, Style: s.Style, AspectRatio: s.AspectRatio, Resolution: s.Resolution, Filmed: filmed, Shots: []dto.FilmShot{}, Elements: []dto.FilmElement{}, VideoModels: filmVideoModels(f.options.DraftPoints > 0), ImagePoints: f.options.ImagePoints, VideoPointsPer5s: f.options.VideoPoints, DraftPointsPer5s: f.options.DraftPoints, Balance: balance, PlanPoints: f.options.PlanPoints, PlanAvailable: f.options.Analyzer != nil && f.options.AnalysisModel != "", TargetSeconds: d.TargetSeconds, Messages: []dto.FilmMessage{}}
+	out := dto.FilmEpisode{ProjectID: p.ID.String(), SeriesID: s.ID.String(), EpisodeNumber: p.EpisodeNumber, EpisodeTitle: p.EpisodeTitle, Revision: ep.Revision, Style: s.Style, AspectRatio: s.AspectRatio, Resolution: s.Resolution, Filmed: filmed, Shots: []dto.FilmShot{}, Elements: []dto.FilmElement{}, VideoModels: filmVideoModels(f.options.DraftPoints > 0 && filmDraftAllowed(s.Resolution)), ImagePoints: f.options.ImagePoints, VideoPointsPer5s: f.options.VideoPoints, DraftPointsPer5s: f.options.DraftPoints, Balance: balance, PlanPoints: f.options.PlanPoints, PlanAvailable: f.options.Analyzer != nil && f.options.AnalysisModel != "", TargetSeconds: d.TargetSeconds, Messages: []dto.FilmMessage{}}
 	if d.Story != nil {
 		out.Story = &dto.FilmStory{Title: d.Story.Title, Logline: d.Story.Logline, Synopsis: d.Story.Synopsis, Theme: d.Story.Theme}
 	}
@@ -910,7 +928,11 @@ func filmValidateShots(in []req.FilmShotRequest, current []filmShot, elements ma
 		if sh.Transition == "" {
 			sh.Transition = "cut"
 		}
-		if (sh.Transition != "cut" && sh.Transition != "continue") || (i == 0 && sh.Transition == "continue") {
+		// "angle" is a new camera angle inside the same scene: its own clip, built from the references.
+		if i == 0 && sh.Transition == "angle" {
+			sh.Transition = "cut"
+		}
+		if (sh.Transition != "cut" && sh.Transition != "angle" && sh.Transition != "continue") || (i == 0 && sh.Transition == "continue") {
 			return nil, directorInvalid("shots.transition")
 		}
 		if len(sh.CharacterIDs) > filmMaxCharacters || len(sh.PropIDs) > filmMaxProps {
@@ -1102,6 +1124,9 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 		}
 		filmed := filmFilmed(s.Style)
 		byID := filmElementMap(elements)
+		if in.Draft && !filmDraftAllowed(s.Resolution) {
+			return nil, &DirectorError{Status: 422, Code: "DRAFT_NOT_SUPPORTED", Message: "draft ใช้ได้เฉพาะเรื่องที่ตั้งความละเอียด 1080p เพราะ draft ทำเป็นตัวเต็มได้แค่ 1080p"}
+		}
 		if in.Finalize {
 			// The provider inherits prompt, frames, ratio and duration from the draft, so element and
 			// dependency checks already passed when the draft was made.
@@ -1109,7 +1134,9 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 			if !ok || draft.Provider != model.ProviderModelID || !filmDraftDubbable(draft, sh, byID) {
 				return nil, &DirectorError{Status: 409, Code: "DRAFT_NOT_AVAILABLE", Message: "ไม่มี draft ล่าสุดของช็อตนี้ให้ทำเป็นตัวเต็ม กรุณาสร้าง draft ใหม่"}
 			}
-			snap := filmVideoJob{ShotID: sh.ID, Hash: draft.Hash, ModelID: draft.ModelID, ProviderModel: draft.Provider, Ratio: s.AspectRatio, Resolution: directorVideoResolution(s.Resolution, model), Seconds: sh.Seconds, Filmed: filmed, Transition: sh.Transition, DraftTaskID: draft.TaskID, Audio: !draft.Silent, QueuedAt: time.Now().UTC(), Voices: f.filmDubLines(sh, byID), Lines: draft.Lines}
+			// A draft is always finalized at 1080p (the provider's draft480p → final1080p refinement, as in
+			// Director), whatever the series resolution; models that top out at 720p stay at 720p.
+			snap := filmVideoJob{ShotID: sh.ID, Hash: draft.Hash, ModelID: draft.ModelID, ProviderModel: draft.Provider, Ratio: s.AspectRatio, Resolution: filmFinalResolution(model), Seconds: sh.Seconds, Filmed: filmed, Transition: sh.Transition, DraftTaskID: draft.TaskID, Audio: !draft.Silent, QueuedAt: time.Now().UTC(), Voices: f.filmDubLines(sh, byID), Lines: draft.Lines}
 			if draft.Native {
 				// The draft's own speech is the dialogue: nothing is dubbed or charged for voices.
 				snap.Native, snap.Voices, snap.Lines, snap.Audio = true, nil, nil, true
@@ -1210,7 +1237,7 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 		}
 		if in.Speech == "native" && len(dub) > 0 && !snap.Native {
 			// Never fall back to another speech method silently.
-			return nil, &DirectorError{Status: 409, Code: "NATIVE_SPEECH_UNAVAILABLE", Message: "ระบบยังไม่เปิดโหมดเสียงในตัว กรุณาเลือกเสียงแบบพากย์ทับ"}
+			return nil, &DirectorError{Status: 409, Code: "NATIVE_SPEECH_UNAVAILABLE", Message: "ระบบยังไม่เปิดโหมดเสียงในตัว ยังสร้างช็อตที่มีบทพูดไม่ได้"}
 		}
 		for _, p := range []string{snap.ReferencePrompt, snap.ContinuePrompt} {
 			if p != "" && filmValidatePrompt(p) != nil {

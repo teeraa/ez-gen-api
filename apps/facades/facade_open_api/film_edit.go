@@ -50,11 +50,12 @@ func filmPosLabel(scene, shot int) string {
 	return fmt.Sprintf("ฉาก %d · ช็อต %d", scene, shot)
 }
 
-// filmScenes groups shot indexes into scenes: a scene starts at the first shot and at every cut.
+// filmScenes groups shot indexes into scenes: a scene starts at the first shot and at every cut;
+// "angle" and "continue" shots stay in the scene.
 func filmScenes(shots []filmShot) [][]int {
 	out := [][]int{}
 	for i := range shots {
-		if i == 0 || shots[i].Transition != "continue" {
+		if i == 0 || shots[i].Transition == "cut" {
 			out = append(out, []int{i})
 		} else {
 			out[len(out)-1] = append(out[len(out)-1], i)
@@ -113,13 +114,24 @@ func filmThaiDigits(s string) string {
 	}, s)
 }
 
+// filmWholePattern finds a message that targets the whole episode instead of positions: "ทุกฉาก",
+// "ทุกช็อต", "ทั้งเรื่อง", "every shot", "the whole film", or a new total length ("เพิ่มความยาวเป็น
+// 1 นาที"). Paid clips stay safe: an edit that outdates them still waits for a confirmation card.
+var filmWholePattern = regexp.MustCompile(`(?i)ทุก\s*(?:ฉาก|ซีน|ช็อต|ช็อท|ชอต|ชอท)|ทั้ง\s*(?:เรื่อง|ตอน|หมด|คลิป|วิดีโอ|หนัง)|\b(?:all|every|each)\s+(?:the\s+)?(?:scenes?|shots?)\b|\b(?:whole|entire)\s+(?:film|episode|video|movie|story|trailer)\b|(?:ความยาว|ยาว|length|long).{0,30}?[0-9๐-๙]+\s*(?:นาที|วินาที|minutes?|mins?|seconds?|secs?)`)
+
+// filmWholeEpisode tells whether a message edits the whole episode.
+func filmWholeEpisode(prompt string) bool { return filmWholePattern.MatchString(prompt) }
+
 // filmPromptCheck checks the positions a message names against the episode. It returns "" when
 // the message (with the timeline target) says where to edit and every named position exists, or
 // the question to ask back.
 func filmPromptCheck(prompt string, scenes [][]int, target *filmPos) string {
 	mentions := filmPositionMentions(prompt)
 	if len(mentions) == 0 && target == nil {
-		return "ต้องการแก้ตรงไหนครับ? ระบุเป็น “ฉาก N” หรือ “ฉาก N · ช็อต M” ในข้อความ (เช่น “ฉาก 2 · ช็อต 1 ให้กล้องซูมเข้า”) หรือเลือกฉาก/ช็อตใน timeline ก่อนส่ง · ยังไม่คิดแต้ม"
+		if filmWholeEpisode(prompt) {
+			return ""
+		}
+		return "ต้องการแก้ตรงไหนครับ? ระบุเป็น “ฉาก N” หรือ “ฉาก N · ช็อต M” ในข้อความ (เช่น “ฉาก 2 · ช็อต 1 ให้กล้องซูมเข้า”) เลือกฉาก/ช็อตใน timeline หรือพิมพ์ “ทุกฉาก” / “ทั้งเรื่อง” เพื่อแก้ทั้งตอน · ยังไม่คิดแต้ม"
 	}
 	current := 0
 	if target != nil {
@@ -305,6 +317,10 @@ func filmResolveOps(ops []filmPlanOp, d *filmDocument, resolve func(kind, name s
 	}
 	newShot := func(p filmPlanShot) *req.FilmShotRequest {
 		r := filmResolveShot(p, "", false, resolve)
+		if p.Transition == "continue" {
+			// Whether it can continue is decided where its neighbours are known.
+			r.Transition = "continue"
+		}
 		filmClampSeconds(&r)
 		return &r
 	}
@@ -501,12 +517,18 @@ func filmApplyOps(cur []filmShot, ops []filmEditOp) ([]req.FilmShotRequest, erro
 	shots := make([]req.FilmShotRequest, len(out))
 	for i := range out {
 		r := out[i].r
+		// What the shot asks for: its stored transition, or the one an edit or a new shot gave it.
+		want := out[i].was
+		if out[i].fresh || want == "" {
+			want = r.Transition
+		}
 		r.Transition = "cut"
 		if i > 0 && out[i-1].scene == out[i].scene {
-			r.Transition = "continue"
-			// A shot cannot continue from a frame in another place (untouched shots keep theirs).
-			if (out[i].fresh || out[i].was != "continue" || out[i-1].fresh) && r.LocationID != out[i-1].r.LocationID {
-				r.Transition = "cut"
+			// Inside a scene a shot is a new camera angle (its own clip) unless it continues the
+			// previous clip; it cannot continue from a frame in another place.
+			r.Transition = "angle"
+			if want == "continue" && (!out[i].fresh && !out[i-1].fresh || r.LocationID == out[i-1].r.LocationID) {
+				r.Transition = "continue"
 			}
 		}
 		shots[i] = r
@@ -656,16 +678,22 @@ func filmOpsPrompt(in *filmPlanJob) string {
 	if in.Target != "" {
 		fmt.Fprintf(&b, "The user selected %s in the timeline: change only that unless the request names other positions.\n", in.Target)
 	}
+	total := 0
+	for _, sh := range in.Shots {
+		total += sh.Seconds
+	}
+	fmt.Fprintf(&b, "The episode is now %d seconds long in %d shots.\n", total, len(in.Shots))
+	b.WriteString("Whole-episode requests are allowed: when the user says every scene or shot (ทุกฉาก, ทุกช็อต), the whole film (ทั้งเรื่อง, ทั้งตอน), or a new total length, edit every shot the request needs and name each one in the reply. For a new total length, lengthen shots (within the allowed seconds) and add shots or scenes that continue the story until the total matches; never pad with repeated shots. If the latest message only answers your earlier question (for example \"ทุกฉากและทุกช็อต\"), apply it to the user's previous request in the conversation.\n")
 	b.WriteString(`Task: answer with the smallest list of operations that does what the user asks. Never return the whole shot list. Operations:
 - {"op":"edit","scene":N,"shot":M,"data":{...}} changes that shot. data holds ONLY the fields you change (for example just "camera" and "action", or just "dialogue"); fields you leave out stay as they are. Keep its seconds unless asked.
 - {"op":"delete","scene":N,"shot":M} removes a shot; {"op":"delete","scene":N} removes the whole scene.
-- {"op":"add","scene":N,"shot":M,"data":SHOT} inserts a new shot that becomes ฉาก N · ช็อต M of that scene (it goes in front of the current shot M; M = the scene's shot count + 1 adds it at the end of the scene). Several adds with the same scene and shot are inserted in order.
+- {"op":"add","scene":N,"shot":M,"data":SHOT} inserts a new shot that becomes ฉาก N · ช็อต M of that scene (it goes in front of the current shot M; M = the scene's shot count + 1 adds it at the end of the scene). Several adds with the same scene and shot are inserted in order. A shot added inside a scene is a new camera angle with its own clip; set "transition":"continue" in its data only if it must continue the previous clip's motion without a cut.
 - {"op":"add","scene":N,"newScene":true,"data":SHOT} inserts a new scene in front of the current scene N (N = scene count + 1 adds it at the end); more adds with the same scene and newScene continue that new scene in order.
 - {"op":"voice","character":"name","voice":"preset id"} gives a character another preset voice (the server re-dubs its clips).
-If the request is ambiguous (you cannot tell which position, what to change, or it would rewrite the whole film without naming scenes), do not guess: return "question" (Thai, one short question) and an empty "ops".
+If the request is ambiguous (you cannot tell which position or what to change), do not guess: return "question" (Thai, one short question) and an empty "ops".
 `)
 	b.WriteString(filmPlanRulesText(in.Filmed) + "\n" + filmSkillsText(in.Skills))
-	shotJSON := `{"seconds":5,"characters":["names"],"location":"name","props":["names"],"blocking":"English","action":"English","camera":"English","cuts":[{"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
+	shotJSON := `{"transition":"angle","seconds":5,"characters":["names"],"location":"name","props":["names"],"blocking":"English","action":"English","camera":"English","cuts":[{"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
 	b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences naming every position you changed as ฉาก N · ช็อต M","question":"","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","voice":"preset id, characters only"}],"ops":[{"op":"edit","scene":1,"shot":1,"data":{"camera":"English"}},{"op":"add","scene":1,"shot":2,"data":` + shotJSON + `}]}` + "\n")
 	fmt.Fprintf(&b, "Current episode data: %s\n", ctx)
 	fmt.Fprintf(&b, "User request: %s\n", in.Prompt)

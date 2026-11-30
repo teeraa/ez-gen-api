@@ -273,7 +273,16 @@ func filmPerformance(b *filmBrief, w *strings.Builder) {
 	if b.Filmed {
 		w.WriteString(filmFilmedAvoid + "\n")
 	}
-	w.WriteString("Single continuous shot, no scene cuts, no text overlays, no subtitles, no watermarks.")
+	w.WriteString(filmClipEnd(sh))
+}
+
+// filmClipEnd closes a video prompt. A multi-shot clip must not end on "single continuous shot":
+// the model obeys the last instruction and renders the whole sequence as one take.
+func filmClipEnd(sh *filmShot) string {
+	if len(sh.Cuts) > 1 {
+		return fmt.Sprintf("Edited as %d separate shots with a hard cut between each, exactly as the numbered MULTI-SHOT SEQUENCE: every shot changes framing (shot size and angle); never one continuous take. No text overlays, no subtitles, no watermarks.", len(sh.Cuts))
+	}
+	return "Single continuous shot, no scene cuts, no text overlays, no subtitles, no watermarks."
 }
 
 // filmReferencePrompt builds a reference-to-video prompt: every reference image is labelled with
@@ -312,7 +321,11 @@ func filmReferencePrompt(b *filmBrief) string {
 // given as text only: the provider cannot mix first-frame and reference images.
 func filmContinuePrompt(b *filmBrief) string {
 	var w strings.Builder
-	w.WriteString("Image 1 is the exact first frame of this clip and the final frame of the previous shot: start on it unchanged and continue its motion naturally, without a jump, reset or new establishing shot. Keep the camera's existing direction and speed constant from the first frame (no ease-in, no stop, no new camera move), unless the camera line below says static.\n")
+	if len(b.Shot.Cuts) > 1 {
+		w.WriteString("Image 1 is the exact first frame of this clip and the final frame of the previous shot: the first shot of the sequence below starts on it unchanged and continues its motion; after that, hard-cut to each next shot as written.\n")
+	} else {
+		w.WriteString("Image 1 is the exact first frame of this clip and the final frame of the previous shot: start on it unchanged and continue its motion naturally, without a jump, reset or new establishing shot. Keep the camera's existing direction and speed constant from the first frame (no ease-in, no stop, no new camera move), unless the camera line below says static.\n")
+	}
 	w.WriteString(filmShotLead(b))
 	w.WriteString(filmBlockingLines(b))
 	w.WriteString(filmStyleLine(b) + "\n")

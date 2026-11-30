@@ -49,6 +49,11 @@ func TestFilmPromptCheckAsksWithoutPosition(t *testing.T) {
 		{"Scene 1 shot 2: slower", nil},
 		{"ให้เศร้าขึ้น", &filmPos{1, 2}},
 		{"ช็อต 1 ให้มืดลง", &filmPos{2, 0}},
+		{"ทำให้ทั้งเรื่องเศร้าขึ้น", nil},
+		{"ทุกฉากและทุกช็อต", nil},
+		{"เพิ่มความยาวตัวอย่างนี้เป็น 1 นาที", nil},
+		{"make every shot darker", nil},
+		{"extend the whole film", nil},
 	}
 	for _, c := range ok {
 		if q := filmPromptCheck(c.prompt, scenes, c.target); q != "" {
@@ -63,7 +68,7 @@ func TestFilmPromptCheckAsksWithoutPosition(t *testing.T) {
 	if q := filmPromptCheck("ช็อต 2 ของฉาก 2 ให้ช้าลง", scenes, &filmPos{1, 0}); q != "" {
 		t.Fatalf("shot-then-scene order must pass, asked %q", q)
 	}
-	ask := []string{"ทำให้ทั้งเรื่องเศร้าขึ้น", "ฉาก 4 ให้ฝนตก", "ฉาก 1 · ช็อต 5", "ช็อต 2 ให้ช้าลง", "ฉาก 99999999999999999999", "take a screenshot 9", "ช็อต 4 ของฉาก 2"}
+	ask := []string{"ทำให้เศร้าขึ้น", "make it longer", "ฉาก 4 ให้ฝนตก", "ฉาก 1 · ช็อต 5", "ช็อต 2 ให้ช้าลง", "ฉาก 99999999999999999999", "take a screenshot 9", "ช็อต 4 ของฉาก 2"}
 	for _, p := range ask {
 		if q := filmPromptCheck(p, scenes, nil); q == "" || !strings.Contains(q, "ไม่คิดแต้ม") {
 			t.Fatalf("%q should ask back, got %q", p, q)
@@ -108,7 +113,7 @@ func TestFilmResolveAndApplyOps(t *testing.T) {
 	for _, s := range shots {
 		got = append(got, s.Action+"/"+s.Transition)
 	}
-	want := "a1/cut,edited/continue,tail of scene 1/continue,a4/cut,new scene A/cut,new scene B/continue"
+	want := "a1/cut,edited/continue,tail of scene 1/angle,a4/cut,new scene A/cut,new scene B/angle"
 	if strings.Join(got, ",") != want {
 		t.Fatalf("applied:\n got %s\nwant %s", strings.Join(got, ","), want)
 	}
@@ -119,10 +124,10 @@ func TestFilmResolveAndApplyOps(t *testing.T) {
 		t.Fatalf("result must validate: %v", err)
 	}
 
-	// Insert in front of a scene's first shot: the new shot opens the scene, the old one continues.
+	// Insert in front of a scene's first shot: the new shot opens the scene, the old one becomes a new angle.
 	ops, _ = filmResolveOps([]filmPlanOp{{Op: "add", Scene: 2, Shot: 1, Data: shot("opener")}}, &d, resolve, els)
 	shots, _ = filmApplyOps(d.Shots, ops)
-	if shots[2].Action != "opener" || shots[2].Transition != "cut" || shots[3].ID != "s3" || shots[3].Transition != "continue" {
+	if shots[2].Action != "opener" || shots[2].Transition != "cut" || shots[3].ID != "s3" || shots[3].Transition != "angle" {
 		t.Fatalf("lead insert: %+v", shots)
 	}
 

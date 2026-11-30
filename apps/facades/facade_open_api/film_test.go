@@ -149,6 +149,11 @@ func TestFilmResolvePlanShot(t *testing.T) {
 	if next := filmResolveShot(p, camp, false, resolve); next.Transition != "continue" {
 		t.Fatalf("same-location continuation must stay continue: %+v", next)
 	}
+	p.Transition = "angle"
+	if angle := filmResolveShot(p, camp, false, resolve); angle.Transition != "angle" {
+		t.Fatalf("a new angle in the same place stays an angle: %+v", angle)
+	}
+	p.Transition = "continue"
 	if moved := filmResolveShot(p, "elsewhere", false, resolve); moved.Transition != "cut" {
 		t.Fatalf("a location change must cut: %+v", moved)
 	}
@@ -221,8 +226,8 @@ func TestFilmPlanShotsKeepsShotsAndGroupsScenes(t *testing.T) {
 	if shots[0].ID != "a" || shots[2].ID != "b" || shots[1].ID != "" {
 		t.Fatalf("kept shots must keep their ids: %+v", shots)
 	}
-	if shots[1].Transition != "continue" || shots[2].Transition != "cut" {
-		t.Fatalf("same scene continues, a new scene cuts: %+v", shots)
+	if shots[1].Transition != "angle" || shots[2].Transition != "cut" {
+		t.Fatalf("a new shot in the same scene is a new angle, a new scene cuts: %+v", shots)
 	}
 	valid, err := filmValidateShots(shots, d.Shots, els, "anime")
 	if err != nil {

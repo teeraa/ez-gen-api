@@ -243,7 +243,7 @@ func (f *FilmFacade) RequestPlan(c context.Context, projectID, user string, in r
 		}
 		scene := 0
 		for i := range d.Shots {
-			if i == 0 || d.Shots[i].Transition != "continue" {
+			if i == 0 || d.Shots[i].Transition == "cut" {
 				scene++
 			}
 			p := filmPlanShotOf(&d.Shots[i], byID)
@@ -286,7 +286,7 @@ const filmPlanRules = `Rules:
 - Write title, logline, synopsis, theme and reply in Thai. Dialogue lines are natural spoken Thai. Everything else (spec, action, camera, audio, delivery) is English.
 - Elements are every recurring character, location and important prop. Each has a short Thai name (used as @name for characters and #name for locations) and a detailed English visual spec: every character has "subject": "human" for a person, "animal" for a real animal (a cat, a dog, a bird...), "creature" for a dragon, robot, monster or other non-human being; a human spec gives age, gender, build, face, hair, outfit with exact colors and materials, and accessories; an animal or creature spec opens with what it is (species and breed, never a person or a costume), then size and build, fur, feather, scale or skin colors and markings, eyes, and any collar or accessory; locations give architecture, layout, time of day, weather and light; props give the exact real-world structure. Never mention an art style or medium in a spec. Reuse existing elements by their exact name; add new ones only when needed. Do not create a prop for anything a character already wears or carries in its spec (such as a character's own sword); create a prop only for an object that is handed over, shown on its own, or shared by several characters.
 - Shots: "action" is beat-by-beat motion in 40-120 English words naming characters by their element names; "camera" states shot size, angle and movement; list every visible character in "characters" (at most 4) and place them clearly; show at most two faces clearly and never stage faces touching; dialogue speakers must be listed in the shot's characters; "audio" lists sound effects, ambience and music mood.
-- Think in scenes. A scene is one continuous moment in one location, usually told in 2-4 shots. Give every shot a "scene" number (1, 2, 3...). Shots after the first in a scene start exactly on the previous shot's last frame; a new angle, time or place starts a new scene. Each shot must add a new story beat; never write two near-identical shots in a row.
+- Think in scenes and shots like a film editor. A scene is one moment in one location, told in 2-5 separate shots; every shot is its own generated clip of 4-8 seconds filmed from ONE camera setup (one shot size and angle: wide establishing, medium, close-up, over-the-shoulder reverse, insert of hands or an object). Give every shot a "scene" number (1, 2, 3...). Every later shot of the same scene has "transition": "angle" (a hard cut to a new camera angle of the same moment, picking the action up where the previous shot left it) or, only when the camera must keep moving through the moment with no cut at all, "transition": "continue" (it starts exactly on the previous shot's last frame with the same camera). Prefer "angle"; never put two shots of the same framing in a row. Each shot must add a new story beat; never write two near-identical shots.
 - Cast: every person or group who acts, fights, speaks or is acted upon on screen is listed in "characters"; never describe an off-screen attacker, opponent or crowd. Inside a scene, everyone visible at the end of a shot is still listed in the next shot unless the action shows them leave. A crowd that must be seen (villagers, an army) is its own character element.
 - Dialogue emotion: every dialogue line gets "emotion", one of: %EMOTIONS%. Choose it from this shot's action, the scene's moment and the words themselves, never from the character alone: the same character whispers comfort in one scene and shouts a battle cry in the next. "delivery" adds the detail in English (pace, breath, volume, who they speak to).
 - Voices: every new character element gets "voice", the id of the preset voice that best fits its gender, age and personality. Presets: %VOICES%.
@@ -294,8 +294,8 @@ const filmPlanRules = `Rules:
 - Action: at most two clear beats per shot that a real stunt performer could do in its seconds; no superhuman leaps or acrobatics.
 ` + filmCameraRules + `
 - Blocking ("blocking" field, English, every shot with characters): for each visible character "@name: frame side (screen-left / screen-right / center, foreground or background), posture (seated at ..., standing by ..., leaning on ...), facing (toward screen-right, toward @other, toward the window)". Inside a scene keep one camera side of the action (180-degree rule): a character who is screen-left stays screen-left in every shot of the scene, also in over-the-shoulder reverses, and nobody changes posture (sits, stands, walks) unless that shot's action shows it; the next shot's blocking starts from where the last one ended. A new scene states the new blocking in full.
-- Multi-shot clips ("cuts"): one generated clip can hold several shots joined by hard cuts. For a trailer, a fight, a chase or a montage, write such shots with "cuts": 3-6 cuts of about 1.5-3 seconds each (the shot's seconds is their total, 6-15), each with its own "camera" (shot size, angle, lens, static or one move) and "action" (ONE clear image or move, its body mechanics, and its sound in <angle brackets>, e.g. <dry steel ring>). Then the shot's own "camera" is a one-line style note and its "action" a one-sentence summary. Cuts of one clip share its location and characters and keep the 180-degree line. Vary the size between neighbouring cuts (wide, close-up, insert) so every cut shows something new; never two cuts of the same framing. A multi-shot clip carries no dialogue.
-- Fights: tell a fight as exchanges cut from several angles, never one long take of two fighters. Each cut is one move at real speed: wind-up, strike, contact or block, reaction, with weight (feet planted, hips turn, recoil, cloth and hair following through). Cut in the middle of a move, never after a held pose. Show the strike, then the reaction from a new angle in the next cut; add inserts of the blade, hands and feet. Never write a held sword-lock, a slow-motion swing, two fighters gliding or sliding toward each other, or a standoff longer than 2 seconds.
+- One camera setup per shot: never pack several angles into one shot, and leave "cuts" as an empty list unless the user explicitly asks for a multi-shot clip. When a moment needs fast cutting (a fight, a chase, a montage, a trailer), write more short shots (4-5 seconds) joined by "transition": "angle".
+- Fights: tell a fight as exchanges cut from several angles, never one long take of two fighters. Each shot is one or two moves at real speed: wind-up, strike, contact or block, reaction, with weight (feet planted, hips turn, recoil, cloth and hair following through). Cut in the middle of a move, never after a held pose. Show the strike, then the reaction from a new angle in the next shot; add insert shots of the blade, hands and feet. Never write a held sword-lock, a slow-motion swing, two fighters gliding or sliding toward each other, or a standoff longer than 2 seconds.
 - Story order: shots and cuts follow story time; a jump back is a flashback only when its action says "flashback". A character who dies, faints, is taken or leaves never speaks or acts in a later shot of the present: last words come before the death, in the same or an earlier shot. Every cut must make sense right after the one before it: the viewer always knows who is where and why.
 - Every attack has its target: in the same cut or the very next one the attacked character is on the side the attacker faces and reacts (blocks, dodges, is hit, falls back). Never cut from a strike or a leap to a target who stands still somewhere else, and never end a fight on an attack with no visible result.
 - Spoken lines must be understood: the speaker's face is seen in a medium close-up or closer, three-quarter, head up, saying the line in a clear, firm voice at normal or strong volume; never whispered, breathy, mumbled, through clenched teeth or with the head bowed. Keep each line short and give it its own single shot.
@@ -316,7 +316,7 @@ const filmCinemaRules = `
 - An over-the-shoulder shot needs the foreground person: list that character in "characters" and say whose shoulder fills the foreground.
 - Coverage: tell a conversation in singles and over-the-shoulder reverses, and add inserts (hands, a screen, an object) between them; avoid one wide shot holding a whole exchange. Wide shots are for openings and isolation beats.
 - Real world, not a render: locations and wardrobe are ordinary, specific and lived-in (t-shirts, hoodies, lanyards, cluttered desks, worn furniture). Avoid generated clichés unless the user asks: exposed brick with Edison bulbs, wet neon streets, glass skyscraper panoramas at sunset, floating holograms or formulas, everyone in tailored suits, symmetrical one-point-perspective rooms, a tiny figure alone in an empty city.
-- Trailers: when the user asks for a trailer or teaser, cut like a theatrical trailer (shots of 1-3 s): build it from multi-shot clips with cuts, give each short line its own single close-up shot, follow three acts (the world and the wound, rising conflict, the fastest climax) and end on a slower beat after the climax.
+- Trailers: when the user asks for a trailer or teaser, cut like a theatrical trailer: many short shots (4-5 s; the user trims them later) joined by "transition": "angle" inside each scene, each short line in its own single close-up shot, three acts (the world and the wound, rising conflict, the fastest climax) and a slower beat after the climax.
 - Sound: every "audio" names the room tone or ambience of the place (HVAC hum, distant traffic, restaurant murmur) besides any effects.`
 
 // filmPlanRulesText is filmPlanRules with the preset voice list filled in; filmed plans add the
@@ -347,7 +347,7 @@ func filmPlanPrompt(in *filmPlanJob) string {
 	var b strings.Builder
 	b.WriteString("You are a film director and screenwriter. The episode is generated shot by shot by a reference-to-video AI model that receives each element's reference image, so every shot must be self-contained and consistent.\n")
 	fmt.Fprintf(&b, "Visual style: %s. Aspect ratio %s.\n", style, in.Ratio)
-	shotJSON := `{"scene":1,"seconds":5,"characters":["names"],"location":"name","props":["names"],"action":"English","blocking":"English","camera":"English","cuts":[{"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
+	shotJSON := `{"scene":1,"transition":"angle","seconds":5,"characters":["names"],"location":"name","props":["names"],"action":"English","blocking":"English","camera":"English","cuts":[{"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
 	if in.ShotID == "" && len(in.Shots) > 0 {
 		b.WriteString("Task: edit the existing episode following the user's request (add, remove, reorder, split or change shots or scenes). Return the complete new ordered shot list. For every existing shot that stays exactly as it is, return only {\"keep\": its no, \"scene\": n} so its finished video is kept; write a full shot only for new or changed shots. Change only what the request needs. Keep shot seconds unless asked; the total length may change. Only if the user clearly asks to start over, return all new shots. If the user names a total length, the sum of all shot seconds (kept shots included) must equal it exactly: add the seconds up before answering.\n")
 		total := 0
@@ -358,13 +358,13 @@ func filmPlanPrompt(in *filmPlanJob) string {
 		b.WriteString(filmPlanRulesText(in.Filmed) + "\n" + filmSkillsText(in.Skills))
 		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences telling the user what you changed","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"shots":[{"keep":1,"scene":1},` + shotJSON + `]}` + "\n")
 	} else if in.ShotID == "" {
-		fmt.Fprintf(&b, "Task: plan the whole episode from the user's request. Total length must be exactly %d seconds (the sum of all shot seconds), so plan about %d shots of 4-15 seconds each, or fewer, longer multi-shot clips with \"cuts\" when the request is a trailer, a fight or a montage; never pad with long static shots.\n", in.TargetSeconds, filmPlanShotCount(in.TargetSeconds))
+		fmt.Fprintf(&b, "Task: plan the whole episode from the user's request. Total length must be exactly %d seconds (the sum of all shot seconds), so plan about %d shots of 4-8 seconds each (more, shorter shots for a trailer, a fight or a montage), grouped into scenes of 2-5 shots from different camera angles; never pad with long static shots.\n", in.TargetSeconds, filmPlanShotCount(in.TargetSeconds))
 		b.WriteString(filmPlanRulesText(in.Filmed) + "\n" + filmSkillsText(in.Skills))
 		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences telling the user what you made","title":"Thai","logline":"Thai","synopsis":"Thai, <=800 chars","theme":"Thai","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"shots":[` + shotJSON + `]}` + "\n")
 	} else {
 		fmt.Fprintf(&b, "Task: rewrite only shot number %d (1-based) following the user's instruction. Keep its seconds unless asked. Use only existing elements, plus new ones in \"elements\" if the instruction needs them. Keep continuity with the neighboring shots.\n", in.ShotIndex+1)
 		b.WriteString(filmPlanRulesText(in.Filmed) + "\n" + filmSkillsText(in.Skills))
-		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-2 sentences","elements":[],"shot":{"transition":"cut|continue","seconds":5,"characters":["names"],"location":"name","props":["names"],"blocking":"English","action":"English","camera":"English","cuts":[{"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","line":"Thai","emotion":"one listed emotion","delivery":"English"}],"audio":"English"}}` + "\n")
+		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-2 sentences","elements":[],"shot":{"transition":"cut|angle|continue","seconds":5,"characters":["names"],"location":"name","props":["names"],"blocking":"English","action":"English","camera":"English","cuts":[{"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","line":"Thai","emotion":"one listed emotion","delivery":"English"}],"audio":"English"}}` + "\n")
 	}
 	fmt.Fprintf(&b, "Current episode data: %s\n", ctx)
 	fmt.Fprintf(&b, "User request: %s\n", in.Prompt)
@@ -390,7 +390,7 @@ func filmPlanCuts(in []filmPlanCut) []req.FilmCutRequest {
 
 // filmPlanShotCount suggests how many shots fill a target length at about 8 seconds per shot.
 func filmPlanShotCount(target int) int {
-	return min(max((target+4)/8, 3), filmMaxShots)
+	return min(max((target+3)/6, 3), filmMaxShots)
 }
 
 // filmElementName drops the @/# markers the planner sometimes copies from the prompt into names.
@@ -444,6 +444,8 @@ func filmResolveShot(p filmPlanShot, prevLocation string, first bool, resolve fu
 	out.LocationID = resolve("location", p.Location)
 	if !first && p.Transition == "continue" && out.LocationID == prevLocation {
 		out.Transition = "continue"
+	} else if !first && (p.Transition == "angle" || p.Transition == "continue") && (prevLocation == "" || out.LocationID == "" || out.LocationID == prevLocation) {
+		out.Transition = "angle"
 	}
 	out.Action = directorClipRunes(strings.TrimSpace(p.Action), filmActionMax)
 	if out.Action == "" {
@@ -494,15 +496,20 @@ func filmPlanShots(plan []filmPlanShot, ids []string, d *filmDocument, resolve f
 			// episode or the plan moved it into a new scene.
 			if first || p.Scene != 0 && p.Scene != prevScene {
 				r.Transition = "cut"
+			} else if p.Scene != 0 && r.Transition == "cut" {
+				r.Transition = "angle"
 			}
 			shots = append(shots, r)
 			prevLocation, prevScene, prevBlocking = r.LocationID, p.Scene, r.Blocking
 			continue
 		}
 		if p.Scene != 0 {
-			p.Transition = "cut"
-			if p.Scene == prevScene {
-				p.Transition = "continue"
+			// Inside a scene every shot is its own clip from a new angle, unless the plan says it
+			// continues the previous clip's motion unbroken.
+			if p.Scene != prevScene {
+				p.Transition = "cut"
+			} else if p.Transition != "continue" {
+				p.Transition = "angle"
 			}
 		}
 		r := filmResolveShot(p, prevLocation, first, resolve)

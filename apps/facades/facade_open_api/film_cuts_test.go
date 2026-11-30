@@ -36,6 +36,11 @@ func TestFilmMultiShotPromptsListEveryCut(t *testing.T) {
 		if strings.Count(p, "Camera locked off for this shot.") != 2 {
 			t.Fatalf("filmed=%t: static cuts are locked one by one", filmed)
 		}
+		for name, q := range map[string]string{"reference": p, "continue": filmContinuePrompt(&filmBrief{Shot: &sh, Cast: []*models.FilmElement{els[hero]}, Location: els[camp], Style: style, Filmed: filmed})} {
+			if strings.Contains(q, "Single continuous shot") || strings.Contains(q, "no scene cuts") || !strings.Contains(q, "Edited as 3 separate shots") {
+				t.Fatalf("filmed=%t %s: a multi-shot clip must not end on a single-take rule: %s", filmed, name, q)
+			}
+		}
 		if filmed && !strings.HasPrefix(p, "MULTI-SHOT SEQUENCE") {
 			t.Fatalf("live action leads with the sequence: %.120s", p)
 		}
