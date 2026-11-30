@@ -8,7 +8,9 @@ type FilmElementRequest struct {
 	Kind           *string `json:"kind,omitempty"`
 	Name           *string `json:"name,omitempty"`
 	Spec           *string `json:"spec,omitempty"`
-	AssetID        *string `json:"assetId,omitempty"`
+	// Subject (characters only): "human", "animal", "creature", or "" to detect it from the spec.
+	Subject *string `json:"subject,omitempty"`
+	AssetID *string `json:"assetId,omitempty"`
 	// Voice (characters only): same shape as the library; omitted on create copies the asset's voice.
 	Voice *CharacterVoiceRequest `json:"voice,omitempty"`
 }

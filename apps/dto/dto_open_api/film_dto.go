@@ -9,11 +9,15 @@ type FilmFailure struct {
 }
 
 type FilmElement struct {
-	ID             string     `json:"id"`
-	SeriesID       string     `json:"seriesId"`
-	Kind           string     `json:"kind"`
-	Name           string     `json:"name"`
-	Spec           string     `json:"spec"`
+	ID       string `json:"id"`
+	SeriesID string `json:"seriesId"`
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	Spec     string `json:"spec"`
+	// Subject (characters only): "human", "animal" or "creature"; "" for locations and props.
+	Subject string `json:"subject"`
+	// SubjectAuto is true when Subject was detected from the spec, not chosen.
+	SubjectAuto    bool       `json:"subjectAuto"`
 	Revision       int        `json:"revision"`
 	ImageStatus    string     `json:"imageStatus"`
 	ImageURL       *string    `json:"imageUrl"`

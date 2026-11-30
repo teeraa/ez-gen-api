@@ -79,6 +79,7 @@ without a configured planner. LLM references that do not resolve are dropped; di
 `continue` is kept only when the location is unchanged; the first shot is always `cut`.
 `FilmEpisode` gains `story`, `messages` (≤80, user/assistant), `plan` (`queued|processing|failed` or null), `targetSeconds`,
 `planPoints`, `planAvailable`; `FilmElement` gains `syntheticUrl` (faceless reference of realistic/cinematic characters).
+`FilmElement` gains `subject` (`human` | `animal` | `creature`; `""` for locations and props) and `subjectAuto` (detected from the spec, not chosen). Create/PATCH accept `subject` for characters (`""` = detect). Only `human` characters get the faceless reference in realistic/cinematic films; animals and creatures are drawn as themselves and their own image is the video reference (migration 048).
 Element images now report `processing` while their job runs.
 
 ## Export (phase 4)

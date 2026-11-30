@@ -215,7 +215,7 @@ func (f *FilmFacade) elementJob(c context.Context, j *models.FilmJob) error {
 		source = state.ImageKey
 	}
 	synthetic := ""
-	if in.Filmed && in.Kind == "character" {
+	if in.Filmed && in.subject() == filmSubjectHuman {
 		u, _, e := f.storage.SignedURL(c, source, time.Hour)
 		if e == nil && f.options.ReferenceCheck != nil {
 			e = f.options.ReferenceCheck(c, u)

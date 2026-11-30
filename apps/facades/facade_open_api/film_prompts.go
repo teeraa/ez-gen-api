@@ -287,6 +287,10 @@ func filmReferencePrompt(b *filmBrief) string {
 	w.WriteString("Reference images:\n")
 	for _, el := range b.Cast {
 		n++
+		if !filmHumanCharacter(el) {
+			fmt.Fprintf(&w, "- Image %d is the %s %s: %s. Same species, body, markings and colors in every frame; appears exactly once. %s\n", n, filmSubjectNoun(filmSubjectOf(el)), filmCharacterName(el), directorTruncate(filmText(b, el.Spec), 600), filmNonHumanCastLine(el))
+			continue
+		}
 		fmt.Fprintf(&w, "- Image %d is the character %s: %s. Same face, body, hair and outfit in every frame; appears exactly once.\n", n, filmCharacterName(el), directorTruncate(filmText(b, el.Spec), 600))
 	}
 	if el := b.Location; el != nil {
@@ -313,6 +317,10 @@ func filmContinuePrompt(b *filmBrief) string {
 	w.WriteString(filmBlockingLines(b))
 	w.WriteString(filmStyleLine(b) + "\n")
 	for _, el := range b.Cast {
+		if !filmHumanCharacter(el) {
+			fmt.Fprintf(&w, "Character %s: %s. Keep the species, markings and colors visible in Image 1. %s\n", filmCharacterName(el), directorTruncate(filmText(b, el.Spec), 600), filmNonHumanCastLine(el))
+			continue
+		}
 		fmt.Fprintf(&w, "Character %s: %s. Keep the identity and outfit visible in Image 1.\n", filmCharacterName(el), directorTruncate(filmText(b, el.Spec), 600))
 	}
 	for _, el := range b.InFrame {
@@ -340,6 +348,9 @@ func filmElementPrompt(in filmElementJob) string {
 	spec := filmText(b, in.Spec)
 	switch in.Kind {
 	case "character":
+		if in.subject() != filmSubjectHuman {
+			return filmNonHumanCharacterPrompt(in, style, spec)
+		}
 		if in.Filmed {
 			return fmt.Sprintf("Art style: %s.\nFull-body costume reference photo of %s: %s.\nOne real person standing relaxed, whole body visible from head to toe, arms slightly away from the body, face clearly visible. Plain light-gray backdrop, soft natural window light from one side, natural skin texture without retouching, real fabric with creases and wear, everyday believable clothing as described. No text, logos or watermarks.", style, in.Name, spec)
 		}

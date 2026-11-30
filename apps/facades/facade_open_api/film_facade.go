@@ -340,6 +340,19 @@ func filmShotHash(sh *filmShot, elements map[string]*models.FilmElement, style s
 	if sh.Blocking != "" {
 		base = storyHash(struct{ Base, Blocking string }{base, sh.Blocking})
 	}
+	// Animal and creature casts change the prompt; people keep the hash they had before subjects.
+	subjects := []string{}
+	for _, id := range sh.CharacterIDs {
+		if el, ok := elements[id]; ok && !filmHumanCharacter(el) {
+			subjects = append(subjects, id+":"+filmSubjectOf(el))
+		}
+	}
+	if len(subjects) > 0 {
+		base = storyHash(struct {
+			Base     string
+			Subjects []string
+		}{base, subjects})
+	}
 	if len(sh.Cuts) > 0 {
 		base = storyHash(struct {
 			Base string
@@ -404,7 +417,7 @@ func filmElementMap(items []models.FilmElement) map[string]*models.FilmElement {
 
 // filmPrepared reports whether an element has the reference image a shot video uses.
 func filmPrepared(el *models.FilmElement, filmed bool) bool {
-	if el.Kind == "character" && filmed {
+	if filmed && filmHumanCharacter(el) {
 		return el.SyntheticKey != nil && *el.SyntheticKey != ""
 	}
 	return el.ImageKey != nil && *el.ImageKey != ""
@@ -412,7 +425,7 @@ func filmPrepared(el *models.FilmElement, filmed bool) bool {
 
 // filmReferenceKey is the stored image sent to the video provider for an element.
 func filmReferenceKey(el *models.FilmElement, filmed bool) string {
-	if el.Kind == "character" && filmed {
+	if filmed && filmHumanCharacter(el) {
 		return filmString(el.SyntheticKey)
 	}
 	return filmString(el.ImageKey)
@@ -451,7 +464,7 @@ func (f *FilmFacade) ListElements(c context.Context, seriesID, user string) (dto
 }
 
 func (f *FilmFacade) presentElement(c context.Context, el *models.FilmElement, filmed bool) (dto.FilmElement, error) {
-	out := dto.FilmElement{ID: el.ID.String(), SeriesID: el.SeriesID.String(), Kind: el.Kind, Name: el.Name, Spec: el.Spec, Revision: el.Revision, ImageStatus: el.ImageStatus, Prepared: filmPrepared(el, filmed), UpdatedAt: el.UpdatedAt.UTC()}
+	out := dto.FilmElement{ID: el.ID.String(), SeriesID: el.SeriesID.String(), Kind: el.Kind, Name: el.Name, Spec: el.Spec, Subject: filmSubjectOf(el), SubjectAuto: el.Kind == "character" && el.Subject == "", Revision: el.Revision, ImageStatus: el.ImageStatus, Prepared: filmPrepared(el, filmed), UpdatedAt: el.UpdatedAt.UTC()}
 	if el.Kind == "character" {
 		out.Voice = characterVoiceView(el.Voice)
 	}
@@ -463,7 +476,7 @@ func (f *FilmFacade) presentElement(c context.Context, el *models.FilmElement, f
 		}
 		out.ImageURL, out.ImageExpiresAt = &u, &t
 	}
-	if key := filmString(el.SyntheticKey); key != "" && filmed && el.Kind == "character" && f.storage != nil {
+	if key := filmString(el.SyntheticKey); key != "" && filmed && filmHumanCharacter(el) && f.storage != nil {
 		u, _, e := f.storage.SignedURL(c, key, time.Hour)
 		if e != nil {
 			return out, e
@@ -495,6 +508,13 @@ func (f *FilmFacade) CreateElement(c context.Context, seriesID, user string, in 
 	if !filmBound(spec, 0, filmSpecMax) {
 		return dto.FilmElement{}, directorInvalid("spec")
 	}
+	subject := ""
+	if in.Subject != nil {
+		if *in.Kind != "character" || !filmSubjects[*in.Subject] {
+			return dto.FilmElement{}, directorInvalid("subject")
+		}
+		subject = *in.Subject
+	}
 	owner, e := uuid.Parse(user)
 	if e != nil {
 		return dto.FilmElement{}, ErrFilmNotFound
@@ -513,7 +533,7 @@ func (f *FilmFacade) CreateElement(c context.Context, seriesID, user string, in 
 		}
 	}
 	now := time.Now().UTC()
-	el := &models.FilmElement{Base: models.Base{ID: uuid.New(), CreatedAt: now, UpdatedAt: now}, UserID: owner, SeriesID: s.ID, Kind: *in.Kind, Name: strings.TrimSpace(*in.Name), Spec: spec, ImageStatus: "idle", Revision: 1, Voice: voice}
+	el := &models.FilmElement{Base: models.Base{ID: uuid.New(), CreatedAt: now, UpdatedAt: now}, UserID: owner, SeriesID: s.ID, Kind: *in.Kind, Name: strings.TrimSpace(*in.Name), Spec: spec, Subject: subject, ImageStatus: "idle", Revision: 1, Voice: voice}
 	hash := storyHash(struct {
 		Action, Series string
 		Input          req.FilmElementRequest
@@ -579,6 +599,12 @@ func (f *FilmFacade) UpdateElement(c context.Context, id, user string, in req.Fi
 			}
 			el.Spec, changed = strings.TrimSpace(*in.Spec), true
 		}
+		if in.Subject != nil && *in.Subject != el.Subject {
+			if el.Kind != "character" || !filmSubjects[*in.Subject] {
+				return nil, directorInvalid("subject")
+			}
+			el.Subject, changed = *in.Subject, true
+		}
 		if in.Voice != nil {
 			if el.Kind != "character" {
 				return nil, directorInvalid("voice")
@@ -612,11 +638,13 @@ func (f *FilmFacade) DeleteElement(c context.Context, id, user string) error {
 
 // filmElementJob is the frozen input of an element image job.
 type filmElementJob struct {
-	ElementID  string `json:"elementId"`
-	Mode       string `json:"mode"`
-	Kind       string `json:"kind"`
-	Name       string `json:"name"`
-	Spec       string `json:"spec"`
+	ElementID string `json:"elementId"`
+	Mode      string `json:"mode"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Spec      string `json:"spec"`
+	// Subject is the character's effective subject; "" in jobs queued before it existed.
+	Subject    string `json:"subject,omitempty"`
 	Style      string `json:"style"`
 	Ratio      string `json:"ratio"`
 	Filmed     bool   `json:"filmed"`
@@ -651,14 +679,14 @@ func (f *FilmFacade) RequestElementImage(c context.Context, id, user string, in 
 		if el.ImageStatus == "queued" || el.ImageStatus == "processing" {
 			return nil, &DirectorError{Status: 409, Code: "ELEMENT_BUSY", Message: "กำลังสร้างภาพขององค์ประกอบนี้อยู่"}
 		}
-		snap := filmElementJob{ElementID: el.ID.String(), Mode: mode, Kind: el.Kind, Name: el.Name, Spec: el.Spec, Style: s.Style, Ratio: s.AspectRatio, Filmed: filmed, ImageModel: f.options.ImageModel}
+		snap := filmElementJob{ElementID: el.ID.String(), Mode: mode, Kind: el.Kind, Name: el.Name, Spec: el.Spec, Subject: filmSubjectOf(el), Style: s.Style, Ratio: s.AspectRatio, Filmed: filmed, ImageModel: f.options.ImageModel}
 		calls := 1
 		if mode == "prepare" {
-			if !filmed || el.Kind != "character" || filmString(el.ImageKey) == "" {
+			if !filmed || !filmHumanCharacter(el) || filmString(el.ImageKey) == "" {
 				return nil, directorInvalid("mode")
 			}
 			snap.SourceKey = *el.ImageKey
-		} else if filmed && el.Kind == "character" {
+		} else if filmed && filmHumanCharacter(el) {
 			calls = 2 // portrait, then the faceless costume reference
 		}
 		raw, e := json.Marshal(snap)
@@ -1116,7 +1144,7 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 			}
 			if !filmPrepared(el, filmed) {
 				msg := "องค์ประกอบ “" + el.Name + "” ยังไม่มีภาพอ้างอิง กรุณาสร้างภาพก่อน"
-				if filmed && el.Kind == "character" && filmString(el.ImageKey) != "" {
+				if filmed && filmHumanCharacter(el) && filmString(el.ImageKey) != "" {
 					msg = "ตัวละคร “" + el.Name + "” ยังไม่ได้เตรียมภาพสำหรับโหมดสมจริง กรุณากดเตรียมภาพก่อน"
 				}
 				return nil, &DirectorError{Status: 409, Code: "ELEMENT_NOT_READY", Message: msg}

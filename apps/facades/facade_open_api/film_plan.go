@@ -90,6 +90,8 @@ type filmPlanElement struct {
 	Kind string `json:"kind"`
 	Name string `json:"name"`
 	Spec string `json:"spec"`
+	// Subject (characters only): "human", "animal" or "creature".
+	Subject string `json:"subject,omitempty"`
 	// Voice is a preset voice id the planner picks for a new character.
 	Voice string `json:"voice,omitempty"`
 }
@@ -237,7 +239,7 @@ func (f *FilmFacade) RequestPlan(c context.Context, projectID, user string, in r
 		}
 		snap := filmPlanJob{Prompt: prompt, ShotID: in.ShotID, ShotIndex: index, TargetSeconds: target, Style: s.Style, Filmed: filmFilmed(s.Style), Ratio: s.AspectRatio, Model: f.options.AnalysisModel, Story: d.Story, Skills: filmPlanSkills(&d), Elements: []filmPlanElement{}, Shots: []filmPlanShot{}}
 		for i := range elements {
-			snap.Elements = append(snap.Elements, filmPlanElement{Kind: elements[i].Kind, Name: elements[i].Name, Spec: elements[i].Spec})
+			snap.Elements = append(snap.Elements, filmPlanElement{Kind: elements[i].Kind, Name: elements[i].Name, Spec: elements[i].Spec, Subject: filmSubjectOf(&elements[i])})
 		}
 		scene := 0
 		for i := range d.Shots {
@@ -282,7 +284,7 @@ func (f *FilmFacade) RequestPlan(c context.Context, projectID, user string, in r
 
 const filmPlanRules = `Rules:
 - Write title, logline, synopsis, theme and reply in Thai. Dialogue lines are natural spoken Thai. Everything else (spec, action, camera, audio, delivery) is English.
-- Elements are every recurring character, location and important prop. Each has a short Thai name (used as @name for characters and #name for locations) and a detailed English visual spec: characters give age, gender, build, face, hair, outfit with exact colors and materials, and accessories; locations give architecture, layout, time of day, weather and light; props give the exact real-world structure. Never mention an art style or medium in a spec. Reuse existing elements by their exact name; add new ones only when needed. Do not create a prop for anything a character already wears or carries in its spec (such as a character's own sword); create a prop only for an object that is handed over, shown on its own, or shared by several characters.
+- Elements are every recurring character, location and important prop. Each has a short Thai name (used as @name for characters and #name for locations) and a detailed English visual spec: every character has "subject": "human" for a person, "animal" for a real animal (a cat, a dog, a bird...), "creature" for a dragon, robot, monster or other non-human being; a human spec gives age, gender, build, face, hair, outfit with exact colors and materials, and accessories; an animal or creature spec opens with what it is (species and breed, never a person or a costume), then size and build, fur, feather, scale or skin colors and markings, eyes, and any collar or accessory; locations give architecture, layout, time of day, weather and light; props give the exact real-world structure. Never mention an art style or medium in a spec. Reuse existing elements by their exact name; add new ones only when needed. Do not create a prop for anything a character already wears or carries in its spec (such as a character's own sword); create a prop only for an object that is handed over, shown on its own, or shared by several characters.
 - Shots: "action" is beat-by-beat motion in 40-120 English words naming characters by their element names; "camera" states shot size, angle and movement; list every visible character in "characters" (at most 4) and place them clearly; show at most two faces clearly and never stage faces touching; dialogue speakers must be listed in the shot's characters; "audio" lists sound effects, ambience and music mood.
 - Think in scenes. A scene is one continuous moment in one location, usually told in 2-4 shots. Give every shot a "scene" number (1, 2, 3...). Shots after the first in a scene start exactly on the previous shot's last frame; a new angle, time or place starts a new scene. Each shot must add a new story beat; never write two near-identical shots in a row.
 - Cast: every person or group who acts, fights, speaks or is acted upon on screen is listed in "characters"; never describe an off-screen attacker, opponent or crowd. Inside a scene, everyone visible at the end of a shot is still listed in the next shot unless the action shows them leave. A crowd that must be seen (villagers, an army) is its own character element.
@@ -307,7 +309,7 @@ const filmCinemaRules = `
 - Cinematography (this is a live-action movie): every "camera" names shot size, lens (24, 35, 50 or 85 mm), what is in sharp focus with a shallow depth of field, and ONE movement. Every "action" starts with the composition: where the subject sits in frame (left or right third, never dead centre), what soft foreground element partly frames it (a shoulder, door frame, glass, plant, screen edge), where each person looks (at another person or an object off-camera; never into the lens), and the single motivated light source and its direction (window daylight, a desk lamp, overcast sky, fluorescent office light). Then one small, restrained physical task (typing, sipping, rubbing eyes, turning a cup) instead of posing. A live-action "action" may run to 160 words to hold all this.
 - Close-ups are filmed, not posed: never a centred, frontal head-and-shoulders portrait in front of a scenic backdrop. The face sits on a third in three-quarter or profile, the eyes are on someone or something off-frame, a soft foreground (a shoulder, rain, smoke, a branch, a door edge) crosses the frame, the background is mostly out of focus, and the scene's own light falls on the face from the side. Prefer catching the character in the middle of a small action (wiping rain, tightening a grip, breathing out) over a still stare or a smirk at the lens.
 - Camera angle: never square-on. Place the camera 30-60 degrees off the subject's face line (three-quarter or profile), as if standing beside the other person or object they face; a person looking at a screen is seen from beside or behind the screen's edge, not from inside it. Vary height a little (slightly above or below eye level). Two people at once: one in three-quarter profile, the other in profile or over the shoulder, never both facing the lens. No frontal, centered, eye-level "portrait" framing.
-- Faces stay the same actor: every character spec opens with nationality/ethnicity that fits the story's place (an ancient Chinese wuxia story: Chinese; a story in Thailand: Thai; never default to Thai), apparent age, then a precise face (face shape, eyes, eyebrows, nose, lips, skin tone, hair cut and colour, facial hair) and one distinctive mark (a mole, scar, ear piercing, glasses). Write age-appropriate detail so a 30-year-old never reads as a teenager.
+- Faces stay the same actor: every human character spec opens with nationality/ethnicity that fits the story's place (an ancient Chinese wuxia story: Chinese; a story in Thailand: Thai; never default to Thai), apparent age, then a precise face (face shape, eyes, eyebrows, nose, lips, skin tone, hair cut and colour, facial hair) and one distinctive mark (a mole, scar, ear piercing, glasses). Write age-appropriate detail so a 30-year-old never reads as a teenager.
 - Dialogue must fit its shot: Thai is spoken at about 8 characters a second, so all lines of a shot together hold at most (seconds - 1) x 8 Thai characters (a 6 s shot: 40 characters). Leave out "..." pauses in short shots; give a long speech its own longer shot. "delivery" never asks for slow speech or long pauses in a shot under 8 seconds.
 - Dialogue on screen like a real film: a line is most convincing when the speaker's mouth is not the subject. Prefer the listener's reaction, the speaker seen from behind or in profile, an over-the-shoulder shot from behind the speaker, or the speaker small in frame; keep at most one line per shot in a close, frontal view of the speaker's mouth.
 - Speakers are set before they speak: the dub starts about half a second into the shot, so a speaking character is already in frame and in position at the start of the shot. Never write an entrance, a walk-in, a turn toward camera, eating, drinking, laughing or kissing for a character while their line plays; put such business after the line or in another shot. A speaker who is the out-of-focus foreground shoulder or seen from behind keeps their back to camera for the whole shot (say so in "action"). "delivery" stays conversational (low or medium volume) unless the moment truly needs a shout.
@@ -354,11 +356,11 @@ func filmPlanPrompt(in *filmPlanJob) string {
 		}
 		fmt.Fprintf(&b, "The episode is currently %d seconds long in %d shots.\n", total, len(in.Shots))
 		b.WriteString(filmPlanRulesText(in.Filmed) + "\n" + filmSkillsText(in.Skills))
-		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences telling the user what you changed","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","voice":"preset id, characters only"}],"shots":[{"keep":1,"scene":1},` + shotJSON + `]}` + "\n")
+		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences telling the user what you changed","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"shots":[{"keep":1,"scene":1},` + shotJSON + `]}` + "\n")
 	} else if in.ShotID == "" {
 		fmt.Fprintf(&b, "Task: plan the whole episode from the user's request. Total length must be exactly %d seconds (the sum of all shot seconds), so plan about %d shots of 4-15 seconds each, or fewer, longer multi-shot clips with \"cuts\" when the request is a trailer, a fight or a montage; never pad with long static shots.\n", in.TargetSeconds, filmPlanShotCount(in.TargetSeconds))
 		b.WriteString(filmPlanRulesText(in.Filmed) + "\n" + filmSkillsText(in.Skills))
-		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences telling the user what you made","title":"Thai","logline":"Thai","synopsis":"Thai, <=800 chars","theme":"Thai","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","voice":"preset id, characters only"}],"shots":[` + shotJSON + `]}` + "\n")
+		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences telling the user what you made","title":"Thai","logline":"Thai","synopsis":"Thai, <=800 chars","theme":"Thai","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"shots":[` + shotJSON + `]}` + "\n")
 	} else {
 		fmt.Fprintf(&b, "Task: rewrite only shot number %d (1-based) following the user's instruction. Keep its seconds unless asked. Use only existing elements, plus new ones in \"elements\" if the instruction needs them. Keep continuity with the neighboring shots.\n", in.ShotIndex+1)
 		b.WriteString(filmPlanRulesText(in.Filmed) + "\n" + filmSkillsText(in.Skills))
@@ -699,6 +701,9 @@ func filmPlanElements(j *models.FilmJob, planned []filmPlanElement, elements []m
 		el := models.FilmElement{Base: models.Base{ID: uuid.New(), CreatedAt: now, UpdatedAt: now}, UserID: j.UserID, SeriesID: j.SeriesID, Kind: pe.Kind, Name: name, Spec: directorClipRunes(strings.TrimSpace(pe.Spec), filmSpecMax), ImageStatus: "idle", Revision: 1}
 		if pe.Kind == "character" {
 			el.Voice = filmPlanVoice(pe.Voice)
+			if pe.Subject != "" && filmSubjects[pe.Subject] {
+				el.Subject = pe.Subject
+			}
 		}
 		created = append(created, el)
 		names[key] = el.ID.String()
@@ -745,7 +750,7 @@ func (f *FilmFacade) queueOpsPlan(d *filmDocument, ep *models.FilmEpisode, s *mo
 	byID := filmElementMap(elements)
 	snap := filmPlanJob{Mode: filmPlanModeOps, Target: label, Prompt: prompt, ShotIndex: -1, TargetSeconds: d.TargetSeconds, Style: s.Style, Filmed: filmFilmed(s.Style), Ratio: s.AspectRatio, Model: f.options.AnalysisModel, Story: d.Story, Skills: filmPlanSkills(d), Elements: []filmPlanElement{}, Shots: []filmPlanShot{}}
 	for i := range elements {
-		snap.Elements = append(snap.Elements, filmPlanElement{Kind: elements[i].Kind, Name: elements[i].Name, Spec: elements[i].Spec})
+		snap.Elements = append(snap.Elements, filmPlanElement{Kind: elements[i].Kind, Name: elements[i].Name, Spec: elements[i].Spec, Subject: filmSubjectOf(&elements[i])})
 	}
 	for i := range d.Shots {
 		p := filmPlanShotOf(&d.Shots[i], byID)

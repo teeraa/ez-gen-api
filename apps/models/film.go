@@ -9,11 +9,13 @@ import (
 // FilmElement is a reusable character, location or prop of one film series (ภาพยนตร์).
 type FilmElement struct {
 	Base
-	UserID         uuid.UUID `gorm:"type:uuid;not null"`
-	SeriesID       uuid.UUID `gorm:"type:uuid;not null"`
-	Kind           string
-	Name           string
-	Spec           string
+	UserID   uuid.UUID `gorm:"type:uuid;not null"`
+	SeriesID uuid.UUID `gorm:"type:uuid;not null"`
+	Kind     string
+	Name     string
+	Spec     string
+	// Subject (characters only): "human", "animal", "creature", or "" to detect it from name and spec.
+	Subject        string
 	ImageKey       *string
 	SyntheticKey   *string
 	ImageStatus    string
