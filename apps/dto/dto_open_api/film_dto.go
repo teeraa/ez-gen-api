@@ -237,6 +237,32 @@ type FilmMessage struct {
 	ShotID string    `json:"shotId"`
 	Target string    `json:"target"`
 	At     time.Time `json:"at"`
+	// Outline marks the assistant's story outline of an empty episode (approve it to plan shots);
+	// OutlineCard is that outline, shown as a card.
+	Outline     bool             `json:"outline,omitempty"`
+	OutlineCard *FilmOutlineCard `json:"outlineCard,omitempty"`
+}
+
+// FilmOutlineCard is a story outline: who, where, how it looks, and the scenes in order (Thai).
+type FilmOutlineCard struct {
+	Title      string                 `json:"title"`
+	Logline    string                 `json:"logline"`
+	World      string                 `json:"world"`
+	Look       string                 `json:"look"`
+	Characters []FilmOutlineCharacter `json:"characters"`
+	Scenes     []FilmOutlineScene     `json:"scenes"`
+	KeyImages  []string               `json:"keyImages"`
+}
+
+type FilmOutlineCharacter struct {
+	Name string `json:"name"`
+	Look string `json:"look"`
+}
+
+type FilmOutlineScene struct {
+	Title   string `json:"title"`
+	Seconds int    `json:"seconds"`
+	Beat    string `json:"beat"`
 }
 
 // FilmPlan is a running or failed chat planning request; nil when idle.

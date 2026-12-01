@@ -36,6 +36,10 @@ type MergeRequest struct {
 	// Subtitles is a SubRip file burned over the picture after the finish and image layers, on
 	// the merged timeline, in bundled Kanit with an outline, centred at the bottom ("" = none).
 	Subtitles string
+	// Fast lets the merge use every CPU core and a quicker x264 preset (veryfast, CRF 20) instead
+	// of the shared default (two threads, single-threaded filters, preset fast). Film exports set
+	// it: they run one at a time per user and are waited on.
+	Fast bool
 }
 
 // ImageLayer shows a still image from StartTime to EndTime (timeline seconds). X/Y are the

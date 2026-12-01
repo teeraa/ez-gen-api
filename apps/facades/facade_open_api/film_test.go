@@ -77,7 +77,7 @@ func TestFilmReferencesUseSyntheticCharactersInFilmedStyles(t *testing.T) {
 		t.Fatal("a filmed character needs its faceless reference; other styles use the image")
 	}
 	p := filmReferencePrompt(&brief)
-	for _, want := range []string{filmFilmedLead, "Image 1 is the character @ทหารหนุ่ม", "Image 3 is the location #แนวค่ายอยุธยา", "Image 4 is the prop ดาบไทย", "[AUDIO]", "@ทหารหนุ่ม speaks in Thai: \"ท่านขุน!\"", "No speech from @ขุนอินทร์", "footsteps on timber"} {
+	for _, want := range []string{filmFilmedLead, "@ทหารหนุ่ม corresponds to Image 1", "The scene #แนวค่ายอยุธยา corresponds to Image 3", "The prop ดาบไทย corresponds to Image 4", "[AUDIO]", "@ทหารหนุ่ม speaks in Thai: \"ท่านขุน!\"", "No speech from @ขุนอินทร์", "footsteps on timber"} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("reference prompt lacks %q:\n%s", want, p)
 		}
@@ -120,7 +120,7 @@ func TestFilmModelLabel(t *testing.T) {
 func TestFilmBalanceSecondsHitsTarget(t *testing.T) {
 	t.Parallel()
 	shots := []req.FilmShotRequest{{Seconds: 2}, {Seconds: 20}, {Seconds: 8}}
-	filmBalanceSeconds(shots, 30)
+	shots = filmBalanceSeconds(shots, 30)
 	sum := 0
 	for _, s := range shots {
 		if s.Seconds < filmMinSeconds || s.Seconds > filmMaxSeconds {

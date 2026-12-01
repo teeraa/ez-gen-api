@@ -27,6 +27,10 @@ type Skill struct {
 	Output       string     `gorm:"not null"`
 	// Directive is the English guidance a film skill (Output "film") gives the film planner.
 	Directive string `gorm:"not null;default:''"`
+	// FilmCategory is the picker section of a film skill (camera, genre, animation; "" = own);
+	// FilmStyles the series art styles it suits (JSON array, empty = every style).
+	FilmCategory string `gorm:"not null;default:''"`
+	FilmStyles   []byte `gorm:"type:jsonb;not null;default:'[]'"`
 	// Incremented on each update so a future skill run can snapshot the version it used.
 	Version   int `gorm:"not null;default:1"`
 	SortOrder int `gorm:"not null;default:0"`

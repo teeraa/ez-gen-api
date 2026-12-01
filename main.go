@@ -274,6 +274,9 @@ func main() {
 	}
 	handler_open_api.NewMarketplaceHandler(facade_open_api.NewMarketplaceFacade(repository_open_api.NewMarketplaceRepository(database), uploadRepo, storageClient, marketplaceOptions), 6).RegisterRoutes(apiV1)
 
+	// Dashboard and cross-menu work library (/api/v1/overview): read-only counts and finished work.
+	handler_open_api.NewOverviewHandler(facade_open_api.NewOverviewFacade(repository_open_api.NewOverviewRepository(database), storageClient)).RegisterRoutes(apiV1)
+
 	// ── Background workers ────────────────────────────────────────────────────
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

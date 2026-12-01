@@ -234,6 +234,9 @@ type filmDocument struct {
 	// Drafts holds each shot's latest successful draft task, kept apart from the shot's video so a
 	// failed finalize can be retried. Provider task ids stay server-side.
 	Drafts map[string]filmDraft `json:"drafts,omitempty"`
+	// Outline is the latest story outline of an episode without shots (JSON from the assistant);
+	// approving it plans the shots from it.
+	Outline string `json:"outline,omitempty"`
 	// Pending is an assistant edit waiting for the user's confirmation (phase 6).
 	Pending *filmPendingEdit `json:"pending,omitempty"`
 	// Skills are the film skills chosen for this episode (film_skills.go); every plan applies them.
@@ -779,7 +782,14 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 		out.Story = &dto.FilmStory{Title: d.Story.Title, Logline: d.Story.Logline, Synopsis: d.Story.Synopsis, Theme: d.Story.Theme}
 	}
 	for _, m := range d.Messages {
-		out.Messages = append(out.Messages, dto.FilmMessage{Role: m.Role, Text: m.Text, ShotID: m.ShotID, Target: m.Target, At: m.At})
+		msg := dto.FilmMessage{Role: m.Role, Text: m.Text, ShotID: m.ShotID, Target: m.Target, At: m.At, Outline: m.Outline}
+		if m.Card != "" {
+			var card dto.FilmOutlineCard
+			if json.Unmarshal([]byte(m.Card), &card) == nil {
+				msg.OutlineCard = &card
+			}
+		}
+		out.Messages = append(out.Messages, msg)
 	}
 	if d.Plan != nil {
 		out.Plan = &dto.FilmPlan{Status: d.Plan.Status, ShotID: d.Plan.ShotID, Target: d.Plan.Target, FailureMessage: d.Plan.FailureMessage}

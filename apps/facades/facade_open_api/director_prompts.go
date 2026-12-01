@@ -30,7 +30,7 @@ var directorCameraMotion = map[string]string{
 
 var directorStyleTerms = map[string]string{
 	"cinematic":  "cinematic live-action film still, anamorphic lens, dramatic motivated lighting, rich teal-and-orange color grading, shallow depth of field, photorealistic detail",
-	"anime":      "2D anime illustration, Japanese anime key visual, clean line art, flat cel shading, vibrant colors, not photorealistic, not 3D",
+	"anime":      "high-budget theatrical 2D anime film, crisp thin clean line art, cel-shaded characters with two-tone shading, soft gradient light and glowing rim light, richly painted detailed backgrounds with real depth, cinematic lighting with bloom and soft depth of field, vivid but controlled colors, sharp high-resolution detail, not photorealistic, not a 3D character render",
 	"3d":         "stylized 3D animated feature film render, Pixar-like proportions, soft global illumination, smooth CG materials, not photorealistic",
 	"watercolor": "hand-painted watercolor illustration, soft washes and bleeding edges, visible paper texture, not photorealistic",
 	"clay":       "claymation stop-motion still, handcrafted plasticine figures with fingerprint texture, miniature practical set, not photorealistic",

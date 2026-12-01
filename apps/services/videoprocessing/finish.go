@@ -30,7 +30,8 @@ const (
 func validFinish(finish string) bool { return finish == "" || finish == FinishFilm }
 
 // finishParts writes the look's LUT into dir and returns filter graph parts that read label
-// in and write label out at w×h. The halation branch is blurred at quarter size: same glow,
+// in and write label out at w×h. The LUT runs on packed rgb24 (same 8-bit result as planar,
+// about twice as fast) and the halation branch is shrunk before its curves and blur: same glow,
 // a fraction of the cost.
 func finishParts(finish, in, out, dir string, w, h int) ([]string, error) {
 	if finish != FinishFilm {
@@ -42,8 +43,8 @@ func finishParts(finish, in, out, dir string, w, h int) ([]string, error) {
 	}
 	hw, hh := max(2, w/8*2), max(2, h/8*2)
 	return []string{
-		fmt.Sprintf("%sformat=gbrp,lut3d=file='%s':interp=tetrahedral,split=2[fbase][fhl]", in, lut),
-		fmt.Sprintf("[fhl]curves=all='0/0 0.72/0 1/1',scale=%d:%d,gblur=sigma=3,colorchannelmixer=rr=1:gg=0.35:bb=0.12,scale=%d:%d[fhalo]", hw, hh, w, h),
+		fmt.Sprintf("%sformat=rgb24,lut3d=file='%s':interp=tetrahedral,format=gbrp,split=2[fbase][fhl]", in, lut),
+		fmt.Sprintf("[fhl]scale=%d:%d,curves=all='0/0 0.72/0 1/1',gblur=sigma=3,colorchannelmixer=rr=1:gg=0.35:bb=0.12,scale=%d:%d[fhalo]", hw, hh, w, h),
 		fmt.Sprintf("[fbase][fhalo]blend=all_mode=screen:all_opacity=%.2f,unsharp=5:5:-0.35:5:5:0,format=yuv420p,noise=c0s=%d:c0f=t+u%s", filmHalation, filmGrain, out),
 	}, nil
 }

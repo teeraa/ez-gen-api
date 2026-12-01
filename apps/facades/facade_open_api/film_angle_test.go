@@ -83,3 +83,22 @@ func TestFilmDraftOnlyIn1080pSeries(t *testing.T) {
 		t.Fatal("draft is offered only where it can be finalized at the series resolution")
 	}
 }
+
+// A short film keeps only the shots that fit: 10 s is two 5 s shots, 5 s is one shot.
+func TestFilmShortTargets(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ target, shots int }{{5, 1}, {10, 2}, {12, 3}} {
+		in := []req.FilmShotRequest{{Seconds: 6}, {Seconds: 6}, {Seconds: 6}, {Seconds: 6}}
+		out := filmBalanceSeconds(in, c.target)
+		sum := 0
+		for _, s := range out {
+			sum += s.Seconds
+		}
+		if len(out) != c.shots || sum < c.target || sum > max(c.target, filmMinSeconds) {
+			t.Fatalf("target %d: %d shots, %d s: %+v", c.target, len(out), sum, out)
+		}
+	}
+	if filmPlanShotCount(10) != 2 || filmPlanShotCount(5) != 1 {
+		t.Fatalf("shot counts: 10 s → %d, 5 s → %d", filmPlanShotCount(10), filmPlanShotCount(5))
+	}
+}

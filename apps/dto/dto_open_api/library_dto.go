@@ -19,14 +19,18 @@ type PromptListDTO struct {
 }
 
 type SkillDTO struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Description  string   `json:"description"`
-	Icon         string   `json:"icon"`
-	Steps        []string `json:"steps"`
-	Inputs       []string `json:"inputs"`
-	Output       string   `json:"output"`
-	Directive    string   `json:"directive"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Icon        string   `json:"icon"`
+	Steps       []string `json:"steps"`
+	Inputs      []string `json:"inputs"`
+	Output      string   `json:"output"`
+	Directive   string   `json:"directive"`
+	// FilmCategory groups film skills in the picker: camera, genre, animation ("" = the user's own).
+	FilmCategory string `json:"filmCategory"`
+	// FilmStyles are the series art styles the skill suits (empty = every style).
+	FilmStyles   []string `json:"filmStyles"`
 	BuiltIn      bool     `json:"builtIn"`
 	ForkedFromID *string  `json:"forkedFromId"`
 	Version      int      `json:"version"`

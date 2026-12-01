@@ -118,7 +118,10 @@ func (p *FFmpegProcessor) Merge(ctx context.Context, req MergeRequest) ([]byte, 
 	if total > 1200 {
 		return nil, fmt.Errorf("export exceeds 20 minutes")
 	}
-	args := []string{"-hide_banner", "-loglevel", "error", "-y", "-filter_complex_threads", "1"}
+	args := []string{"-hide_banner", "-loglevel", "error", "-y"}
+	if !req.Fast {
+		args = append(args, "-filter_complex_threads", "1")
+	}
 	for _, c := range req.Clips {
 		args = append(args, "-i", c.Path)
 	}
@@ -322,7 +325,13 @@ func (p *FFmpegProcessor) Merge(ctx context.Context, req MergeRequest) ([]byte, 
 	mixParts, audio := audioMixParts(bgIndex, req.AudioVolume, total, tracks)
 	parts = append(parts, mixParts...)
 	output := filepath.Join(dir, "final.mp4")
-	args = append(args, "-filter_complex", strings.Join(parts, ";"), "-map", video, "-map", audio, "-c:v", "libx264", "-preset", "fast", "-threads", "2", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-movflags", "+faststart", "-t", fmt.Sprintf("%.6f", total), output)
+	args = append(args, "-filter_complex", strings.Join(parts, ";"), "-map", video, "-map", audio, "-c:v", "libx264")
+	if req.Fast {
+		args = append(args, "-preset", "veryfast", "-crf", "20")
+	} else {
+		args = append(args, "-preset", "fast", "-threads", "2")
+	}
+	args = append(args, "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-movflags", "+faststart", "-t", fmt.Sprintf("%.6f", total), output)
 	if out, e := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput(); e != nil {
 		return nil, fmt.Errorf("videoprocessing: merge: %w: %s", e, lastLines(string(out), 8))
 	}

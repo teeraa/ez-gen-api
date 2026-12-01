@@ -66,8 +66,16 @@ func filmStyleLine(b *filmBrief) string {
 	if b.Filmed {
 		return filmFilmedLead
 	}
-	return fmt.Sprintf("Art style (mandatory for the whole clip, overrides the rendering of any reference image): %s.", directorStyle(&dto.DirectorProject{Style: b.Style}))
+	line := fmt.Sprintf("Art style (mandatory for the whole clip, overrides the rendering of any reference image): %s.", directorStyle(&dto.DirectorProject{Style: b.Style}))
+	if b.Style == "anime" {
+		line += " " + filmAnimeMotion
+	}
+	return line
 }
+
+// filmAnimeMotion keeps anime clips moving like a theatrical anime film instead of a still
+// illustration slowly zoomed: the video model otherwise animates an anime frame stiffly.
+const filmAnimeMotion = "Animation: fluid theatrical anime motion at full frame rate with smooth in-betweens, never a frozen frame or a slow zoom on a still image; hair, clothing, light and particles keep moving; the camera travels through layered 2.5D depth (foreground elements, characters, painted background with parallax); sparks, glows, light trails, water and fire are hand-drawn anime effects animation with bloom; line art stays crisp and faces stay on-model in motion, no smeared or melting features."
 
 func filmCharacterName(el *models.FilmElement) string { return "@" + el.Name }
 
@@ -116,22 +124,38 @@ func filmSequence(b *filmBrief) string {
 	return w.String()
 }
 
-// filmShotLead puts the camera first in live-action prompts: the model weights the start of the
-// prompt most, and frontal reference images otherwise pull every shot to a head-on portrait.
+// filmShotLead puts the camera first in every style: the model weights the start of the prompt
+// most, and frontal reference images otherwise pull every shot to a head-on portrait in front of
+// the location picture (anime shots came out as cut-outs on a fixed backdrop).
 func filmShotLead(b *filmBrief) string {
-	if b.Filmed && len(b.Shot.Cuts) > 0 {
+	if len(b.Shot.Cuts) > 0 {
 		return filmSequence(b)
 	}
 	cam := filmText(b, b.Shot.Camera)
-	if !b.Filmed || cam == "" {
+	if cam == "" {
 		return ""
 	}
 	lock := ""
 	if filmStaticCamera(cam) {
 		lock = " " + filmLockedCamera
+	} else if !b.Filmed && b.Style == "anime" {
+		lock = " " + filmAnimeParallax
 	}
-	return "SHOT (follow exactly): " + cam + lock + " Keep this camera position and angle even though the reference images face the camera; faces are seen from the angle written here, not head-on.\n"
+	return "SHOT (follow exactly): " + cam + lock + " Keep this camera position and angle even though the reference images face the camera; faces are seen from the angle written here, not head-on, and the place is seen from this camera, not from the angle of its reference image.\n"
 }
+
+// filmAnimeParallax makes a moving anime camera travel through the set: without it the model
+// keeps the painted background fixed and slides the characters over it like paper cut-outs.
+const filmAnimeParallax = "The camera really travels: the background is re-drawn for every frame of the move with multi-layer parallax, foreground debris, rain or sparks rushing past fastest, middle-ground set pieces sliding slower and the far background slowest; the background never stays fixed behind the characters."
+
+// filmAnimeAvoid closes anime prompts: the end of the prompt is weighted heavily, and these are
+// the failures of generated anime action (frozen key pose, cut-out sliding, dead background).
+const filmAnimeAvoid = "Avoid: a still illustration panned or zoomed, a character frozen in one pose for the whole clip, figures sliding across the frame as flat paper cut-outs, a fixed background behind a moving camera, a weapon or limb that stays rigid while the body moves, a pose held before or after the action, characters floating above the ground without contact shadows, lighting on the characters that does not match the scene."
+
+// filmStaging puts the cast inside the location: reference images are a front-facing identity
+// sheet and one view of the place, and without this the model pastes the figures, facing the
+// lens, in front of the location picture used as a flat backdrop.
+const filmStaging = "[Staging] The characters are inside the location, not pasted in front of a backdrop: they stand on its ground at the right scale and perspective for this camera, the scene's light and rim light fall on them, they cast shadows, and parts of the set, rain, smoke or effects can pass in front of them. The background is rendered for this camera angle with real depth (foreground, middle ground, far background) and moves with the camera; never the location reference picture used as a flat, fixed backdrop. Character reference images give identity and costume only; their front-facing standing pose is not the pose in this shot.\n"
 
 // filmSpeechStyle keeps dubbed speech looking filmed rather than generated: the video model
 // otherwise opens the mouth wide on every syllable, turns hidden speakers to the lens and stages
@@ -167,15 +191,6 @@ func filmSilentDirection(b *filmBrief, w *strings.Builder, indent string, l film
 func filmPerformance(b *filmBrief, w *strings.Builder) {
 	sh := b.Shot
 	fmt.Fprintf(w, "Action: %s\n", filmText(b, sh.Action))
-	if cam := filmText(b, sh.Camera); cam != "" && !b.Filmed {
-		fmt.Fprintf(w, "Camera: %s\n", cam)
-		if filmStaticCamera(cam) && len(sh.Cuts) == 0 {
-			fmt.Fprintf(w, "%s\n", filmLockedCamera)
-		}
-	}
-	if len(sh.Cuts) > 0 && !b.Filmed {
-		w.WriteString(filmSequence(b))
-	}
 	names := map[string]string{}
 	for _, el := range b.Cast {
 		names[el.ID.String()] = filmCharacterName(el)
@@ -272,6 +287,8 @@ func filmPerformance(b *filmBrief, w *strings.Builder) {
 	}
 	if b.Filmed {
 		w.WriteString(filmFilmedAvoid + "\n")
+	} else if b.Style == "anime" {
+		w.WriteString(filmAnimeAvoid + "\n")
 	}
 	w.WriteString(filmClipEnd(sh))
 }
@@ -293,25 +310,28 @@ func filmReferencePrompt(b *filmBrief) string {
 	w.WriteString(filmBlockingLines(b))
 	w.WriteString(filmStyleLine(b) + "\n")
 	n := 0
-	w.WriteString("Reference images:\n")
+	w.WriteString("Reference images (each one is bound to one subject below; use from it only what its line says):\n")
 	for _, el := range b.Cast {
 		n++
 		if !filmHumanCharacter(el) {
-			fmt.Fprintf(&w, "- Image %d is the %s %s: %s. Same species, body, markings and colors in every frame; appears exactly once. %s\n", n, filmSubjectNoun(filmSubjectOf(el)), filmCharacterName(el), directorTruncate(filmText(b, el.Spec), 600), filmNonHumanCastLine(el))
+			fmt.Fprintf(&w, "- %s corresponds to Image %d, the %s: %s. Use only its species, body, markings and colors; do not use the image background or its pose. Appears exactly once. %s\n", filmCharacterName(el), n, filmSubjectNoun(filmSubjectOf(el)), directorTruncate(filmText(b, el.Spec), 600), filmNonHumanCastLine(el))
 			continue
 		}
-		fmt.Fprintf(&w, "- Image %d is the character %s: %s. Same face, body, hair and outfit in every frame; appears exactly once.\n", n, filmCharacterName(el), directorTruncate(filmText(b, el.Spec), 600))
+		fmt.Fprintf(&w, "- %s corresponds to Image %d: %s. Use only the appearance (face, hair, body) and clothing, the same in every frame; do not use the image background or its standing pose. Appears exactly once.\n", filmCharacterName(el), n, directorTruncate(filmText(b, el.Spec), 600))
 	}
 	if el := b.Location; el != nil {
 		n++
-		fmt.Fprintf(&w, "- Image %d is the location #%s: %s. The whole clip takes place here; keep its architecture, layout and lighting.\n", n, el.Name, directorTruncate(filmText(b, el.Spec), 500))
+		fmt.Fprintf(&w, "- The scene #%s corresponds to Image %d: %s. Use only the spatial layout, architecture, materials and lighting; do not use the people in the image. The whole clip takes place here, seen from this shot's camera position and distance (another side, height or a closer part of the place as the camera dictates), not from the picture's viewpoint.\n", el.Name, n, directorTruncate(filmText(b, el.Spec), 500))
 	}
 	for _, el := range b.Props {
 		n++
-		fmt.Fprintf(&w, "- Image %d is the prop %s: %s. Exact same structure, materials and size.\n", n, el.Name, directorTruncate(filmText(b, el.Spec), 300))
+		fmt.Fprintf(&w, "- The prop %s corresponds to Image %d: %s. Use only the structure, material, color and size; do not use the image background.\n", el.Name, n, directorTruncate(filmText(b, el.Spec), 300))
 	}
 	if len(b.Cast) > 0 {
 		w.WriteString("Do not add other main characters.\n")
+		if b.Location != nil {
+			w.WriteString(filmStaging)
+		}
 	}
 	filmPerformance(b, &w)
 	return w.String()

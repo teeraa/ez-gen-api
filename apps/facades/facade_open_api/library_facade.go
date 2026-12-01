@@ -273,9 +273,14 @@ func normalizeSkill(in SkillInput) (SkillInput, error) {
 func skillDTO(s models.Skill) (dto_open_api.SkillDTO, error) {
 	dto := dto_open_api.SkillDTO{
 		ID: s.ID.String(), Name: s.Name, Description: s.Description, Icon: s.Icon, Output: s.Output, Directive: s.Directive,
-		BuiltIn: s.UserID == nil, Version: s.Version,
+		BuiltIn: s.UserID == nil, Version: s.Version, FilmCategory: s.FilmCategory,
 		CreatedAt: libraryTime(s.CreatedAt), UpdatedAt: libraryTime(s.UpdatedAt),
-		Steps: []string{}, Inputs: []string{},
+		Steps: []string{}, Inputs: []string{}, FilmStyles: []string{},
+	}
+	if len(s.FilmStyles) > 0 {
+		if err := json.Unmarshal(s.FilmStyles, &dto.FilmStyles); err != nil {
+			return dto, fmt.Errorf("decode skill %s styles: %w", s.ID, err)
+		}
 	}
 	if s.ForkedFromID != nil {
 		v := s.ForkedFromID.String()
@@ -352,7 +357,7 @@ func (f *libraryFacade) CreateSkill(ctx context.Context, userID string, in Skill
 	if in.Output == SkillOutputFilm {
 		icon = filmSkillIcon
 	}
-	s := &models.Skill{UserID: &uid, Name: in.Name, Description: in.Description, Icon: icon, Output: in.Output, Directive: in.Directive, Version: 1}
+	s := &models.Skill{UserID: &uid, Name: in.Name, Description: in.Description, Icon: icon, Output: in.Output, Directive: in.Directive, Version: 1, FilmStyles: []byte("[]")}
 	if in.ForkedFromID != nil {
 		srcID, err := uuid.Parse(*in.ForkedFromID)
 		if err != nil {
@@ -363,6 +368,13 @@ func (f *libraryFacade) CreateSkill(ctx context.Context, userID string, in Skill
 			return nil, libraryRepoErr("find fork source", err)
 		}
 		s.ForkedFromID, s.Icon = &src.ID, src.Icon
+		// A fork of a film skill stays in its section and keeps the styles it suits.
+		if in.Output == SkillOutputFilm && src.Output == SkillOutputFilm {
+			s.FilmCategory = src.FilmCategory
+			if len(src.FilmStyles) > 0 {
+				s.FilmStyles = src.FilmStyles
+			}
+		}
 	}
 	n, err := f.repo.CountOwnSkills(ctx, uid)
 	if err != nil {

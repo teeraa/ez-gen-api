@@ -26,6 +26,9 @@ import (
 // The FFmpeg processor merges at most 20 clips per call; longer episodes are merged in batches.
 const filmMergeBatch = 20
 
+// filmExportFetchers is how many clips an export downloads at once.
+const filmExportFetchers = 4
+
 type filmExport struct {
 	Status    string `json:"status"` // queued | processing | succeeded | failed
 	Progress  int    `json:"progress"`
@@ -268,19 +271,42 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 	clips := make([]videoprocessing.Clip, 0, len(in.ClipKeys))
 	spans := make([]filmClipSpan, 0, len(in.ClipKeys))
 	filmLength := 0.0
+	// Clips are fetched (and old dubbed clips re-mixed) a few at a time: one by one, a long film
+	// spent most of its export waiting on downloads.
+	fetchErrs := make([]error, len(in.ClipKeys))
+	done := make(chan int, len(in.ClipKeys))
+	slots := make(chan struct{}, filmExportFetchers)
 	for i, key := range in.ClipKeys {
-		u, _, e := f.storage.SignedURL(c, key, 30*time.Minute)
-		var data []byte
-		if e == nil {
-			data, _, e = f.options.VideoFetch(c, u)
+		go func(i int, key string) {
+			slots <- struct{}{}
+			defer func() { <-slots; done <- i }()
+			u, _, e := f.storage.SignedURL(c, key, 30*time.Minute)
+			var data []byte
+			if e == nil {
+				data, _, e = f.options.VideoFetch(c, u)
+			}
+			if e == nil && i < len(in.Dubs) && in.Dubs[i] != nil {
+				data, e = f.exportRedub(c, in.Dubs[i], dir, i, in)
+			}
+			if e == nil {
+				e = os.WriteFile(filepath.Join(dir, fmt.Sprintf("clip-%03d.mp4", i)), data, 0o600)
+			}
+			fetchErrs[i] = e
+		}(i, key)
+	}
+	for n := range in.ClipKeys {
+		<-done
+		if e := progress(5 + (n+1)*45/len(in.ClipKeys)); e != nil {
+			// Let the running fetches finish before the temporary folder is removed.
+			for k := n + 1; k < len(in.ClipKeys); k++ {
+				<-done
+			}
+			return e
 		}
+	}
+	for i := range in.ClipKeys {
+		e := fetchErrs[i]
 		path := filepath.Join(dir, fmt.Sprintf("clip-%03d.mp4", i))
-		if e == nil && i < len(in.Dubs) && in.Dubs[i] != nil {
-			data, e = f.exportRedub(c, in.Dubs[i], dir, i, in)
-		}
-		if e == nil {
-			e = os.WriteFile(path, data, 0o600)
-		}
 		clip := videoprocessing.Clip{Path: path}
 		trimmed := i < len(in.Trims) && (in.Trims[i].In > 0 || in.Trims[i].Out > 0)
 		if e == nil && (trimmed || in.Music != nil || captioned) {
@@ -303,9 +329,9 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 			return f.exportFail(c, j, "โหลดคลิปสำหรับรวมภาพยนตร์ไม่ได้ กรุณาลองใหม่", fmt.Errorf("clip %d: %w", i+1, e))
 		}
 		clips = append(clips, clip)
-		if e = progress(5 + (i+1)*50/len(in.ClipKeys)); e != nil {
-			return e
-		}
+	}
+	if e = progress(55); e != nil {
+		return e
 	}
 	music, e := f.exportMusic(c, in.Music, dir, filmLength)
 	if e != nil {
@@ -326,13 +352,13 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 	}
 	var data []byte
 	if len(clips) <= filmMergeBatch {
-		data, e = f.options.Processor.Merge(c, videoprocessing.MergeRequest{Clips: clips, OutputResolution: in.Resolution, OutputAspectRatio: in.Ratio, AudioVolume: 1, AudioTracks: mergeMusic, Finish: in.Finish, Subtitles: burn})
+		data, e = f.options.Processor.Merge(c, videoprocessing.MergeRequest{Clips: clips, OutputResolution: in.Resolution, OutputAspectRatio: in.Ratio, AudioVolume: 1, AudioTracks: mergeMusic, Finish: in.Finish, Subtitles: burn, Fast: true})
 	} else {
 		parts := []videoprocessing.Clip{}
 		for start := 0; start < len(clips) && e == nil; start += filmMergeBatch {
 			end := min(start+filmMergeBatch, len(clips))
 			var part []byte
-			part, e = f.options.Processor.Merge(c, videoprocessing.MergeRequest{Clips: clips[start:end], OutputResolution: in.Resolution, OutputAspectRatio: in.Ratio, AudioVolume: 1, Finish: in.Finish})
+			part, e = f.options.Processor.Merge(c, videoprocessing.MergeRequest{Clips: clips[start:end], OutputResolution: in.Resolution, OutputAspectRatio: in.Ratio, AudioVolume: 1, Finish: in.Finish, Fast: true})
 			if e == nil {
 				path := filepath.Join(dir, fmt.Sprintf("part-%02d.mp4", start/filmMergeBatch))
 				if e = os.WriteFile(path, part, 0o600); e == nil {
@@ -341,7 +367,7 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 			}
 		}
 		if e == nil {
-			data, e = f.options.Processor.Merge(c, videoprocessing.MergeRequest{Clips: parts, OutputResolution: in.Resolution, OutputAspectRatio: in.Ratio, AudioVolume: 1, AudioTracks: mergeMusic, Subtitles: burn})
+			data, e = f.options.Processor.Merge(c, videoprocessing.MergeRequest{Clips: parts, OutputResolution: in.Resolution, OutputAspectRatio: in.Ratio, AudioVolume: 1, AudioTracks: mergeMusic, Subtitles: burn, Fast: true})
 		}
 	}
 	if e != nil || len(data) == 0 {

@@ -200,7 +200,7 @@ func (s *filmFakeStore) doc(t *testing.T) filmDocument {
 
 func TestFilmPlanWithoutPositionAsksForFree(t *testing.T) {
 	f, store, project := filmEditFixture(t, "")
-	out, e := f.RequestPlan(context.Background(), project, uuid.NewString(), req.FilmPlanRequest{IdempotencyKey: uuid.NewString(), Prompt: "ทำให้ทั้งเรื่องเศร้าขึ้น"})
+	out, e := f.RequestPlan(context.Background(), project, uuid.NewString(), req.FilmPlanRequest{IdempotencyKey: uuid.NewString(), Prompt: "ทำให้เศร้าขึ้น"})
 	if e != nil {
 		t.Fatal(e)
 	}

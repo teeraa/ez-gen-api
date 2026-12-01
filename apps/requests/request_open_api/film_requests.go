@@ -84,6 +84,8 @@ type FilmPlanRequest struct {
 	ShotID         string `json:"shotId,omitempty"`
 	// Scope is what ShotID selects: "shot" (default) or "scene" (the shot's whole scene).
 	Scope string `json:"scope,omitempty"`
+	// UseOutline plans the shots of an empty episode from its approved outline.
+	UseOutline bool `json:"useOutline,omitempty"`
 }
 
 // FilmPlanConfirmRequest accepts or drops the episode's pending assistant edit.

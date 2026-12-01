@@ -125,13 +125,13 @@ func filmWholeEpisode(prompt string) bool { return filmWholePattern.MatchString(
 // filmPromptCheck checks the positions a message names against the episode. It returns "" when
 // the message (with the timeline target) says where to edit and every named position exists, or
 // the question to ask back.
-func filmPromptCheck(prompt string, scenes [][]int, target *filmPos) string {
+func filmPromptCheck(prompt string, scenes [][]int, target *filmPos, elementNames ...string) string {
 	mentions := filmPositionMentions(prompt)
 	if len(mentions) == 0 && target == nil {
-		if filmWholeEpisode(prompt) {
+		if filmWholeEpisode(prompt) || filmElementEdit(prompt, elementNames) {
 			return ""
 		}
-		return "ต้องการแก้ตรงไหนครับ? ระบุเป็น “ฉาก N” หรือ “ฉาก N · ช็อต M” ในข้อความ (เช่น “ฉาก 2 · ช็อต 1 ให้กล้องซูมเข้า”) เลือกฉาก/ช็อตใน timeline หรือพิมพ์ “ทุกฉาก” / “ทั้งเรื่อง” เพื่อแก้ทั้งตอน · ยังไม่คิดแต้ม"
+		return "ต้องการแก้ตรงไหนครับ? ระบุเป็น “ฉาก N” หรือ “ฉาก N · ช็อต M” ในข้อความ (เช่น “ฉาก 2 · ช็อต 1 ให้กล้องซูมเข้า”) เลือกฉาก/ช็อตใน timeline พิมพ์ “ทุกฉาก” / “ทั้งเรื่อง” เพื่อแก้ทั้งตอน หรือบอกชื่อตัวละคร/สถานที่ที่จะแก้ · ยังไม่คิดแต้ม"
 	}
 	current := 0
 	if target != nil {
@@ -171,6 +171,24 @@ func filmPromptCheck(prompt string, scenes [][]int, target *filmPos) string {
 	return ""
 }
 
+// filmElementWords name an element in a message ("แก้ตัวละคร...", "change the location").
+var filmElementWords = regexp.MustCompile(`(?i)ตัวละคร|สถานที่|ของสำคัญ|องค์ประกอบ|พร็อพ|\b(?:characters?|locations?|props?|elements?)\b`)
+
+// filmElementEdit tells whether a message is about an element rather than a position: it says
+// "ตัวละคร" and the like, or names an existing element (with or without @/#).
+func filmElementEdit(prompt string, names []string) bool {
+	if filmElementWords.MatchString(prompt) {
+		return true
+	}
+	lower := strings.ToLower(prompt)
+	for _, n := range names {
+		if n = strings.ToLower(strings.TrimSpace(n)); utf8.RuneCountInString(n) >= 2 && strings.Contains(lower, n) {
+			return true
+		}
+	}
+	return false
+}
+
 // filmShotOfScene tells whether the words between "ช็อต M" and a following "ฉาก N" tie them
 // ("ช็อต 2 ของฉาก 3", "ช็อต 2 ในฉาก 3"), as opposed to a list ("ฉาก 1 ช็อต 3, ฉาก 2").
 func filmShotOfScene(gap string) bool {
@@ -188,13 +206,19 @@ func filmMentionNumber(n int) string {
 // ---------- Assistant operations ----------
 
 type filmPlanOp struct {
-	Op        string        `json:"op"` // add | delete | edit | voice
+	Op        string        `json:"op"` // add | delete | edit | voice | element
 	Scene     int           `json:"scene,omitempty"`
 	Shot      int           `json:"shot,omitempty"`
 	NewScene  bool          `json:"newScene,omitempty"`
 	Data      *filmPlanShot `json:"data,omitempty"`
 	Character string        `json:"character,omitempty"`
 	Voice     string        `json:"voice,omitempty"`
+	// element: an existing character, location or prop changed everywhere it appears.
+	Kind    string `json:"kind,omitempty"`
+	Name    string `json:"name,omitempty"`
+	NewName string `json:"newName,omitempty"`
+	Spec    string `json:"spec,omitempty"`
+	Subject string `json:"subject,omitempty"`
 }
 
 // filmEditOp is an operation resolved to stored ids, so it still applies after confirmation.
@@ -208,6 +232,69 @@ type filmEditOp struct {
 	Scene  string               `json:"scene,omitempty"`
 	Shot   *req.FilmShotRequest `json:"shot,omitempty"`
 	Voice  *filmEditVoiceTarget `json:"voice,omitempty"`
+	// Element: the new name, spec or subject of an existing element ("" keeps the field).
+	Element *filmEditElement `json:"element,omitempty"`
+}
+
+type filmEditElement struct {
+	ID      string `json:"id"`
+	Name    string `json:"name,omitempty"`
+	Spec    string `json:"spec,omitempty"`
+	Subject string `json:"subject,omitempty"`
+}
+
+// filmSideOp tells the operations applied to elements and voices after the shot list changes.
+func filmSideOp(op filmEditOp) bool { return op.Op == "voice" || op.Op == "element" }
+
+// filmElementLabel names an element the way chat does: @character, #location, or the prop's name.
+func filmElementLabel(el *models.FilmElement) string {
+	switch el.Kind {
+	case "character":
+		return "@" + el.Name
+	case "location":
+		return "#" + el.Name
+	}
+	return el.Name
+}
+
+// filmElementsAfter is the element map with the element operations applied.
+func filmElementsAfter(byID map[string]*models.FilmElement, ops []filmEditOp) map[string]*models.FilmElement {
+	after := make(map[string]*models.FilmElement, len(byID))
+	for id, el := range byID {
+		after[id] = el
+	}
+	for _, op := range ops {
+		if op.Op != "element" || op.Element == nil || after[op.Element.ID] == nil {
+			continue
+		}
+		el := *after[op.Element.ID]
+		if op.Element.Name != "" {
+			el.Name = op.Element.Name
+		}
+		if op.Element.Spec != "" {
+			el.Spec = op.Element.Spec
+		}
+		if op.Element.Subject != "" {
+			el.Subject = op.Element.Subject
+		}
+		after[op.Element.ID] = &el
+	}
+	return after
+}
+
+// filmElementLosses lists the positions whose paid, up-to-date clip an element change makes out of date.
+func filmElementLosses(shots []filmShot, before, after map[string]*models.FilmElement, style string) []string {
+	out := []string{}
+	scenes := filmScenes(shots)
+	for i := range shots {
+		sh := &shots[i]
+		if sh.Video == nil || sh.Video.Status != "succeeded" || !filmVideoFresh(sh.Video, sh, before, style) || filmVideoFresh(sh.Video, sh, after, style) {
+			continue
+		}
+		pos := filmPosOf(scenes, i)
+		out = append(out, filmPosLabel(pos.Scene, pos.Shot))
+	}
+	return out
 }
 
 type filmEditVoiceTarget struct {
@@ -422,6 +509,35 @@ func filmResolveOps(ops []filmPlanOp, d *filmDocument, resolve func(kind, name s
 			}
 			touched["voice:"+id] = "voice"
 			out = append(out, filmEditOp{Op: "voice", Label: "เสียงของ @" + name, Voice: &filmEditVoiceTarget{CharacterID: id, Name: name, VoiceName: v.VoiceName, Voice: voice}})
+		case "element":
+			kind := strings.TrimSpace(op.Kind)
+			if filmAssetKinds[kind] == "" {
+				kind = "character"
+			}
+			id := resolve(kind, op.Name)
+			el := byID[id]
+			if el == nil {
+				return nil, &filmEditError{fmt.Sprintf("ไม่พบ “%s” ในแท็บองค์ประกอบ ช่วยระบุชื่อให้ตรง", filmElementName(op.Name))}
+			}
+			next := filmEditElement{ID: id}
+			if n := directorClipRunes(filmElementName(op.NewName), filmNameMax); n != "" && n != el.Name {
+				next.Name = n
+			}
+			if sp := directorClipRunes(strings.TrimSpace(op.Spec), filmSpecMax); sp != "" && sp != el.Spec {
+				next.Spec = sp
+			}
+			if el.Kind == "character" && op.Subject != "" && filmSubjects[op.Subject] && op.Subject != el.Subject {
+				next.Subject = op.Subject
+			}
+			if next.Name == "" && next.Spec == "" && next.Subject == "" || touched["element:"+id] != "" {
+				continue
+			}
+			touched["element:"+id] = "element"
+			label := filmElementLabel(el)
+			if next.Name != "" {
+				label += " เป็น " + next.Name
+			}
+			out = append(out, filmEditOp{Op: "element", Label: label, Element: &next})
 		}
 	}
 	// An edit of a shot that is also deleted is dropped.
@@ -690,9 +806,10 @@ func filmOpsPrompt(in *filmPlanJob) string {
 - {"op":"add","scene":N,"shot":M,"data":SHOT} inserts a new shot that becomes ฉาก N · ช็อต M of that scene (it goes in front of the current shot M; M = the scene's shot count + 1 adds it at the end of the scene). Several adds with the same scene and shot are inserted in order. A shot added inside a scene is a new camera angle with its own clip; set "transition":"continue" in its data only if it must continue the previous clip's motion without a cut.
 - {"op":"add","scene":N,"newScene":true,"data":SHOT} inserts a new scene in front of the current scene N (N = scene count + 1 adds it at the end); more adds with the same scene and newScene continue that new scene in order.
 - {"op":"voice","character":"name","voice":"preset id"} gives a character another preset voice (the server re-dubs its clips).
-If the request is ambiguous (you cannot tell which position or what to change), do not guess: return "question" (Thai, one short question) and an empty "ops".
+- {"op":"element","kind":"character|location|prop","name":"its current exact name","newName":"Thai, only to rename","spec":"English, the COMPLETE new spec (<=600 chars), only when its look changes","subject":"human|animal|creature, characters only"} changes an existing character, location or prop everywhere it appears. Use it whenever the user changes who or what an element is (not a single shot); it needs no position. When it renames, also "edit" every shot whose action, blocking or camera text names the old name, writing the new one.
+If the request is ambiguous (you cannot tell which position, which element or what to change), do not guess: return "question" (Thai, one short question) and an empty "ops".
 `)
-	b.WriteString(filmPlanRulesText(in.Filmed) + "\n" + filmSkillsText(in.Skills))
+	b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
 	shotJSON := `{"transition":"angle","seconds":5,"characters":["names"],"location":"name","props":["names"],"blocking":"English","action":"English","camera":"English","cuts":[{"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
 	b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences naming every position you changed as ฉาก N · ช็อต M","question":"","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","voice":"preset id, characters only"}],"ops":[{"op":"edit","scene":1,"shot":1,"data":{"camera":"English"}},{"op":"add","scene":1,"shot":2,"data":` + shotJSON + `}]}` + "\n")
 	fmt.Fprintf(&b, "Current episode data: %s\n", ctx)
@@ -751,11 +868,14 @@ func (f *FilmFacade) planOpsJob(c context.Context, j *models.FilmJob, in *filmPl
 		if len(ops) == 0 {
 			return fail(&filmEditError{unclear})
 		}
-		structural, voices := []filmEditOp{}, []filmEditOp{}
+		structural, voices, changes := []filmEditOp{}, []filmEditOp{}, []filmEditOp{}
 		for _, op := range ops {
-			if op.Op == "voice" {
+			switch op.Op {
+			case "voice":
 				voices = append(voices, op)
-			} else {
+			case "element":
+				changes = append(changes, op)
+			default:
 				structural = append(structural, op)
 			}
 		}
@@ -777,6 +897,10 @@ func (f *FilmFacade) planOpsJob(c context.Context, j *models.FilmJob, in *filmPl
 		// Confirmation: losing or outdating a paid clip, or a voice change that costs points.
 		pending := &filmPendingEdit{ID: uuid.NewString(), Ops: ops, Story: story, Reply: reply, Layout: filmLayout(d.Shots), CreatedAt: time.Now().UTC()}
 		pending.Deletes, pending.Outdated = filmEditLosses(&d, valid, structural, byID, s.Style)
+		if len(changes) > 0 {
+			// Changing a character, place or prop outdates every paid clip that shows it.
+			pending.Outdated = append(pending.Outdated, filmElementLosses(valid, byID, filmElementsAfter(byID, changes), s.Style)...)
+		}
 		if len(voices) > 0 {
 			after, changed := filmVoicesAfter(byID, voices)
 			preview := filmDocument{Shots: valid, Drafts: d.Drafts}
@@ -801,14 +925,14 @@ func (f *FilmFacade) planOpsJob(c context.Context, j *models.FilmJob, in *filmPl
 			}
 			_, pending.RedubPoints, pending.VideoPoints, pending.Remake, pending.Stale = f.filmVoiceImpact(&preview, byID, after, s.Style, changed)
 		}
-		summary := filmOpsSummary(ops)
+		summary := filmOpsSummary(ops) + filmElementNote(changes, byID)
 		if len(pending.Deletes) > 0 || len(pending.Outdated) > 0 || pending.RedubPoints+pending.VideoPoints > 0 {
 			d.Pending = pending
 			filmAddMessage(&d, filmMessage{Role: "assistant", Text: reply + " · " + summary + " · รอยืนยันก่อนแก้", Target: in.Target, At: time.Now().UTC()})
 		} else {
 			d.Shots, d.Story = valid, story
-			// Voices that change no paid clip are set right after this transaction.
-			direct = voices
+			// Voices and element changes that touch no paid clip are set right after this transaction.
+			direct = append(voices, changes...)
 			filmAddMessage(&d, filmMessage{Role: "assistant", Text: reply + " · " + summary + filmCreatedNote(len(created)), Target: in.Target, At: time.Now().UTC()})
 		}
 		d.Plan = nil
@@ -821,9 +945,67 @@ func (f *FilmFacade) planOpsJob(c context.Context, j *models.FilmJob, in *filmPl
 		return f.planFail(c, j, "จัดช็อตจากคำตอบของผู้ช่วยไม่สำเร็จ กรุณาลองใหม่", e)
 	}
 	if len(direct) > 0 && j.ProjectID != nil {
-		// The job is finished; a failure here leaves the old voice, which the user can set by hand.
-		if e = f.applyVoiceOps(c, j.ProjectID.String(), j.UserID.String(), j.ID.String(), direct, nil); e != nil {
-			log.Printf("film: plan job=%s voice change failed: %v", j.ID, e)
+		// The job is finished; a failure here leaves the old voice or element, which the user can set by hand.
+		if e = f.applyElementOps(c, j.UserID.String(), direct); e != nil {
+			log.Printf("film: plan job=%s element change failed: %v", j.ID, e)
+		}
+		if voices := filmOpsOf(direct, "voice"); len(voices) > 0 {
+			if e = f.applyVoiceOps(c, j.ProjectID.String(), j.UserID.String(), j.ID.String(), voices, nil); e != nil {
+				log.Printf("film: plan job=%s voice change failed: %v", j.ID, e)
+			}
+		}
+	}
+	return nil
+}
+
+// filmElementNote asks for a new reference image of every element whose look changed.
+func filmElementNote(ops []filmEditOp, byID map[string]*models.FilmElement) string {
+	names := []string{}
+	for _, op := range ops {
+		if op.Element != nil && (op.Element.Spec != "" || op.Element.Subject != "") && byID[op.Element.ID] != nil {
+			names = append(names, filmElementLabel(byID[op.Element.ID]))
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return " · กดสร้างภาพ " + strings.Join(names, ", ") + " ใหม่ในแท็บองค์ประกอบ ก่อนสร้างวิดีโอ"
+}
+
+// filmOpsOf keeps the operations of one kind.
+func filmOpsOf(ops []filmEditOp, kind string) []filmEditOp {
+	out := []filmEditOp{}
+	for _, op := range ops {
+		if op.Op == kind {
+			out = append(out, op)
+		}
+	}
+	return out
+}
+
+// applyElementOps saves the element changes (name, spec, subject) of an edit. The element's
+// reference image is kept; the reply asks for a new one when the look changed.
+func (f *FilmFacade) applyElementOps(c context.Context, user string, ops []filmEditOp) error {
+	for _, op := range ops {
+		if op.Op != "element" || op.Element == nil {
+			continue
+		}
+		x := op.Element
+		_, e := f.store.ChangeElement(c, x.ID, user, "", "", func(el *models.FilmElement, _ *models.DirectorSeries, _ repo.FilmAssetLoader) ([]models.FilmJob, error) {
+			if x.Name != "" {
+				el.Name = x.Name
+			}
+			if x.Spec != "" {
+				el.Spec = x.Spec
+			}
+			if x.Subject != "" && el.Kind == "character" {
+				el.Subject = x.Subject
+			}
+			el.Revision++
+			return nil, nil
+		})
+		if e != nil {
+			return e
 		}
 	}
 	return nil
@@ -838,7 +1020,7 @@ func filmCreatedNote(n int) string {
 
 // filmOpsSummary lists the operations by position, e.g. "แก้ ฉาก 2 · ช็อต 1 · ลบ ฉาก 3 · ช็อต 2".
 func filmOpsSummary(ops []filmEditOp) string {
-	verbs := map[string]string{"edit": "แก้", "delete": "ลบ", "add": "เพิ่ม", "voice": "เปลี่ยน"}
+	verbs := map[string]string{"edit": "แก้", "delete": "ลบ", "add": "เพิ่ม", "voice": "เปลี่ยน", "element": "แก้"}
 	parts := []string{}
 	for _, op := range ops {
 		parts = append(parts, verbs[op.Op]+" "+op.Label)
@@ -901,11 +1083,9 @@ func (f *FilmFacade) ConfirmPlan(c context.Context, projectID, user string, in r
 			if p.Layout != filmLayout(d.Shots) {
 				return dto.FilmEpisode{}, filmPlanStale()
 			}
-			voices, structural := []filmEditOp{}, []filmEditOp{}
+			voices, structural := filmOpsOf(p.Ops, "voice"), []filmEditOp{}
 			for _, op := range p.Ops {
-				if op.Op == "voice" {
-					voices = append(voices, op)
-				} else {
+				if !filmSideOp(op) {
 					structural = append(structural, op)
 				}
 			}
@@ -941,6 +1121,9 @@ func (f *FilmFacade) ConfirmPlan(c context.Context, projectID, user string, in r
 					return dto.FilmEpisode{}, e
 				}
 			}
+			if e = f.applyElementOps(c, user, p.Ops); e != nil {
+				return dto.FilmEpisode{}, e
+			}
 		}
 	}
 	hash := storyHash(struct {
@@ -966,7 +1149,7 @@ func (f *FilmFacade) ConfirmPlan(c context.Context, projectID, user string, in r
 		}
 		structural := []filmEditOp{}
 		for _, op := range p.Ops {
-			if op.Op != "voice" {
+			if !filmSideOp(op) {
 				structural = append(structural, op)
 			}
 		}
