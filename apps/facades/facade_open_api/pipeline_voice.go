@@ -115,6 +115,15 @@ func (f *PipelineFacade) speakVoice(c context.Context, p *models.StudioPipeline,
 	if !f.voiceAvailable() {
 		return pipelineVoiceFail(p, "VOICE_UNAVAILABLE", "ระบบเสียงพากย์ยังไม่พร้อมใช้งาน กรุณาลองใหม่ภายหลัง")
 	}
+	// Same line, same voice, same clip length as an earlier video: reuse its dubbed line and
+	// track instead of speaking (and charging) it again.
+	if prev := f.reusableVoice(c, p, frozen); prev != nil {
+		st.LineKey, st.Seconds, st.At, st.TrackKey = prev.LineKey, prev.Seconds, prev.At, prev.TrackKey
+		pipelineVoiceWrite(p, st)
+		log.Printf("pipeline: id=%s reuses the dubbed line of an earlier video", p.ID)
+		p.Stage = "video"
+		return nil
+	}
 	in, user := frozen.Request, p.UserID.String()
 	ref := pipelineKey(p, fmt.Sprintf("voice:%d", st.Attempt))
 	if e := chargePoints(c, user, pointFeatureVoice, ref, pointPrices.Voice); e != nil {
@@ -162,6 +171,46 @@ func (f *PipelineFacade) speakVoice(c context.Context, p *models.StudioPipeline,
 	st.LineKey, st.Seconds, st.At, st.TrackKey = prefix+"-line.mp3", seconds, at, prefix+"-dialogue.wav"
 	pipelineVoiceWrite(p, st)
 	p.Stage = "video"
+	return nil
+}
+
+// pipelineVoiceLookback is how many of the user's latest pipelines are searched for a line to reuse.
+const pipelineVoiceLookback = 30
+
+// pipelineSameLine reports whether two pipelines speak the same line with the same voice
+// settings into a clip of the same length, so one's dubbed line fits the other unchanged.
+func pipelineSameLine(a, b pipelineSnapshot) bool {
+	if a.Voice == nil || b.Voice == nil || strings.TrimSpace(a.Request.Dialogue) == "" {
+		return false
+	}
+	va, vb := *a.Voice, *b.Voice
+	return strings.TrimSpace(a.Request.Dialogue) == strings.TrimSpace(b.Request.Dialogue) &&
+		a.Request.DurationSeconds == b.Request.DurationSeconds &&
+		va.VoiceID == vb.VoiceID && va.Emotion == vb.Emotion && va.Speed == vb.Speed && va.Pitch == vb.Pitch
+}
+
+// reusableVoice finds a stored dubbed line among the user's recent pipelines that this one can
+// use as it is; nil when there is none (or the lookup fails: then the line is simply spoken).
+func (f *PipelineFacade) reusableVoice(c context.Context, p *models.StudioPipeline, frozen pipelineSnapshot) *pipelineVoiceState {
+	rows, _, e := f.store.List(c, p.UserID.String(), 1, pipelineVoiceLookback)
+	if e != nil {
+		return nil
+	}
+	for i := range rows {
+		old := &rows[i]
+		if old.ID == p.ID {
+			continue
+		}
+		st := pipelineVoiceRead(old)
+		if st.LineKey == "" || st.TrackKey == "" {
+			continue
+		}
+		var prev pipelineSnapshot
+		if json.Unmarshal(old.Inputs, &prev) != nil || !pipelineSameLine(prev, frozen) {
+			continue
+		}
+		return &st
+	}
 	return nil
 }
 
