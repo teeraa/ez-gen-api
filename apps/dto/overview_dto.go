@@ -61,6 +61,21 @@ type OverviewPointsDTO struct {
 	ByMenu  []OverviewPointMenuDTO   `json:"byMenu"`
 }
 
+// OverviewFailedItemDTO is one job that did not finish, for the dashboard's failed-work list.
+type OverviewFailedItemDTO struct {
+	ID string `json:"id"`
+	// Menu: image | video | film.
+	Menu      string    `json:"menu"`
+	Title     string    `json:"title"`
+	Reason    string    `json:"reason"`
+	Href      string    `json:"href"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+type OverviewFailedDTO struct {
+	Items []OverviewFailedItemDTO `json:"items"`
+}
+
 type OverviewLibraryDTO struct {
 	Items []OverviewItemDTO `json:"items"`
 	Total int64             `json:"total"`

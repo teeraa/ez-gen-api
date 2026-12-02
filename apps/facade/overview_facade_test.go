@@ -2,8 +2,10 @@ package facade
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	repo "github.com/ez-gen/ez-gen-api/apps/repositories"
 )
@@ -89,5 +91,34 @@ func TestOverviewPointLabels(t *testing.T) {
 	}
 	if got := overviewPointLabel("year", d); got != "2569" {
 		t.Fatalf("year label %q", got)
+	}
+}
+
+func TestOverviewReasonCollapsesAndClamps(t *testing.T) {
+	if got := overviewReason("  line one\n\n line  two \t"); got != "line one line two" {
+		t.Fatalf("collapse %q", got)
+	}
+	long := strings.Repeat("ก", 200)
+	got := overviewReason(long)
+	if n := utf8.RuneCountInString(got); n != 160 || got[len(got)-len("…"):] != "…" {
+		t.Fatalf("clamp len=%d %q", n, got)
+	}
+}
+
+func TestOverviewFailedReasonAlwaysHasText(t *testing.T) {
+	cases := []struct {
+		name, menu, kind, status, message, code, want string
+	}{
+		{"stored message wins", "image", "", "failed", "  เครือข่าย\nล่ม ", "GENERATION_FAILED", "เครือข่าย ล่ม"},
+		{"known code", "video", "", "failed", "", "PROVIDER_TIMEOUT", "ผู้ให้บริการตอบกลับช้าเกินกำหนด"},
+		{"unknown code falls to status", "image", "", "cancelled", "", "WEIRD_CODE", "ยกเลิกงานนี้แล้ว"},
+		{"video needs attention", "video", "", "needs_attention", "", "", "ค้างระหว่างดำเนินการ ต้องตรวจสอบ"},
+		{"film step from kind", "film", "shot_video", "failed", "", "", "การสร้างวิดีโอช็อตไม่สำเร็จ"},
+		{"film cancelled", "film", "export", "cancelled", "", "", "ยกเลิกการรวมไฟล์ภาพยนตร์"},
+	}
+	for _, c := range cases {
+		if got := overviewFailedReason(c.menu, c.kind, c.status, c.message, c.code); got != c.want {
+			t.Fatalf("%s: got %q want %q", c.name, got, c.want)
+		}
 	}
 }

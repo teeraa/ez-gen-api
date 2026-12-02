@@ -362,6 +362,95 @@ func (f *OverviewFacade) PointUsage(c context.Context, user, rangeStr string) (d
 	return buildPointUsage(unit, buckets, rows), nil
 }
 
+const overviewFailedLimit = 50
+
+var overviewFailedFallback = map[string]string{"image": "ภาพ", "video": "วิดีโอ", "film": "ภาพยนตร์"}
+
+// overviewReason keeps a failure message to one short readable line.
+func overviewReason(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) <= 160 {
+		return s
+	}
+	return string([]rune(s)[:159]) + "…"
+}
+
+// Friendly Thai text for the failure codes stored on image/video jobs; unknown codes fall through
+// to the status-based wording so the modal never shows a bare machine code.
+var overviewFailureCodeTH = map[string]string{
+	"SUBMISSION_INTERRUPTED": "ยืนยันการส่งงานไม่ได้ อาจถูกคิดค่าบริการแล้ว อย่าส่งซ้ำ",
+	"SUBMISSION_UNCERTAIN":   "ยืนยันผลการส่งงานไม่ได้",
+	"WORKER_INTERRUPTED":     "ระบบประมวลผลหยุดกลางคัน",
+	"PROVIDER_TIMEOUT":       "ผู้ให้บริการตอบกลับช้าเกินกำหนด",
+	"PROVIDER_ERROR":         "ผู้ให้บริการเกิดข้อผิดพลาด",
+	"GENERATION_FAILED":      "สร้างไม่สำเร็จ กรุณาตรวจคำอธิบายแล้วลองใหม่",
+	"GENERATION_UNCERTAIN":   "ยังยืนยันผลการสร้างไม่ได้",
+	"INSUFFICIENT_POINTS":    "พอยต์ไม่เพียงพอ",
+}
+
+// What each film job makes, so a failed film job reads as the step that failed even though the
+// descriptive message lives in the episode document, not the job row.
+var overviewFilmKindTH = map[string]string{
+	"element_image": "การสร้างภาพองค์ประกอบ",
+	"shot_video":    "การสร้างวิดีโอช็อต",
+	"export":        "การรวมไฟล์ภาพยนตร์",
+}
+
+// overviewFailedReason always returns a human Thai reason: the stored message when there is one,
+// otherwise the failure code or the job's step and status. It never surfaces internal error text.
+func overviewFailedReason(menu, kind, status, message, code string) string {
+	if m := strings.TrimSpace(message); m != "" {
+		return overviewReason(m)
+	}
+	if menu == "film" {
+		noun := overviewFilmKindTH[kind]
+		if noun == "" {
+			noun = "งานภาพยนตร์"
+		}
+		if status == "cancelled" {
+			return "ยกเลิก" + noun
+		}
+		return noun + "ไม่สำเร็จ"
+	}
+	if th, ok := overviewFailureCodeTH[code]; ok {
+		return th
+	}
+	switch status {
+	case "cancelled":
+		return "ยกเลิกงานนี้แล้ว"
+	case "needs_attention":
+		return "ค้างระหว่างดำเนินการ ต้องตรวจสอบ"
+	default:
+		return "สร้างไม่สำเร็จ กรุณาลองใหม่"
+	}
+}
+
+// Failed lists the user's most recent unfinished work across menus, so the dashboard can show
+// exactly which jobs did not finish and link each back to the menu that made it.
+func (f *OverviewFacade) Failed(c context.Context, user string, limit int) (dto.OverviewFailedDTO, error) {
+	uid, e := uuid.Parse(user)
+	if e != nil {
+		return dto.OverviewFailedDTO{}, ErrValidation
+	}
+	if limit < 1 || limit > overviewFailedLimit {
+		limit = overviewFailedLimit
+	}
+	rows, e := f.repo.FailedJobs(c, uid, limit)
+	if e != nil {
+		return dto.OverviewFailedDTO{}, e
+	}
+	out := dto.OverviewFailedDTO{Items: make([]dto.OverviewFailedItemDTO, 0, len(rows))}
+	for _, r := range rows {
+		title := overviewTitle(strings.TrimSpace(r.Title))
+		if title == "" {
+			title = overviewFailedFallback[r.Menu]
+		}
+		reason := overviewFailedReason(r.Menu, r.Kind, r.Status, r.Message, r.Code)
+		out.Items = append(out.Items, dto.OverviewFailedItemDTO{ID: r.ID, Menu: r.Menu, Title: title, Reason: reason, Href: r.Href, CreatedAt: r.CreatedAt.UTC()})
+	}
+	return out, nil
+}
+
 // Library lists one kind of work from the menus that keep it outside the asset library.
 func (f *OverviewFacade) Library(c context.Context, user, kind, search string, page, limit int) (dto.OverviewLibraryDTO, error) {
 	uid, e := uuid.Parse(user)

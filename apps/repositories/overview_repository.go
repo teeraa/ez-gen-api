@@ -73,6 +73,53 @@ func (r *OverviewRepository) PointUsage(ctx context.Context, user uuid.UUID, uni
 	return rows, nil
 }
 
+// OverviewFailed is one unfinished job across the creation menus, with the raw signals the
+// facade turns into a human reason. Film keeps its failure in the episode document, not the job
+// row (and last_error is internal crash text), so film carries only its kind and status.
+type OverviewFailed struct {
+	Menu      string
+	ID        string
+	Title     string
+	Message   string
+	Code      string
+	Status    string
+	Kind      string
+	Href      string
+	CreatedAt time.Time
+}
+
+// FailedJobs lists the user's most recent failed work across image, video and film (voice is
+// stored only when it succeeds, so it has none), newest first. The buckets mirror the dashboard
+// counts: image/film = failed+cancelled, video = failed+needs_attention.
+func (r *OverviewRepository) FailedJobs(ctx context.Context, user uuid.UUID, limit int) ([]OverviewFailed, error) {
+	const query = `SELECT menu, id, title, message, code, status, kind, href, created_at FROM (
+    SELECT 'image' AS menu, j.id::text AS id, j.prompt AS title,
+           COALESCE(j.failure_message, '') AS message, COALESCE(j.failure_code, '') AS code,
+           j.status AS status, '' AS kind, '/studio/images' AS href, j.created_at AS created_at
+    FROM video_generation_jobs j
+    WHERE j.user_id = ? AND j.mode = 'text_image' AND j.deleted_at IS NULL AND j.status IN ('failed','cancelled')
+      AND NOT EXISTS (SELECT 1 FROM studio_pipelines p WHERE p.character_job_id = j.id)
+    UNION ALL
+    SELECT 'video', p.id::text,
+           COALESCE(NULLIF(p.inputs->'request'->>'scenePrompt',''), NULLIF(p.inputs->'request'->>'characterPrompt',''), '') AS title,
+           COALESCE(p.failure_message, ''), COALESCE(p.failure_code, ''), p.status, '', '/studio', p.created_at
+    FROM studio_pipelines p
+    WHERE p.user_id = ? AND p.deleted_at IS NULL AND p.status IN ('failed','needs_attention')
+    UNION ALL
+    SELECT 'film', f.id::text, s.name,
+           '', '', f.status, f.kind,
+           '/studio/film/' || s.id::text || COALESCE('/' || f.project_id::text, ''), f.created_at
+    FROM film_jobs f
+    JOIN director_series s ON s.id = f.series_id AND s.deleted_at IS NULL
+    WHERE f.user_id = ? AND f.kind IN ('element_image','shot_video','export') AND f.status IN ('failed','cancelled')
+  ) u ORDER BY created_at DESC LIMIT ?`
+	var rows []OverviewFailed
+	if e := r.db.WithContext(ctx).Raw(query, user, user, user, limit).Scan(&rows).Error; e != nil {
+		return nil, wrapErr("overview failed jobs", e)
+	}
+	return rows, nil
+}
+
 // OverviewFilmEpisode is a film-menu episode document with its series, for exports and clips.
 type OverviewFilmEpisode struct {
 	ProjectID     string

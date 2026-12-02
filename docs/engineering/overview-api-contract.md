@@ -43,6 +43,23 @@ Menus pool the three point ledgers: `film` = `film_point_entries`; `video` = `di
 plus `ai_point_entries` features `video_job`/`story_video`/editor/chat; `image` = `image_job`/`story_image`/`marketplace_ai`;
 `voice` = `voice`/`editor_voice`; `story_analysis` counts as `film`.
 
+## GET /overview/failed?limit=
+
+Most recent unfinished work across menus, newest first, for the dashboard's failed-work modal.
+`limit` 1–50 (default 50). Voice has none (a voice row is stored only when it succeeds).
+
+```json
+{ "items": [ { "id": "…", "menu": "image|video|film", "title": "…", "reason": "…", "href": "/studio/images", "createdAt": "…" } ] }
+```
+
+Buckets mirror the dashboard counts: image/film = failed+cancelled, video = failed+needs_attention.
+`title` is the prompt (image/video) or series name (film). `href` opens the menu the work was made in.
+
+`reason` is always a human Thai line, never empty and never internal error text: the stored failure
+message when there is one, else the failure code mapped to Thai, else the job's step and status
+(film reads from its `kind`, e.g. "การสร้างวิดีโอช็อตไม่สำเร็จ", since a failed film's detail lives
+in the episode document, not the job row).
+
 ## GET /overview/library?kind=&q=&page=&limit=
 
 `kind`: `film_character` · `film_video` (exports + finished shot clips) · `voice` · `product`.
