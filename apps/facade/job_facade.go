@@ -58,20 +58,23 @@ type JobFacade interface {
 // CreateJobInput is the validated payload for job creation.
 type CreateJobInput struct {
 	pipelineRenderingVersion string
-	draftSourceJobID         string
-	PinnedModel              *modelark.ModelConfig
-	Dialogue                 string
-	ReferenceAssetID         *string
-	Prompt                   string
-	Mode                     string
-	ModelID                  string
-	AspectRatio              string
-	DurationSeconds          int
-	Quality                  string
-	EnhancePrompt            bool
-	UploadID                 *string
-	SceneID                  *string
-	CharacterProfileID       *string
+	// subject is the pipeline character's kind ("animal"/"creature"/"human"/""); non-human
+	// subjects get an animal video treatment instead of the human one.
+	subject            string
+	draftSourceJobID   string
+	PinnedModel        *modelark.ModelConfig
+	Dialogue           string
+	ReferenceAssetID   *string
+	Prompt             string
+	Mode               string
+	ModelID            string
+	AspectRatio        string
+	DurationSeconds    int
+	Quality            string
+	EnhancePrompt      bool
+	UploadID           *string
+	SceneID            *string
+	CharacterProfileID *string
 	// CharacterProfileIDs takes precedence over CharacterProfileID. When both are empty
 	// and SceneID is set, the scene's own characters are used.
 	CharacterProfileIDs []string
@@ -769,6 +772,7 @@ func (f *jobFacade) PollAndUpdate(ctx context.Context, job *models.VideoGenerati
 func (f *jobFacade) buildCompilerInputs(ctx context.Context, userID string, in CreateJobInput, upload *models.Upload) (promptcompiler.Inputs, error) {
 	inputs := promptcompiler.Inputs{
 		PipelineRenderingVersion: in.pipelineRenderingVersion,
+		Subject:                  in.subject,
 		Dialogue:                 in.Dialogue,
 		DialogueAudio:            in.dialogueAudioKey != "",
 		ModelID:                  in.ModelID,

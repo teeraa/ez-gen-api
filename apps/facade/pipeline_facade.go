@@ -48,6 +48,11 @@ func pipelineRenderingVersion(visualStyle string) string {
 	return characterdesign.PipelineCompilerVersion
 }
 
+// pipelineSubject detects whether the character prompt describes a person, animal or creature;
+// animals and creatures take a non-human path through both the reference image and the video so
+// they stay the real subject instead of being cast as a person.
+func pipelineSubject(characterPrompt string) string { return filmDetectSubject(characterPrompt) }
+
 type pipelineSnapshot struct {
 	SourceDraftID    string                    `json:"sourceDraftId,omitempty"`
 	SourceDraftJobID string                    `json:"sourceDraftJobId,omitempty"`
@@ -89,7 +94,7 @@ func pipelineOutputSupported(image dto.ImageCapabilitiesDTO, m modelark.ModelCon
 
 // pipelineCompileInputs is the prompt Create validates; Preflight measures the same one.
 func pipelineCompileInputs(in req.CreatePipelineRequest) promptcompiler.Inputs {
-	return promptcompiler.Inputs{PipelineRenderingVersion: pipelineRenderingVersion(in.VisualStyle), Dialogue: in.Dialogue, ModelID: in.ModelID, Quality: in.Quality, Scene: &promptcompiler.SceneInputs{Description: in.ScenePrompt}, Assets: []promptcompiler.AssetRef{{Role: "reference", MimeType: "image/png", StorageKey: "generated/image.png"}}}
+	return promptcompiler.Inputs{PipelineRenderingVersion: pipelineRenderingVersion(in.VisualStyle), Subject: pipelineSubject(in.CharacterPrompt), Dialogue: in.Dialogue, ModelID: in.ModelID, Quality: in.Quality, Scene: &promptcompiler.SceneInputs{Description: in.ScenePrompt}, Assets: []promptcompiler.AssetRef{{Role: "reference", MimeType: "image/png", StorageKey: "generated/image.png"}}}
 }
 
 // Preflight applies Create's text and settings checks without touching storage, so the studio
@@ -684,7 +689,7 @@ func (f *PipelineFacade) advance(c context.Context, p *models.StudioPipeline, fr
 			if asset == nil {
 				return ErrAssetSource
 			}
-			input := CreateJobInput{pipelineRenderingVersion: frozen.RenderingVersion, PinnedModel: &frozen.VideoModel, Draft: in.Draft, Prompt: in.ScenePrompt, Dialogue: in.Dialogue, ReferenceAssetID: asset, Mode: "image_image", ModelID: in.ModelID, AspectRatio: in.AspectRatio, DurationSeconds: in.DurationSeconds, Quality: in.Quality, IdempotencyKey: &key}
+			input := CreateJobInput{pipelineRenderingVersion: frozen.RenderingVersion, subject: pipelineSubject(in.CharacterPrompt), PinnedModel: &frozen.VideoModel, Draft: in.Draft, Prompt: in.ScenePrompt, Dialogue: in.Dialogue, ReferenceAssetID: asset, Mode: "image_image", ModelID: in.ModelID, AspectRatio: in.AspectRatio, DurationSeconds: in.DurationSeconds, Quality: in.Quality, IdempotencyKey: &key}
 			if frozen.SourceDraftJobID != "" {
 				input.draftSourceJobID = frozen.SourceDraftJobID
 				input.ReferenceAssetID = nil

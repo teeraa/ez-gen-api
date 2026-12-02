@@ -195,7 +195,17 @@ func (f *StudioFacade) createImage(c context.Context, user string, in requests.C
 			mode = "image_to_image"
 		}
 		compilerVersion := characterdesign.CompilerVersion
-		if renderingVersion == characterdesign.PipelineStylized3DCompilerVersion || renderingVersion == promptcompiler.PipelineCinematicVideoVersion || renderingVersion == promptcompiler.PipelineFilmedHumanVideoVersion {
+		// A pipeline call (renderingVersion set) for an animal or creature gets a non-human reference,
+		// because the human-shaped character prompts otherwise turn "แมวดำ" into a person.
+		subject := ""
+		if renderingVersion != "" {
+			subject = filmDetectSubject(in.Prompt)
+		}
+		if subject == filmSubjectAnimal || subject == filmSubjectCreature {
+			realistic := in.VisualStyle == "" || in.VisualStyle == "auto" || in.VisualStyle == "cinematic_realistic"
+			compilerVersion = characterdesign.PipelineNonHumanCompilerVersion
+			prompt, e = characterdesign.CompilePipelineNonHuman(in.Prompt, subject, options, realistic, uploadID != nil)
+		} else if renderingVersion == characterdesign.PipelineStylized3DCompilerVersion || renderingVersion == promptcompiler.PipelineCinematicVideoVersion || renderingVersion == promptcompiler.PipelineFilmedHumanVideoVersion {
 			compilerVersion = characterdesign.PipelineStylized3DCompilerVersion
 			prompt, e = characterdesign.CompilePipelineStylized3D(in.Prompt, options, uploadID != nil)
 		} else if renderingVersion == characterdesign.PipelinePolished3DCompilerVersion {

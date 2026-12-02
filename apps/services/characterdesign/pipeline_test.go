@@ -244,6 +244,38 @@ func TestPipelineStylized3DUsesMatteRenderedSurface(t *testing.T) {
 	}
 }
 
+func TestCompilePipelineNonHumanKeepsAnimalNotPerson(t *testing.T) {
+	t.Parallel()
+	// Realistic: a photographic animal, not the human art direction.
+	real, err := CompilePipelineNonHuman("แมวดำ", "animal", Options{VisualStyle: "cinematic_realistic"}, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"wildlife reference photograph of a real, living animal", "photorealistic", "แมวดำ", "not a person and not a synthetic", "four legs", "no human hands or feet.", "standing on all its own legs"} {
+		if !strings.Contains(real, want) {
+			t.Errorf("realistic missing %q", want)
+		}
+	}
+	for _, bad := range []string{"human anatomy", "natural human", "digital-human", "A-pose", "character reference"} {
+		if strings.Contains(real, bad) {
+			t.Errorf("realistic leaks human/synthetic cue %q", bad)
+		}
+	}
+	// Stylized: keeps the chosen art style but still an animal.
+	anime, err := CompilePipelineNonHuman("a baby dragon", "creature", Options{VisualStyle: "anime"}, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Anime character design", "creature", "not a person", "never a human"} {
+		if !strings.Contains(anime, want) {
+			t.Errorf("stylized missing %q", want)
+		}
+	}
+	if _, err := CompilePipelineNonHuman("x", "animal", Options{VisualStyle: "invalid"}, false, false); err == nil {
+		t.Fatal("invalid style accepted")
+	}
+}
+
 func TestPipelineV5ImagePromptRemainsByteStable(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

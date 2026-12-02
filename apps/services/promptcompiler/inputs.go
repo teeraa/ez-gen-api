@@ -18,7 +18,11 @@ const (
 type Inputs struct {
 	FilmedLook               FilmedLook
 	PipelineRenderingVersion string
-	Dialogue                 string
+	// Subject is the pipeline character's kind ("animal"/"creature"/"human"/""). An animal or
+	// creature gets a non-human reference treatment so the video keeps it as the real subject
+	// instead of casting it as a person.
+	Subject  string
+	Dialogue string
 	// DialogueAudio: the dialogue is already spoken in reference audio 1 (a dubbed voice track),
 	// so the video lip-syncs to it instead of voicing the line itself.
 	DialogueAudio bool

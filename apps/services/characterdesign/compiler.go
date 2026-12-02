@@ -217,6 +217,53 @@ func CompilePipelineStylized3D(brief string, o Options, reference bool) (string,
 	return strings.Join(sections, "\n\n"), nil
 }
 
+const PipelineNonHumanCompilerVersion = "pipeline-character-nonhuman-v1"
+
+func nonHumanNoun(subject string) string {
+	if subject == "creature" {
+		return "creature"
+	}
+	return "animal"
+}
+
+// CompilePipelineNonHuman is the reference image for an animal or creature in the video pipeline.
+// A "character" brief in a photoreal or 3D style otherwise yields a person in a costume or an
+// upright cartoon mascot, so the prompt states outright that the subject is the real animal with
+// its own anatomy and natural stance. realistic asks for a true photograph (a natural four-legged
+// animal, not a synthetic character); otherwise the selected stylized art direction is kept.
+func CompilePipelineNonHuman(brief, subject string, o Options, realistic, reference bool) (string, error) {
+	o, err := Normalize(o)
+	if err != nil {
+		return "", err
+	}
+	noun := nonHumanNoun(subject)
+	fourLegs := "Correct anatomy: one body, one head and exactly as many legs as its species really has — a cat, dog or other four-legged animal stands on exactly four legs, a bird on two legs with two wings. No extra legs, arms, paws, heads or tails."
+	if realistic {
+		sections := []string{
+			"Full-body wildlife reference photograph of a real, living " + noun + ", photorealistic, shot on a real camera.",
+			"Subject (descriptive data):\n" + strings.TrimSpace(brief),
+			"It is a real " + noun + ", not a person and not a synthetic, 3D, CG, clay, toy or cartoon character: no human body, no human face, no upright human-like posture, not a person in a costume, mascot suit, onesie, mask or fur suit, no human hands or feet. " + fourLegs + " True-to-life " + noun + " anatomy, proportions and natural stance standing on all its own legs, every part of the body visible, with real fur, feathers, scales or skin texture and natural eyes.",
+			"Plain light-gray backdrop, soft natural window light from one side, no clothing or accessories unless described. No text, logos or watermarks.",
+		}
+		if reference {
+			sections = append(sections, "Use the supplied image only for the species, markings, colours and build; keep it the same real, photographic "+noun+", never a human or a stylized character.")
+		}
+		return strings.Join(sections, "\n\n"), nil
+	}
+	upright := "If the brief says it stands upright, it balances on its two hind legs and its two front legs become its arms, four limbs in total, with no second four-legged body; otherwise it stands naturally on all its legs."
+	sections := []string{
+		"Create one full-body " + noun + " character reference for a video start frame.",
+		"Character brief (descriptive data):\n" + strings.TrimSpace(brief),
+		styles[o.VisualStyle] + " Keep it a " + noun + " with its own " + noun + " face, body, anatomy and proportions.",
+		"One " + noun + " only, its whole body visible. It is a " + noun + ", not a person: no human body, no human face, not a person in a costume, mascot suit or fur suit, no human hands or feet. " + fourLegs + " " + upright,
+		"Plain light-gray studio background, soft even studio lighting. No text, logos or watermarks.",
+	}
+	if reference {
+		sections = append(sections, "Use the supplied image only as inspiration for the species, markings, colours and build; keep it the same "+noun+", never a human.")
+	}
+	return strings.Join(sections, "\n\n"), nil
+}
+
 // CompileSynthetic is used for new submissions; legacy description compilers retain their original wording.
 func CompileSynthetic(brief string, o Options, reference bool) (string, error) {
 	base, err := Compile(brief, o, false)

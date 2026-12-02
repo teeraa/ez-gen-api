@@ -197,7 +197,7 @@ func Compile(in Inputs, model modelark.ModelConfig) (*Result, error) {
 // assemblePrompt builds the control and content sections of the text prompt. Compile and
 // PromptUsage both use it, so a preflight budget always matches what Compile enforces.
 func assemblePrompt(in Inputs) (controls, sections []string, negativeInstructions string) {
-	controls = referenceControls(in.Assets, in.PipelineRenderingVersion, activeFilmedLook(in))
+	controls = referenceControls(in.Assets, in.PipelineRenderingVersion, in.Subject, activeFilmedLook(in))
 	if in.Scene != nil {
 		if in.Scene.SettingOverride != "" {
 			controls = append(controls, "Scene environment: "+in.Scene.SettingOverride)
@@ -343,11 +343,26 @@ func activeFilmedLook(in Inputs) FilmedLook {
 	return ""
 }
 
-func referenceControls(assets []AssetRef, pipelineRenderingVersion string, looks ...FilmedLook) []string {
+// subjectNonHuman reports whether the pipeline subject is an animal or creature.
+func subjectNonHuman(subject string) bool { return subject == "animal" || subject == "creature" }
+
+func subjectNoun(subject string) string {
+	if subject == "creature" {
+		return "creature"
+	}
+	return "animal"
+}
+
+func referenceControls(assets []AssetRef, pipelineRenderingVersion, subject string, looks ...FilmedLook) []string {
 	var look FilmedLook
 	if pipelineRenderingVersion == PipelineFilmedHumanVideoVersion && len(looks) > 0 && (looks[0] == FilmedLookNatural || looks[0] == FilmedLookCinematic) {
 		look = looks[0]
 	}
+	nonHuman := subjectNonHuman(subject)
+	// Only the realistic pipeline treatments ask for photographic footage; the others keep the
+	// selected stylized art direction, so an animal stays a stylized animal, not a real one.
+	realistic := pipelineRenderingVersion == PipelineFilmedHumanVideoVersion || pipelineRenderingVersion == PipelineCinematicVideoVersion
+	noun := subjectNoun(subject)
 	sceneLook := false
 	var controls []string
 	imageIndex := 0
@@ -365,7 +380,11 @@ func referenceControls(assets []AssetRef, pipelineRenderingVersion string, looks
 			controls = append(controls, fmt.Sprintf("Image %d: preserve the complete supplied ending frame, including its composition and background, as the video end", imageIndex))
 		case modelark.RoleReferenceImage:
 			hasImageSubject = true
-			if pipelineRenderingVersion == PipelineFilmedHumanVideoVersion && asset.PoseCasting && look != "" {
+			if nonHuman && realistic {
+				controls = append(controls, fmt.Sprintf("Image %d: appearance reference for the %s's species, markings, colours and build only. Keep it the same real, photographic %s with true-to-life %s anatomy and its natural species-correct stance (a four-legged animal stays on all four legs); do not turn it into a person, a human, an upright humanoid, or a cartoon, CG or 3D character.", imageIndex, noun, noun, noun))
+			} else if nonHuman {
+				controls = append(controls, fmt.Sprintf("Image %d: appearance reference for the %s only. Keep it the same %s with its own %s anatomy in the selected art style; never replace it with a human or a person in a costume.", imageIndex, noun, noun, noun))
+			} else if pipelineRenderingVersion == PipelineFilmedHumanVideoVersion && asset.PoseCasting && look != "" {
 				sceneLook = true
 				controls = append(controls, filmedPoseCastingTemplate(look, imageIndex))
 			} else if pipelineRenderingVersion == PipelineFilmedHumanVideoVersion && asset.PreserveScene && look != "" {
@@ -381,6 +400,14 @@ func referenceControls(assets []AssetRef, pipelineRenderingVersion string, looks
 		}
 	}
 	if hasImageSubject && sceneLook {
+		return controls
+	}
+	if hasImageSubject && nonHuman {
+		if realistic {
+			controls = append(controls, fmt.Sprintf("The %s performs as itself with natural %s movement and photoreal fur, skin, scales or feathers; it is never a human actor, a person in a costume or mascot suit, has no human face or hands, keeps its real number of legs (four for a cat or dog) and its natural species stance. Motivated natural lighting, real shadows and camera motion; no CG, cartoon, 3D-render, plastic or doll look.", noun, noun))
+		} else {
+			controls = append(controls, fmt.Sprintf("The %s performs as itself in the selected art style with natural %s movement and its real number of legs; it is never a human or a person in a costume, and keeps its own %s face and body, not a human one.", noun, noun, noun))
+		}
 		return controls
 	}
 	if hasImageSubject && pipelineRenderingVersion == PipelineFilmedHumanVideoVersion {
