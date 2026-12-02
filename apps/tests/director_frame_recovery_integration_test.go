@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	facade "github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
+	facade "github.com/ez-gen/ez-gen-api/apps/facade"
 	"github.com/ez-gen/ez-gen-api/apps/services/videoprocessing"
 	"os"
 	"os/exec"
@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	dto "github.com/ez-gen/ez-gen-api/apps/dto/dto_open_api"
+	dto "github.com/ez-gen/ez-gen-api/apps/dto"
 	"github.com/ez-gen/ez-gen-api/apps/models"
 	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
 	"github.com/google/uuid"

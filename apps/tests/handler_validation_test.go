@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/ez-gen/ez-gen-api/apps/handlers/handler_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/handler"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
@@ -25,7 +25,7 @@ func TestJobHandler_CreateJob_ValidationError(t *testing.T) {
 	})
 
 	// We wire a nil facade; the handler must reject the invalid request before calling the facade.
-	jh := handler_open_api.NewJobHandler(nil)
+	jh := handler.NewJobHandler(nil)
 	jh.RegisterRoutes(app)
 
 	// Missing required fields

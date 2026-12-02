@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	repo "github.com/ez-gen/ez-gen-api/apps/repositories/repository_open_api"
+	repo "github.com/ez-gen/ez-gen-api/apps/repositories"
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5"
 	"gorm.io/driver/postgres"

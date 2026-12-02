@@ -2,16 +2,16 @@ package crons
 
 import (
 	"context"
-	"github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/facade"
 	"time"
 )
 
 type VideoEditorWorker struct {
-	facade   *facade_open_api.VideoEditorFacade
+	facade   *facade.VideoEditorFacade
 	interval time.Duration
 }
 
-func NewVideoEditorWorker(f *facade_open_api.VideoEditorFacade, interval time.Duration) *VideoEditorWorker {
+func NewVideoEditorWorker(f *facade.VideoEditorFacade, interval time.Duration) *VideoEditorWorker {
 	return &VideoEditorWorker{facade: f, interval: interval}
 }
 func (w *VideoEditorWorker) Start(ctx context.Context) {

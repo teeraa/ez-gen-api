@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/facade"
 	"github.com/ez-gen/ez-gen-api/apps/models"
 	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
 	"github.com/google/uuid"
@@ -16,9 +16,9 @@ func TestBackgroundCompilerChangeDoesNotResubmitExistingVideo(t *testing.T) {
 	t.Parallel()
 	owner, key, uploadID := uuid.New(), uuid.NewString(), uuid.New()
 	upload := uploadID.String()
-	in := facade_open_api.CreateJobInput{Prompt: "A person walks at a market", Mode: "image_image", ModelID: "violet-motion-2", AspectRatio: "16:9", DurationSeconds: 5, Quality: "standard", IdempotencyKey: &key, UploadID: &upload}
+	in := facade.CreateJobInput{Prompt: "A person walks at a market", Mode: "image_image", ModelID: "violet-motion-2", AspectRatio: "16:9", DurationSeconds: 5, Quality: "standard", IdempotencyKey: &key, UploadID: &upload}
 	encoded, err := json.Marshal(struct {
-		Input      facade_open_api.CreateJobInput
+		Input      facade.CreateJobInput
 		FirstFrame string
 	}{Input: in})
 	if err != nil {
@@ -32,7 +32,7 @@ func TestBackgroundCompilerChangeDoesNotResubmitExistingVideo(t *testing.T) {
 	jobs := &submissionRepo{fakeJobRepo: newFakeJobRepo(job)}
 	provider := modelark.NewMockClient()
 	registry, _ := modelark.NewRegistry("")
-	facade := facade_open_api.NewJobFacade(jobs, nil, nil, nil, nil, nil, provider, registry, nil, nil, 3)
+	facade := facade.NewJobFacade(jobs, nil, nil, nil, nil, nil, provider, registry, nil, nil, 3)
 	got, err := facade.CreateJob(t.Context(), owner.String(), in)
 	if err != nil || got.JobID != job.ID.String() || got.Status != "submitted" {
 		t.Fatalf("existing request no longer replays: %+v %v", got, err)

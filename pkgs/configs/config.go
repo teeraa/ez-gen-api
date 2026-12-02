@@ -8,7 +8,7 @@ import (
 )
 
 type Config struct {
-	// Point prices for AI features outside Director/Film (see facade_open_api.PointPrices).
+	// Point prices for AI features outside Director/Film (see facade.PointPrices).
 	AIPointsEnabled         bool
 	AIChatMessagePoints     int
 	AIVideoPoints           int

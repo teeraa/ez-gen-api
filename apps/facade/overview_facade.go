@@ -1,0 +1,303 @@
+package facade
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	dto "github.com/ez-gen/ez-gen-api/apps/dto"
+	"github.com/ez-gen/ez-gen-api/apps/models"
+	repo "github.com/ez-gen/ez-gen-api/apps/repositories"
+	"github.com/google/uuid"
+)
+
+const (
+	overviewSignTTL     = time.Hour
+	overviewSamples     = 4
+	overviewSignWorkers = 8
+	overviewMaxLimit    = 50
+)
+
+// Library kinds served here; the library's own assets (character, video, prop) keep /assets.
+var overviewLibraryKinds = map[string]bool{"film_character": true, "film_video": true, "voice": true, "product": true}
+
+type overviewSigner interface {
+	SignedURL(ctx context.Context, key string, ttl time.Duration) (string, time.Time, error)
+}
+
+// OverviewFacade gathers the work of every creation menu for the dashboard and the work library.
+type OverviewFacade struct {
+	repo    *repo.OverviewRepository
+	storage overviewSigner
+}
+
+func NewOverviewFacade(r *repo.OverviewRepository, s overviewSigner) *OverviewFacade {
+	return &OverviewFacade{repo: r, storage: s}
+}
+
+// overviewMenu sorts status counts into done / failed / still working.
+func overviewMenu(key string, rows []repo.OverviewStatusCount) dto.OverviewMenuDTO {
+	m := dto.OverviewMenuDTO{Key: key, Samples: []dto.OverviewItemDTO{}}
+	for _, r := range rows {
+		m.Total += r.N
+		switch r.Status {
+		case "succeeded":
+			m.Succeeded += r.N
+		case "failed", "cancelled", "needs_attention":
+			m.Failed += r.N
+		default:
+			m.Active += r.N
+		}
+	}
+	return m
+}
+
+// overviewProducts: products are not generated, so the buckets are on sale / draft / archived.
+func overviewProducts(rows []repo.OverviewStatusCount) dto.OverviewMenuDTO {
+	m := dto.OverviewMenuDTO{Key: "marketplace", Samples: []dto.OverviewItemDTO{}}
+	for _, r := range rows {
+		m.Total += r.N
+		switch r.Status {
+		case "active":
+			m.Succeeded += r.N
+		case "archived":
+			m.Failed += r.N
+		default:
+			m.Active += r.N
+		}
+	}
+	return m
+}
+
+// sign fills URL and ExpiresAt of items[i] from keys[i]; an item whose key is empty or cannot be
+// signed keeps a nil URL, so one missing object never fails the whole page.
+func (f *OverviewFacade) sign(c context.Context, items []dto.OverviewItemDTO, keys []string) {
+	if f.storage == nil {
+		return
+	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, overviewSignWorkers)
+	for i, key := range keys {
+		if key == "" {
+			continue
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int, key string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if u, t, e := f.storage.SignedURL(c, key, overviewSignTTL); e == nil {
+				items[i].URL, items[i].ExpiresAt = &u, &t
+			}
+		}(i, key)
+	}
+	wg.Wait()
+}
+
+func overviewItems(rows []repo.OverviewMedia, kind, mediaType string, href func(repo.OverviewMedia) string) ([]dto.OverviewItemDTO, []string) {
+	items := make([]dto.OverviewItemDTO, 0, len(rows))
+	keys := make([]string, 0, len(rows))
+	for _, r := range rows {
+		mt := mediaType
+		if r.Key == "" {
+			mt = ""
+		}
+		items = append(items, dto.OverviewItemDTO{ID: r.ID, Kind: kind, Title: overviewTitle(r.Title), Subtitle: r.Subtitle, MediaType: mt, Seconds: r.Seconds, Href: href(r), CreatedAt: r.CreatedAt.UTC()})
+		keys = append(keys, r.Key)
+	}
+	return items, keys
+}
+
+// overviewTitle keeps long prompts and voice texts to one readable line.
+func overviewTitle(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) <= 120 {
+		return s
+	}
+	return string([]rune(s)[:119]) + "…"
+}
+
+func overviewHrefFilm(r repo.OverviewMedia) string { return "/studio/film/" + r.ParentID }
+func overviewHrefProduct(r repo.OverviewMedia) string {
+	return "/studio/marketplace/" + r.ParentID + "/products/" + r.ID
+}
+
+// overviewFilmVideos lists exported films and finished shot clips of the episodes, in their order.
+func overviewFilmVideos(eps []repo.OverviewFilmEpisode, search string) ([]dto.OverviewItemDTO, []string) {
+	items, keys := []dto.OverviewItemDTO{}, []string{}
+	needle := strings.ToLower(search)
+	for _, ep := range eps {
+		d, e := filmDecode(&models.FilmEpisode{Document: ep.Document})
+		if e != nil {
+			continue
+		}
+		name := ep.SeriesName
+		if ep.EpisodeTitle != nil && strings.TrimSpace(*ep.EpisodeTitle) != "" {
+			name += " · " + strings.TrimSpace(*ep.EpisodeTitle)
+		} else if ep.EpisodeNumber != nil {
+			name += fmt.Sprintf(" · ตอน %d", *ep.EpisodeNumber)
+		}
+		if needle != "" && !strings.Contains(strings.ToLower(name), needle) {
+			continue
+		}
+		href := "/studio/film/" + ep.SeriesID + "/" + ep.ProjectID
+		at := ep.UpdatedAt.UTC()
+		if x := d.Export; x != nil && x.Status == "succeeded" && x.Key != "" {
+			items = append(items, dto.OverviewItemDTO{ID: ep.ProjectID + ":export", Kind: "film_video", Title: name, Subtitle: fmt.Sprintf("ภาพยนตร์รวม %d คลิป", x.ClipCount), MediaType: "video", Href: href, CreatedAt: at})
+			keys = append(keys, x.Key)
+		}
+		// Scenes are runs of shots; a cut starts the next scene (same rule as the studio).
+		scene, shot := 0, 0
+		for i, sh := range d.Shots {
+			if i == 0 || sh.Transition == "cut" {
+				scene, shot = scene+1, 0
+			}
+			shot++
+			v := sh.Video
+			if v == nil || v.Status != "succeeded" || v.ClipKey == "" {
+				continue
+			}
+			items = append(items, dto.OverviewItemDTO{ID: ep.ProjectID + ":" + sh.ID, Kind: "film_clip", Title: name, Subtitle: fmt.Sprintf("ฉาก %d · ช็อต %d · %d วิ", scene, shot, sh.Seconds), MediaType: "video", Seconds: float64(sh.Seconds), Href: href, CreatedAt: at})
+			keys = append(keys, v.ClipKey)
+		}
+	}
+	return items, keys
+}
+
+// Dashboard counts what each creation menu made and shows a few recent results of each.
+func (f *OverviewFacade) Dashboard(c context.Context, user string) (dto.OverviewDTO, error) {
+	uid, e := uuid.Parse(user)
+	if e != nil {
+		return dto.OverviewDTO{}, ErrValidation
+	}
+	type menu struct {
+		key    string
+		counts func(context.Context, uuid.UUID) ([]repo.OverviewStatusCount, error)
+	}
+	out := dto.OverviewDTO{Menus: []dto.OverviewMenuDTO{}}
+	for _, m := range []menu{{"image", f.repo.ImageCounts}, {"video", f.repo.VideoCounts}, {"film", f.repo.FilmCounts}, {"voice", f.repo.VoiceCounts}} {
+		rows, e := m.counts(c, uid)
+		if e != nil {
+			return out, e
+		}
+		out.Menus = append(out.Menus, overviewMenu(m.key, rows))
+	}
+	rows, e := f.repo.ProductCounts(c, uid)
+	if e != nil {
+		return out, e
+	}
+	market := overviewProducts(rows)
+	if market.Extra, e = f.repo.ShopCount(c, uid); e != nil {
+		return out, e
+	}
+	out.Menus = append(out.Menus, market)
+
+	// Samples of every menu are signed together, so the page waits for one batch of URLs.
+	var all []dto.OverviewItemDTO
+	var keys []string
+	var spans [][2]int
+	add := func(items []dto.OverviewItemDTO, k []string) {
+		spans = append(spans, [2]int{len(all), len(all) + len(items)})
+		all, keys = append(all, items...), append(keys, k...)
+	}
+	images, e := f.repo.RecentImages(c, uid, overviewSamples)
+	if e != nil {
+		return out, e
+	}
+	add(overviewItems(images, "image", "image", func(repo.OverviewMedia) string { return "/studio/images" }))
+	videos, e := f.repo.RecentVideos(c, uid, overviewSamples)
+	if e != nil {
+		return out, e
+	}
+	add(overviewItems(videos, "video", "video", func(repo.OverviewMedia) string { return "/studio" }))
+	eps, e := f.repo.FilmEpisodes(c, uid)
+	if e != nil {
+		return out, e
+	}
+	films, filmKeys := overviewFilmVideos(eps, "")
+	if len(films) > overviewSamples {
+		films, filmKeys = films[:overviewSamples], filmKeys[:overviewSamples]
+	}
+	if len(films) < overviewSamples {
+		chars, _, e := f.repo.FilmCharacters(c, uid, "", overviewSamples-len(films), 0)
+		if e != nil {
+			return out, e
+		}
+		ci, ck := overviewItems(chars, "film_character", "image", overviewHrefFilm)
+		films, filmKeys = append(films, ci...), append(filmKeys, ck...)
+	}
+	add(films, filmKeys)
+	voices, _, e := f.repo.Voices(c, uid, "", overviewSamples, 0)
+	if e != nil {
+		return out, e
+	}
+	add(overviewItems(voices, "voice", "audio", func(repo.OverviewMedia) string { return "/studio/voice" }))
+	products, _, e := f.repo.Products(c, uid, "", overviewSamples, 0)
+	if e != nil {
+		return out, e
+	}
+	add(overviewItems(products, "product", "image", overviewHrefProduct))
+
+	f.sign(c, all, keys)
+	for i, sp := range spans {
+		out.Menus[i].Samples = append(out.Menus[i].Samples, all[sp[0]:sp[1]]...)
+	}
+	return out, nil
+}
+
+// Library lists one kind of work from the menus that keep it outside the asset library.
+func (f *OverviewFacade) Library(c context.Context, user, kind, search string, page, limit int) (dto.OverviewLibraryDTO, error) {
+	uid, e := uuid.Parse(user)
+	search = strings.TrimSpace(search)
+	if e != nil || !overviewLibraryKinds[kind] || utf8.RuneCountInString(search) > 200 {
+		return dto.OverviewLibraryDTO{}, ErrValidation
+	}
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > overviewMaxLimit {
+		limit = 20
+	}
+	offset := (page - 1) * limit
+	out := dto.OverviewLibraryDTO{Items: []dto.OverviewItemDTO{}, Page: page, Limit: limit}
+	var keys []string
+	switch kind {
+	case "film_character":
+		rows, n, e := f.repo.FilmCharacters(c, uid, search, limit, offset)
+		if e != nil {
+			return out, e
+		}
+		out.Items, keys = overviewItems(rows, kind, "image", overviewHrefFilm)
+		out.Total = n
+	case "film_video":
+		eps, e := f.repo.FilmEpisodes(c, uid)
+		if e != nil {
+			return out, e
+		}
+		items, all := overviewFilmVideos(eps, search)
+		out.Total = int64(len(items))
+		if offset < len(items) {
+			end := min(offset+limit, len(items))
+			out.Items, keys = items[offset:end], all[offset:end]
+		}
+	case "voice":
+		rows, n, e := f.repo.Voices(c, uid, search, limit, offset)
+		if e != nil {
+			return out, e
+		}
+		out.Items, keys = overviewItems(rows, kind, "audio", func(repo.OverviewMedia) string { return "/studio/voice" })
+		out.Total = n
+	case "product":
+		rows, n, e := f.repo.Products(c, uid, search, limit, offset)
+		if e != nil {
+			return out, e
+		}
+		out.Items, keys = overviewItems(rows, kind, "image", overviewHrefProduct)
+		out.Total = n
+	}
+	f.sign(c, out.Items, keys)
+	return out, nil
+}

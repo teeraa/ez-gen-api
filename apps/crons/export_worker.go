@@ -5,14 +5,14 @@ import (
 	"log"
 	"time"
 
-	"github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
-	"github.com/ez-gen/ez-gen-api/apps/repositories/repository_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/facade"
+	"github.com/ez-gen/ez-gen-api/apps/repositories"
 )
 
 // ExportWorker picks up queued storyboard exports and processes them via FFmpeg.
 type ExportWorker struct {
-	exports  repository_open_api.ExportRepository
-	facade   facade_open_api.ExportFacade
+	exports  repositories.ExportRepository
+	facade   facade.ExportFacade
 	interval time.Duration
 	batch    int
 	// processTimeout is the per-export context deadline.
@@ -21,8 +21,8 @@ type ExportWorker struct {
 }
 
 func NewExportWorker(
-	exports repository_open_api.ExportRepository,
-	facade facade_open_api.ExportFacade,
+	exports repositories.ExportRepository,
+	facade facade.ExportFacade,
 	interval time.Duration,
 	batch int,
 ) *ExportWorker {

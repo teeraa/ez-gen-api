@@ -7,16 +7,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/facade"
 )
 
 // FilmWorker runs the ภาพยนตร์ jobs (film_jobs). It never touches director_jobs.
 type FilmWorker struct {
-	facade *facade_open_api.FilmFacade
+	facade *facade.FilmFacade
 	n      int
 }
 
-func NewFilmWorker(f *facade_open_api.FilmFacade, n int) *FilmWorker {
+func NewFilmWorker(f *facade.FilmFacade, n int) *FilmWorker {
 	if n < 1 {
 		n = 1
 	}

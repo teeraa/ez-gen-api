@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
-	"github.com/ez-gen/ez-gen-api/apps/handlers/handler_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/facade"
+	"github.com/ez-gen/ez-gen-api/apps/handler"
 	"github.com/ez-gen/ez-gen-api/apps/models"
 	"github.com/gofiber/fiber/v2"
 )
@@ -18,9 +18,9 @@ func TestShareHandler_StatusCodesAndCaching(t *testing.T) {
 	f, _, job := shareFixture(t, models.JobStatusSucceeded, "outputs/u/j.mp4")
 	pending, _, pendingJob := shareFixture(t, models.JobStatusProcessing, "")
 
-	newApp := func(fac facade_open_api.ShareFacade, userID string) *fiber.App {
+	newApp := func(fac facade.ShareFacade, userID string) *fiber.App {
 		app := fiber.New()
-		h := handler_open_api.NewShareHandler(fac)
+		h := handler.NewShareHandler(fac)
 		h.RegisterPublicRoutes(app.Group("/api/v1/public"))
 		open := app.Group("/api/v1", func(c *fiber.Ctx) error {
 			c.Locals("userID", userID)

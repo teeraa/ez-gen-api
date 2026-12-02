@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/facade"
 	"github.com/ez-gen/ez-gen-api/apps/models"
 	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
 	"github.com/ez-gen/ez-gen-api/apps/services/storage"
@@ -36,7 +36,7 @@ func TestProgress_IsIndeterminateRegardlessOfHistory(t *testing.T) {
 		repo := newFakeJobRepo(job)
 		repo.averages = map[string][2]float64{"violet-motion-2": {40, 5}}
 		p, step, eta := getProgress(t, repo, job)
-		if p != 0 || step != facade_open_api.StepGenerating || eta != nil {
+		if p != 0 || step != facade.StepGenerating || eta != nil {
 			t.Fatalf("fabricated progress %d %s %v", p, step, eta)
 		}
 		if repo.averageCalls != 0 {
@@ -45,18 +45,18 @@ func TestProgress_IsIndeterminateRegardlessOfHistory(t *testing.T) {
 	}
 }
 func TestProgress_StepsByStatus(t *testing.T) {
-	saving := facade_open_api.StepSaving
+	saving := facade.StepSaving
 	for _, tc := range []struct {
 		status   models.JobStatus
 		current  *string
 		progress int
 		step     string
 	}{
-		{models.JobStatusQueued, nil, 0, facade_open_api.StepQueued},
-		{models.JobStatusProcessing, &saving, 0, facade_open_api.StepSaving},
-		{models.JobStatusSucceeded, nil, 100, facade_open_api.StepDone},
-		{models.JobStatusFailed, nil, 0, facade_open_api.StepFailed},
-		{models.JobStatusCancelled, nil, 0, facade_open_api.StepCancelled},
+		{models.JobStatusQueued, nil, 0, facade.StepQueued},
+		{models.JobStatusProcessing, &saving, 0, facade.StepSaving},
+		{models.JobStatusSucceeded, nil, 100, facade.StepDone},
+		{models.JobStatusFailed, nil, 0, facade.StepFailed},
+		{models.JobStatusCancelled, nil, 0, facade.StepCancelled},
 	} {
 		job := progressJob(tc.status, time.Minute)
 		job.CurrentStep = tc.current

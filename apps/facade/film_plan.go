@@ -1,0 +1,1007 @@
+package facade
+
+// Film chat planning (ภาพยนตร์ phase 3). A "plan" job asks the story LLM for the episode's story,
+// elements and shots, or rewrites one shot; the result replaces the episode's shots and adds any
+// new elements. Isolated from Director: it only calls Director's JSON decoder and text clipper.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	dto "github.com/ez-gen/ez-gen-api/apps/dto"
+	"github.com/ez-gen/ez-gen-api/apps/models"
+	req "github.com/ez-gen/ez-gen-api/apps/requests"
+	"github.com/google/uuid"
+)
+
+const (
+	filmPromptMax   = 2000
+	filmMessagesMax = 80
+	// filmTargetMin is one 5-second shot.
+	filmTargetMin        = 5
+	filmTargetMax        = 300
+	filmTargetDefault    = 60
+	filmPlanMaxElements  = 14
+	filmPlanHistoryTurns = 8
+)
+
+type filmStory struct {
+	Title    string `json:"title"`
+	Logline  string `json:"logline"`
+	Synopsis string `json:"synopsis"`
+	Theme    string `json:"theme"`
+}
+
+type filmMessage struct {
+	Role   string `json:"role"` // user | assistant
+	Text   string `json:"text"`
+	ShotID string `json:"shotId,omitempty"`
+	// Target is the position the message was about, as shown then ("ฉาก 2 · ช็อต 1").
+	Target string    `json:"target,omitempty"`
+	At     time.Time `json:"at"`
+	// Outline: this assistant message is a story outline to approve; Card is that outline (JSON),
+	// shown as a card under the message.
+	Outline bool   `json:"outline,omitempty"`
+	Card    string `json:"card,omitempty"`
+}
+
+type filmPlanState struct {
+	Status         string  `json:"status"` // queued | processing | failed
+	JobID          string  `json:"jobId"`
+	ShotID         string  `json:"shotId,omitempty"`
+	Target         string  `json:"target,omitempty"`
+	FailureMessage *string `json:"failureMessage,omitempty"`
+}
+
+// LLM schema.
+type filmPlanLine struct {
+	Speaker  string `json:"speaker"`
+	Line     string `json:"line"`
+	Delivery string `json:"delivery"`
+	Emotion  string `json:"emotion,omitempty"`
+}
+type filmPlanShot struct {
+	// No is an existing shot's 1-based number (context only); Keep, in an answer, reuses that shot
+	// unchanged so its video survives; Scene groups shots: a new scene number means a cut.
+	No    int `json:"no,omitempty"`
+	Keep  int `json:"keep,omitempty"`
+	Scene int `json:"scene,omitempty"`
+	// InScene is the shot's number inside its scene (operations mode context).
+	InScene    int            `json:"shot,omitempty"`
+	Seconds    int            `json:"seconds"`
+	Transition string         `json:"transition"`
+	Characters []string       `json:"characters"`
+	Location   string         `json:"location"`
+	Props      []string       `json:"props"`
+	Action     string         `json:"action"`
+	Camera     string         `json:"camera"`
+	Dialogue   []filmPlanLine `json:"dialogue"`
+	Audio      string         `json:"audio"`
+	Blocking   string         `json:"blocking,omitempty"`
+	// Cuts: 2-8 shots inside one multi-shot clip (trailers, fights, montages).
+	Cuts []filmPlanCut `json:"cuts,omitempty"`
+}
+
+// filmPlanCut is one shot of a multi-shot clip as the planner writes it.
+type filmPlanCut struct {
+	Camera string `json:"camera"`
+	Action string `json:"action"`
+}
+type filmPlanElement struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	Spec string `json:"spec"`
+	// Subject (characters only): "human", "animal" or "creature".
+	Subject string `json:"subject,omitempty"`
+	// Voice is a preset voice id the planner picks for a new character.
+	Voice string `json:"voice,omitempty"`
+}
+type filmPlanOutput struct {
+	Reply    string            `json:"reply"`
+	Title    string            `json:"title"`
+	Logline  string            `json:"logline"`
+	Synopsis string            `json:"synopsis"`
+	Theme    string            `json:"theme"`
+	Elements []filmPlanElement `json:"elements"`
+	Shots    []filmPlanShot    `json:"shots"`
+	Shot     *filmPlanShot     `json:"shot"`
+	// Operations mode: a question instead of an edit, or the edit as operations.
+	Question string       `json:"question"`
+	Ops      []filmPlanOp `json:"ops"`
+}
+
+// filmPlanJob is the frozen input of a plan job.
+type filmPlanJob struct {
+	Prompt        string            `json:"prompt"`
+	ShotID        string            `json:"shotId,omitempty"`
+	ShotIndex     int               `json:"shotIndex"`
+	TargetSeconds int               `json:"targetSeconds"`
+	Style         string            `json:"style"`
+	Filmed        bool              `json:"filmed"`
+	Ratio         string            `json:"ratio"`
+	Model         string            `json:"model"`
+	Story         *filmStory        `json:"story,omitempty"`
+	Elements      []filmPlanElement `json:"elements"`
+	Shots         []filmPlanShot    `json:"shots"`
+	// ShotIDs maps the context's shot numbers to stored shots, so "keep" survives later edits.
+	ShotIDs []string      `json:"shotIds,omitempty"`
+	History []filmMessage `json:"history"`
+	// Mode "ops": an edit of an episode with shots, answered as operations on positions.
+	Mode string `json:"mode,omitempty"`
+	// Target is the timeline selection, e.g. "ฉาก 2 · ช็อต 1" or "ฉาก 2".
+	Target string `json:"target,omitempty"`
+	// Skills are the episode's chosen film skills, frozen when the job was queued.
+	Skills []filmPlanSkill `json:"skills,omitempty"`
+	// Outline (mode "plan" of an empty episode): the approved outline the shots follow.
+	Outline string `json:"outline,omitempty"`
+}
+
+// filmPlanModeOutline: the first request of an empty episode is answered with a story outline.
+const filmPlanModeOutline = "outline"
+
+// filmOutline is the assistant's outline of an empty episode, shown for approval before any shot.
+type filmOutline struct {
+	Reply      string `json:"reply"`
+	Question   string `json:"question"`
+	Title      string `json:"title"`
+	Logline    string `json:"logline"`
+	World      string `json:"world"`
+	Look       string `json:"look"`
+	Characters []struct {
+		Name string `json:"name"`
+		Look string `json:"look"`
+	} `json:"characters"`
+	Scenes []struct {
+		Title   string `json:"title"`
+		Seconds int    `json:"seconds"`
+		Beat    string `json:"beat"`
+	} `json:"scenes"`
+	KeyImages []string `json:"keyImages"`
+}
+
+// text is the outline as the chat shows it.
+func (o *filmOutline) text() string {
+	var b strings.Builder
+	if o.Title != "" {
+		fmt.Fprintf(&b, "โครงเรื่อง: %s\n", o.Title)
+	}
+	if o.Logline != "" {
+		fmt.Fprintf(&b, "%s\n", o.Logline)
+	}
+	if len(o.Characters) > 0 {
+		b.WriteString("\nตัวละคร\n")
+		for _, ch := range o.Characters {
+			fmt.Fprintf(&b, "• %s — %s\n", ch.Name, ch.Look)
+		}
+	}
+	if o.World != "" {
+		fmt.Fprintf(&b, "\nโลกของเรื่อง: %s\n", o.World)
+	}
+	if o.Look != "" {
+		fmt.Fprintf(&b, "โทนภาพ: %s\n", o.Look)
+	}
+	if len(o.Scenes) > 0 {
+		b.WriteString("\nลำดับฉาก\n")
+		for i, sc := range o.Scenes {
+			fmt.Fprintf(&b, "%d. %s (%d วิ) — %s\n", i+1, sc.Title, sc.Seconds, sc.Beat)
+		}
+	}
+	if len(o.KeyImages) > 0 {
+		b.WriteString("\nภาพจำ\n")
+		for _, k := range o.KeyImages {
+			fmt.Fprintf(&b, "• %s\n", k)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// filmRawJSON passes stored JSON through ("" = absent).
+func filmRawJSON(s string) json.RawMessage {
+	if s == "" {
+		return nil
+	}
+	return json.RawMessage(s)
+}
+
+// filmHistoryText is the conversation as the assistant reads it: outline cards in text form.
+func filmHistoryText(history []filmMessage) []filmMessage {
+	out := make([]filmMessage, len(history))
+	for i, m := range history {
+		out[i] = m
+		if m.Card != "" {
+			var o filmOutline
+			if json.Unmarshal([]byte(m.Card), &o) == nil {
+				out[i].Text = m.Text + "\n" + o.text()
+			}
+			out[i].Card = ""
+		}
+	}
+	return out
+}
+
+// filmOutlinePrompt asks for a detailed outline of an empty episode, expanding a short idea.
+func filmOutlinePrompt(in *filmPlanJob) string {
+	ctx, _ := json.Marshal(struct {
+		Outline  json.RawMessage   `json:"currentOutline,omitempty"`
+		Elements []filmPlanElement `json:"existingElements"`
+		History  []filmMessage     `json:"conversation"`
+	}{filmRawJSON(in.Outline), in.Elements, filmHistoryText(in.History)})
+	style := directorStyleTerms[in.Style]
+	if style == "" {
+		style = in.Style
+	}
+	var b strings.Builder
+	b.WriteString("You are a film director and screenwriter developing a short film before it is broken into shots.\n")
+	fmt.Fprintf(&b, "Visual style: %s. Aspect ratio %s. Total length: exactly %d seconds.\n", style, in.Ratio, in.TargetSeconds)
+	b.WriteString(`Task: turn the user's idea into a detailed, concrete outline. The idea may be one short line: treat it as a seed, not a limit. Invent specific, vivid details the user did not give: who the characters are (names that fit the world, age, face, build, costume with colors and materials, one distinctive mark, what they want), the era and place with their textures, the visual tone (light, color, weather), the conflict and a turn, and the 2-3 images the audience will remember. Never fall back on generic settings or stock characters. Keep everything the user did say, exactly. If there is a currentOutline and the user asks for changes, return the whole revised outline with only those changes.
+Scenes: split the film into scenes whose seconds add up to exactly the total; each scene is one moment in one place, 4-20 seconds for a short film, with one beat that moves the story (what happens, what changes).
+Only if the idea is too unclear to outline at all (for example a single unrelated word), return "question" (Thai, one short question offering 2-3 concrete directions) and leave the rest empty.
+` + filmSkillsText(in.Skills))
+	b.WriteString(`Write everything in Thai. Return exactly JSON: {"reply":"Thai, one short sentence","question":"","title":"","logline":"one or two sentences","world":"era, place and their textures","look":"light, color, weather, camera feel","characters":[{"name":"","look":"face, build, costume with colors, distinctive mark, what they want"}],"scenes":[{"title":"","seconds":10,"beat":"what happens and what changes"}],"keyImages":["",""]}` + "\n")
+	fmt.Fprintf(&b, "Context: %s\n", ctx)
+	fmt.Fprintf(&b, "User request: %s\n", in.Prompt)
+	return b.String()
+}
+
+func filmAddMessage(d *filmDocument, m filmMessage) {
+	d.Messages = append(d.Messages, m)
+	if n := len(d.Messages); n > filmMessagesMax {
+		d.Messages = append([]filmMessage(nil), d.Messages[n-filmMessagesMax:]...)
+	}
+}
+
+func filmPlanActive(p *filmPlanState) bool {
+	return p != nil && (p.Status == "queued" || p.Status == "processing")
+}
+
+// filmPlanShotOf describes a stored shot by element names, as the LLM sees it.
+func filmPlanShotOf(sh *filmShot, byID map[string]*models.FilmElement) filmPlanShot {
+	name := func(id string) string {
+		if el, ok := byID[id]; ok {
+			return el.Name
+		}
+		return ""
+	}
+	out := filmPlanShot{Seconds: sh.Seconds, Transition: sh.Transition, Location: name(sh.LocationID), Action: sh.Action, Camera: sh.Camera, Audio: sh.Audio, Blocking: sh.Blocking, Characters: []string{}, Props: []string{}, Dialogue: []filmPlanLine{}}
+	for _, c := range sh.Cuts {
+		out.Cuts = append(out.Cuts, filmPlanCut{Camera: c.Camera, Action: c.Action})
+	}
+	for _, id := range sh.CharacterIDs {
+		out.Characters = append(out.Characters, name(id))
+	}
+	for _, id := range sh.PropIDs {
+		out.Props = append(out.Props, name(id))
+	}
+	for _, l := range sh.Dialogue {
+		out.Dialogue = append(out.Dialogue, filmPlanLine{Speaker: name(l.SpeakerID), Line: l.Line, Delivery: l.Delivery, Emotion: l.Emotion})
+	}
+	return out
+}
+
+func filmShotRequest(sh *filmShot) req.FilmShotRequest {
+	lines := []req.FilmLineRequest{}
+	for _, l := range sh.Dialogue {
+		lines = append(lines, req.FilmLineRequest{SpeakerID: l.SpeakerID, Line: l.Line, Delivery: l.Delivery, Emotion: l.Emotion})
+	}
+	return req.FilmShotRequest{ID: sh.ID, Seconds: sh.Seconds, Transition: sh.Transition, CharacterIDs: append([]string{}, sh.CharacterIDs...), LocationID: sh.LocationID, PropIDs: append([]string{}, sh.PropIDs...), Action: sh.Action, Camera: sh.Camera, Dialogue: lines, Audio: sh.Audio, Blocking: sh.Blocking, Cuts: filmCutRequests(sh.Cuts), TrimIn: sh.TrimIn, TrimOut: sh.TrimOut, LineAt: append([]float64(nil), sh.LineAt...)}
+}
+
+func (f *FilmFacade) RequestPlan(c context.Context, projectID, user string, in req.FilmPlanRequest) (dto.FilmEpisode, error) {
+	if !filmUUID(projectID) {
+		return dto.FilmEpisode{}, ErrFilmNotFound
+	}
+	if !filmUUID(in.IdempotencyKey) {
+		return dto.FilmEpisode{}, directorInvalid("idempotencyKey")
+	}
+	prompt := strings.TrimSpace(in.Prompt)
+	if !filmBound(prompt, 1, filmPromptMax) {
+		return dto.FilmEpisode{}, directorInvalid("prompt")
+	}
+	if in.TargetSeconds != 0 && (in.TargetSeconds < filmTargetMin || in.TargetSeconds > filmTargetMax) {
+		return dto.FilmEpisode{}, directorInvalid("targetSeconds")
+	}
+	if in.Scope != "" && in.Scope != "shot" && in.Scope != "scene" || in.Scope != "" && in.ShotID == "" {
+		return dto.FilmEpisode{}, directorInvalid("scope")
+	}
+	if f.options.Analyzer == nil || f.options.AnalysisModel == "" {
+		return dto.FilmEpisode{}, &DirectorError{Status: 503, Code: "PLAN_UNAVAILABLE", Message: "ระบบวางเรื่องยังไม่พร้อมใช้งาน"}
+	}
+	hash := storyHash(struct {
+		Action, Project string
+		Input           req.FilmPlanRequest
+	}{"film-plan", projectID, in})
+	_, e := f.store.ChangeEpisode(c, projectID, user, in.IdempotencyKey, hash, func(ep *models.FilmEpisode, _ *models.DirectorProject, s *models.DirectorSeries, elements []models.FilmElement) ([]models.FilmJob, error) {
+		d, e := filmDecode(ep)
+		if e != nil {
+			return nil, e
+		}
+		if filmPlanActive(d.Plan) {
+			return nil, &DirectorError{Status: 409, Code: "PLAN_BUSY", Message: "ผู้ช่วยกำลังวางเรื่องอยู่ กรุณารอสักครู่"}
+		}
+		byID := filmElementMap(elements)
+		// With shots, every edit names a position (phase 6): ask back now, free, when it does not.
+		if len(d.Shots) > 0 {
+			return f.queueOpsPlan(&d, ep, s, elements, in, prompt)
+		}
+		index := -1
+		if in.ShotID != "" {
+			i, sh := filmFindShot(&d, in.ShotID)
+			if sh == nil {
+				return nil, ErrFilmNotFound
+			}
+			if filmActive(sh.Video) {
+				return nil, &DirectorError{Status: 409, Code: "SHOT_BUSY", Message: "ช็อตนี้กำลังสร้างวิดีโอ กรุณารอให้เสร็จก่อนแก้"}
+			}
+			index = i
+		} else {
+			for i := range d.Shots {
+				if filmActive(d.Shots[i].Video) {
+					return nil, &DirectorError{Status: 409, Code: "SHOT_BUSY", Message: "มีช็อตกำลังสร้างวิดีโอ กรุณารอให้เสร็จก่อนวางเรื่องใหม่"}
+				}
+			}
+		}
+		target := in.TargetSeconds
+		if target == 0 {
+			target = d.TargetSeconds
+		}
+		if target == 0 {
+			target = filmTargetDefault
+		}
+		snap := filmPlanJob{Prompt: prompt, ShotID: in.ShotID, ShotIndex: index, TargetSeconds: target, Style: s.Style, Filmed: filmFilmed(s.Style), Ratio: s.AspectRatio, Model: f.options.AnalysisModel, Story: d.Story, Skills: filmPlanSkills(&d), Elements: []filmPlanElement{}, Shots: []filmPlanShot{}}
+		for i := range elements {
+			snap.Elements = append(snap.Elements, filmPlanElement{Kind: elements[i].Kind, Name: elements[i].Name, Spec: elements[i].Spec, Subject: filmSubjectOf(&elements[i])})
+		}
+		scene := 0
+		for i := range d.Shots {
+			if i == 0 || d.Shots[i].Transition == "cut" {
+				scene++
+			}
+			p := filmPlanShotOf(&d.Shots[i], byID)
+			p.No, p.Scene = i+1, scene
+			snap.Shots = append(snap.Shots, p)
+			snap.ShotIDs = append(snap.ShotIDs, d.Shots[i].ID)
+		}
+		history := d.Messages
+		if len(history) > filmPlanHistoryTurns {
+			history = history[len(history)-filmPlanHistoryTurns:]
+		}
+		snap.History = append([]filmMessage{}, history...)
+		raw, e := json.Marshal(snap)
+		if e != nil {
+			return nil, e
+		}
+		cost := f.options.PlanPoints
+		if in.ShotID != "" {
+			cost = max(1, (f.options.PlanPoints+3)/4)
+		}
+		if len(d.Shots) == 0 && in.ShotID == "" {
+			if in.UseOutline && d.Outline != "" {
+				// Shots from the approved outline, at the plan price.
+				snap.Outline = d.Outline
+			} else {
+				// An empty episode starts with an outline to approve (a quarter of the plan price);
+				// a later message revises the current outline.
+				snap.Mode = filmPlanModeOutline
+				snap.Outline = d.Outline
+				cost = max(1, (f.options.PlanPoints+3)/4)
+			}
+			if raw, e = json.Marshal(snap); e != nil {
+				return nil, e
+			}
+		}
+		jobID := uuid.New()
+		filmAddMessage(&d, filmMessage{Role: "user", Text: prompt, ShotID: in.ShotID, At: time.Now().UTC()})
+		d.Plan = &filmPlanState{Status: "queued", JobID: jobID.String(), ShotID: in.ShotID}
+		if in.ShotID == "" {
+			d.TargetSeconds = target
+		}
+		if e = filmEncode(ep, &d); e != nil {
+			return nil, e
+		}
+		project := ep.ProjectID
+		return []models.FilmJob{{ID: jobID, SeriesID: s.ID, ProjectID: &project, Kind: "plan", TargetID: "plan:" + projectID, Snapshot: raw, Cost: cost}}, nil
+	})
+	if e != nil {
+		return dto.FilmEpisode{}, e
+	}
+	return f.GetEpisode(c, projectID, user)
+}
+
+const filmPlanRules = `Rules:
+- A short request is a seed, not a limit: invent specific, vivid details the user did not give (names that fit the world, era and place with their textures, costumes with colors and materials, light and weather, a conflict and a turn, a memorable image per scene). Never fall back on generic places, stock characters or vague actions; keep everything the user did say exactly.
+- Write title, logline, synopsis, theme and reply in Thai. Dialogue lines are natural spoken Thai. Everything else (spec, action, camera, audio, delivery) is English.
+- Elements are every recurring character, location and important prop. Each has a short Thai name (used as @name for characters and #name for locations) and a detailed English visual spec: every character has "subject": "human" for a person, "animal" for a real animal (a cat, a dog, a bird...), "creature" for a dragon, robot, monster or other non-human being; a human spec gives age, gender, build, face, hair, outfit with exact colors and materials, and accessories; an animal or creature spec opens with what it is (species and breed, never a person or a costume), then size and build, fur, feather, scale or skin colors and markings, eyes, and any collar or accessory; locations give architecture, layout, time of day, weather and light; props give the exact real-world structure. Never mention an art style or medium in a spec. Reuse existing elements by their exact name; add new ones only when needed. Do not create a prop for anything a character already wears or carries in its spec (such as a character's own sword); create a prop only for an object that is handed over, shown on its own, or shared by several characters.
+- Shots: "action" is beat-by-beat motion in 40-120 English words naming characters by their element names; "camera" states shot size, angle and movement; list every visible character in "characters" (at most 4) and place them clearly; show at most two faces clearly and never stage faces touching; dialogue speakers must be listed in the shot's characters; "audio" lists sound effects, ambience and music mood.
+- Think in scenes and shots like a film editor. A scene is one moment in one location, told in 2-5 separate shots; every shot is its own generated clip of 4-8 seconds filmed from ONE camera setup (one shot size and angle: wide establishing, medium, close-up, over-the-shoulder reverse, insert of hands or an object). Give every shot a "scene" number (1, 2, 3...). Every later shot of the same scene has "transition": "angle" (a hard cut to a new camera angle of the same moment, picking the action up where the previous shot left it) or, only when the camera must keep moving through the moment with no cut at all, "transition": "continue" (it starts exactly on the previous shot's last frame with the same camera). Prefer "angle"; never put two shots of the same framing in a row. A new angle really moves the camera: another side of the place (a reverse angle shows the opposite wall), another height or another distance, so the background changes between shots. Characters face each other or the action, three-quarter or in profile, never all lined up facing the lens like a poster. Each shot must add a new story beat; never write two near-identical shots.
+- Cast: every person or group who acts, fights, speaks or is acted upon on screen is listed in "characters"; never describe an off-screen attacker, opponent or crowd. Inside a scene, everyone visible at the end of a shot is still listed in the next shot unless the action shows them leave. A crowd that must be seen (villagers, an army) is its own character element.
+- Dialogue emotion: every dialogue line gets "emotion", one of: %EMOTIONS%. Choose it from this shot's action, the scene's moment and the words themselves, never from the character alone: the same character whispers comfort in one scene and shouts a battle cry in the next. "delivery" adds the detail in English (pace, breath, volume, who they speak to).
+- Voices: every new character element gets "voice", the id of the preset voice that best fits its gender, age and personality. Presets: %VOICES%.
+- Props: an object a character holds stays in the same hands for the rest of the scene and is listed in every shot where it is visible; a boat sits in water, a ladder leans on a wall, and every object obeys real physics.
+- Action: at most two clear beats per shot that a real stunt performer could do in its seconds; no superhuman leaps or acrobatics.
+` + filmCameraRules + `
+- Blocking ("blocking" field, English, every shot with characters): for each visible character "@name: frame side (screen-left / screen-right / center, foreground or background), posture (seated at ..., standing by ..., leaning on ...), facing (toward screen-right, toward @other, toward the window)". Inside a scene keep one camera side of the action (180-degree rule): a character who is screen-left stays screen-left in every shot of the scene, also in over-the-shoulder reverses, and nobody changes posture (sits, stands, walks) unless that shot's action shows it; the next shot's blocking starts from where the last one ended. A new scene states the new blocking in full.
+- One camera setup per shot: never pack several angles into one shot, and leave "cuts" as an empty list unless the user explicitly asks for a multi-shot clip. When a moment needs fast cutting (a fight, a chase, a montage, a trailer), write more short shots (4-5 seconds) joined by "transition": "angle".
+- Fights: tell a fight as exchanges cut from several angles, never one long take of two fighters. Each shot is one or two moves at real speed: wind-up, strike, contact or block, reaction, with weight (feet planted, hips turn, recoil, cloth and hair following through). Cut in the middle of a move, never after a held pose. Show the strike, then the reaction from a new angle in the next shot; add insert shots of the blade, hands and feet. Never write a held sword-lock, a slow-motion swing, two fighters gliding or sliding toward each other, or a standoff longer than 2 seconds.
+- Story order: shots and cuts follow story time; a jump back is a flashback only when its action says "flashback". A character who dies, faints, is taken or leaves never speaks or acts in a later shot of the present: last words come before the death, in the same or an earlier shot. Every cut must make sense right after the one before it: the viewer always knows who is where and why.
+- Every attack has its target: in the same cut or the very next one the attacked character is on the side the attacker faces and reacts (blocks, dodges, is hit, falls back). Never cut from a strike or a leap to a target who stands still somewhere else, and never end a fight on an attack with no visible result.
+- Spoken lines must be understood: the speaker's face is seen in a medium close-up or closer, three-quarter, head up, saying the line in a clear, firm voice at normal or strong volume; never whispered, breathy, mumbled, through clenched teeth or with the head bowed. Keep each line short and give it its own single shot.
+- Sound is real: weapons and impacts are dry, physical foley (steel ring, a blade cutting air, cloth whoosh, footsteps on wood or stone); never synthetic, electronic, laser-like, metallic-echo or cartoon clangs.
+- Every shot is 4 to 15 seconds.
+- You only write the plan. You cannot render images or video: if the user asks for a video or draft, plan or edit the shots and say in the reply that they can press the draft button for those shots.`
+
+// filmCinemaRules make filmed (realistic/cinematic) plans read like a real movie: lens, focus,
+// composition, eyeline, motivated light and coverage in every shot, and none of the generated clichés.
+const filmCinemaRules = `
+- Cinematography (this is a live-action movie): every "camera" names shot size, lens (24, 35, 50 or 85 mm), what is in sharp focus with a shallow depth of field, and ONE movement. Every "action" starts with the composition: where the subject sits in frame (left or right third, never dead centre), what soft foreground element partly frames it (a shoulder, door frame, glass, plant, screen edge), where each person looks (at another person or an object off-camera; never into the lens), and the single motivated light source and its direction (window daylight, a desk lamp, overcast sky, fluorescent office light). Then one small, restrained physical task (typing, sipping, rubbing eyes, turning a cup) instead of posing. A live-action "action" may run to 160 words to hold all this.
+- Close-ups are filmed, not posed: never a centred, frontal head-and-shoulders portrait in front of a scenic backdrop. The face sits on a third in three-quarter or profile, the eyes are on someone or something off-frame, a soft foreground (a shoulder, rain, smoke, a branch, a door edge) crosses the frame, the background is mostly out of focus, and the scene's own light falls on the face from the side. Prefer catching the character in the middle of a small action (wiping rain, tightening a grip, breathing out) over a still stare or a smirk at the lens.
+- Camera angle: never square-on. Place the camera 30-60 degrees off the subject's face line (three-quarter or profile), as if standing beside the other person or object they face; a person looking at a screen is seen from beside or behind the screen's edge, not from inside it. Vary height a little (slightly above or below eye level). Two people at once: one in three-quarter profile, the other in profile or over the shoulder, never both facing the lens. No frontal, centered, eye-level "portrait" framing.
+- Faces stay the same actor: every human character spec opens with nationality/ethnicity that fits the story's place (an ancient Chinese wuxia story: Chinese; a story in Thailand: Thai; never default to Thai), apparent age, then a precise face (face shape, eyes, eyebrows, nose, lips, skin tone, hair cut and colour, facial hair) and one distinctive mark (a mole, scar, ear piercing, glasses). Write age-appropriate detail so a 30-year-old never reads as a teenager.
+- Dialogue must fit its shot: Thai is spoken at about 8 characters a second, so all lines of a shot together hold at most (seconds - 1) x 8 Thai characters (a 6 s shot: 40 characters). Leave out "..." pauses in short shots; give a long speech its own longer shot. "delivery" never asks for slow speech or long pauses in a shot under 8 seconds.
+- Dialogue on screen like a real film: a line is most convincing when the speaker's mouth is not the subject. Prefer the listener's reaction, the speaker seen from behind or in profile, an over-the-shoulder shot from behind the speaker, or the speaker small in frame; keep at most one line per shot in a close, frontal view of the speaker's mouth.
+- Speakers are set before they speak: the dub starts about half a second into the shot, so a speaking character is already in frame and in position at the start of the shot. Never write an entrance, a walk-in, a turn toward camera, eating, drinking, laughing or kissing for a character while their line plays; put such business after the line or in another shot. A speaker who is the out-of-focus foreground shoulder or seen from behind keeps their back to camera for the whole shot (say so in "action"). "delivery" stays conversational (low or medium volume) unless the moment truly needs a shout.
+- An over-the-shoulder shot needs the foreground person: list that character in "characters" and say whose shoulder fills the foreground.
+- Coverage: tell a conversation in singles and over-the-shoulder reverses, and add inserts (hands, a screen, an object) between them; avoid one wide shot holding a whole exchange. Wide shots are for openings and isolation beats.
+- Real world, not a render: locations and wardrobe are ordinary, specific and lived-in (t-shirts, hoodies, lanyards, cluttered desks, worn furniture). Avoid generated clichés unless the user asks: exposed brick with Edison bulbs, wet neon streets, glass skyscraper panoramas at sunset, floating holograms or formulas, everyone in tailored suits, symmetrical one-point-perspective rooms, a tiny figure alone in an empty city.
+- Trailers: when the user asks for a trailer or teaser, cut like a theatrical trailer: many short shots (4-5 s; the user trims them later) joined by "transition": "angle" inside each scene, each short line in its own single close-up shot, three acts (the world and the wound, rising conflict, the fastest climax) and a slower beat after the climax.
+- Sound: every "audio" names the room tone or ambience of the place (HVAC hum, distant traffic, restaurant murmur) besides any effects.`
+
+// filmAnimeRules make anime plans read like a theatrical anime film: a moving camera through
+// depth, motivated rim light and continuous motion, instead of posed key visuals.
+const filmAnimeRules = `
+- Anime cinematography (this is a theatrical anime film, not a slideshow of illustrations): every "camera" names shot size, angle and ONE clear move (push in, pull out, pan, tilt, orbit, crane, or a tracking move with the action) through layered depth: a foreground element (leaves, a railing, sparks, rain) passes close to the lens, the characters sit in the middle, the painted background has parallax. A locked camera only for a short held beat, and then something in frame moves.
+- Light in anime: every "action" names one motivated key light and its color (lantern, moonlight, fire, a glowing technique) and a bright rim light outlining the characters against a darker background; bokeh lights or drifting particles in the background add depth.
+- Motion in anime: characters are never posed and frozen. Every shot has continuous motion: a turn, a step, breathing, hair and clothing moving in the wind or with the action. A fight shows fast readable moves with anticipation, impact frames and follow-through, plus effects animation (light trails along a blade, sparks on impact, glowing water or fire).
+- Anime action timing: write each move as anticipation, action, follow-through in order (a crouch and wind-up, the dash or strike, hair, cloth and armor whipping past the end of the move), with a short hit-stop on impact. A dash, run or leap really covers ground: the character crosses the frame, or the camera tracks with them while the background streaks past; never a body frozen in one pose sliding over the set. One move and its effect per shot; put the aftermath (explosion, debris, a second character's reaction) in the next shot instead of cramming it in.
+- Anime depth: every anime "camera" lists its layers, what passes in the foreground, what sits in the middle ground and what is in the far background, and how fast each moves past the lens; a moving camera always shows parallax between them. Something in the background keeps moving too (rain, drifting embers, smoke, clouds, flickering light).
+- Blocking agrees with the action: a character who follows, guards or stands behind another is placed behind them in "blocking" (further from camera, same facing), never in front of them or in the path of their attack; only the target of an attack stands in its path.`
+
+// filmStyleRules adds the rules of one art style to a plan prompt.
+func filmStyleRules(style string) string {
+	if style == "anime" {
+		return filmAnimeRules
+	}
+	return ""
+}
+
+// filmPlanRulesText is filmPlanRules with the preset voice list filled in; filmed plans add the
+// cinematography rules.
+func filmPlanRulesText(filmed ...bool) string {
+	labels := make([]string, 0, len(voiceEmotions))
+	for _, e := range voiceEmotions {
+		labels = append(labels, e.Label)
+	}
+	rules := strings.NewReplacer("%VOICES%", filmPlanVoiceGuide(), "%EMOTIONS%", strings.Join(labels, ", ")).Replace(filmPlanRules)
+	if len(filmed) > 0 && filmed[0] {
+		rules += filmCinemaRules
+	}
+	return rules
+}
+
+func filmPlanPrompt(in *filmPlanJob) string {
+	ctx, _ := json.Marshal(struct {
+		Story    *filmStory        `json:"story,omitempty"`
+		Elements []filmPlanElement `json:"elements"`
+		Shots    []filmPlanShot    `json:"shots"`
+		History  []filmMessage     `json:"conversation"`
+	}{in.Story, in.Elements, in.Shots, in.History})
+	style := directorStyleTerms[in.Style]
+	if style == "" {
+		style = in.Style
+	}
+	var b strings.Builder
+	b.WriteString("You are a film director and screenwriter. The episode is generated shot by shot by a reference-to-video AI model that receives each element's reference image, so every shot must be self-contained and consistent.\n")
+	fmt.Fprintf(&b, "Visual style: %s. Aspect ratio %s.\n", style, in.Ratio)
+	shotJSON := `{"scene":1,"transition":"angle","seconds":5,"characters":["names"],"location":"name","props":["names"],"action":"English","blocking":"English","camera":"English","cuts":[{"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
+	if in.ShotID == "" && len(in.Shots) > 0 {
+		b.WriteString("Task: edit the existing episode following the user's request (add, remove, reorder, split or change shots or scenes). Return the complete new ordered shot list. For every existing shot that stays exactly as it is, return only {\"keep\": its no, \"scene\": n} so its finished video is kept; write a full shot only for new or changed shots. Change only what the request needs. Keep shot seconds unless asked; the total length may change. Only if the user clearly asks to start over, return all new shots. If the user names a total length, the sum of all shot seconds (kept shots included) must equal it exactly: add the seconds up before answering.\n")
+		total := 0
+		for _, sh := range in.Shots {
+			total += sh.Seconds
+		}
+		fmt.Fprintf(&b, "The episode is currently %d seconds long in %d shots.\n", total, len(in.Shots))
+		b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
+		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences telling the user what you changed","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"shots":[{"keep":1,"scene":1},` + shotJSON + `]}` + "\n")
+	} else if in.ShotID == "" {
+		if in.Outline != "" {
+			fmt.Fprintf(&b, "The user approved this outline (JSON). Follow it exactly: the same title, characters with these looks, world, visual tone and scenes in this order with these seconds; break every scene beat into its shots and keep the key images. Outline: %s\n", in.Outline)
+		}
+		fmt.Fprintf(&b, "Task: plan the whole episode from the user's request. Total length must be exactly %d seconds (the sum of all shot seconds), so plan about %d shots of 4-8 seconds each (more, shorter shots for a trailer, a fight or a montage), grouped into scenes of 2-5 shots from different camera angles; never pad with long static shots.\n", in.TargetSeconds, filmPlanShotCount(in.TargetSeconds))
+		b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
+		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences telling the user what you made","title":"Thai","logline":"Thai","synopsis":"Thai, <=800 chars","theme":"Thai","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"shots":[` + shotJSON + `]}` + "\n")
+	} else {
+		fmt.Fprintf(&b, "Task: rewrite only shot number %d (1-based) following the user's instruction. Keep its seconds unless asked. Use only existing elements, plus new ones in \"elements\" if the instruction needs them. Keep continuity with the neighboring shots.\n", in.ShotIndex+1)
+		b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
+		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-2 sentences","elements":[],"shot":{"transition":"cut|angle|continue","seconds":5,"characters":["names"],"location":"name","props":["names"],"blocking":"English","action":"English","camera":"English","cuts":[{"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","line":"Thai","emotion":"one listed emotion","delivery":"English"}],"audio":"English"}}` + "\n")
+	}
+	fmt.Fprintf(&b, "Current episode data: %s\n", ctx)
+	fmt.Fprintf(&b, "User request: %s\n", in.Prompt)
+	return b.String()
+}
+
+// filmPlanCuts keeps the planner's cuts that have an action, clipped to the limits; a single cut
+// is just a shot, so it is dropped.
+func filmPlanCuts(in []filmPlanCut) []req.FilmCutRequest {
+	out := []req.FilmCutRequest{}
+	for _, c := range in {
+		action := directorClipRunes(strings.TrimSpace(c.Action), filmCutActionMax)
+		if action == "" || len(out) == filmMaxCuts {
+			continue
+		}
+		out = append(out, req.FilmCutRequest{Camera: directorClipRunes(strings.TrimSpace(c.Camera), filmCutCameraMax), Action: action})
+	}
+	if len(out) < 2 {
+		return nil
+	}
+	return out
+}
+
+// filmPlanShotCount suggests how many shots fill a target length at about 8 seconds per shot.
+func filmPlanShotCount(target int) int {
+	return min(max((target+3)/6, 1), filmMaxShots)
+}
+
+// filmElementName drops the @/# markers the planner sometimes copies from the prompt into names.
+func filmElementName(name string) string {
+	return strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(name), "@#＠＃"))
+}
+
+// filmBalanceSeconds clamps every shot to 4-15 s and moves the total to target one second at a time.
+// It returns the shots, without those that cannot fit even at 4 s each (a 10 s film holds two).
+func filmBalanceSeconds(shots []req.FilmShotRequest, target int) []req.FilmShotRequest {
+	if fit := max(1, target/filmMinSeconds); len(shots) > fit {
+		shots = shots[:fit]
+	}
+	sum := 0
+	for i := range shots {
+		shots[i].Seconds = min(max(shots[i].Seconds, filmMinSeconds), filmMaxSeconds)
+		sum += shots[i].Seconds
+	}
+	for diff := target - sum; diff != 0; {
+		moved := false
+		for i := range shots {
+			if diff > 0 && shots[i].Seconds < filmMaxSeconds {
+				shots[i].Seconds++
+				diff--
+				moved = true
+			} else if diff < 0 && shots[i].Seconds > filmMinSeconds {
+				shots[i].Seconds--
+				diff++
+				moved = true
+			}
+			if diff == 0 {
+				break
+			}
+		}
+		if !moved {
+			break
+		}
+	}
+	return shots
+}
+
+// filmResolveShot turns an LLM shot into a valid request, dropping references it cannot resolve.
+func filmResolveShot(p filmPlanShot, prevLocation string, first bool, resolve func(kind, name string) string) req.FilmShotRequest {
+	out := req.FilmShotRequest{Seconds: p.Seconds, Transition: "cut", CharacterIDs: []string{}, PropIDs: []string{}, Dialogue: []req.FilmLineRequest{}}
+	seen := map[string]bool{}
+	for _, n := range p.Characters {
+		if id := resolve("character", n); id != "" && !seen[id] && len(out.CharacterIDs) < filmMaxCharacters {
+			out.CharacterIDs, seen[id] = append(out.CharacterIDs, id), true
+		}
+	}
+	for _, n := range p.Props {
+		if id := resolve("prop", n); id != "" && !seen[id] && len(out.PropIDs) < filmMaxProps {
+			out.PropIDs, seen[id] = append(out.PropIDs, id), true
+		}
+	}
+	out.LocationID = resolve("location", p.Location)
+	if !first && p.Transition == "continue" && out.LocationID == prevLocation {
+		out.Transition = "continue"
+	} else if !first && (p.Transition == "angle" || p.Transition == "continue") && (prevLocation == "" || out.LocationID == "" || out.LocationID == prevLocation) {
+		out.Transition = "angle"
+	}
+	out.Action = directorClipRunes(strings.TrimSpace(p.Action), filmActionMax)
+	if out.Action == "" {
+		out.Action = "Hold on the scene with subtle natural movement."
+	}
+	out.Camera = directorClipRunes(strings.TrimSpace(p.Camera), filmCameraMax)
+	out.Audio = directorClipRunes(strings.TrimSpace(p.Audio), filmAudioMax)
+	out.Blocking = directorClipRunes(strings.TrimSpace(p.Blocking), filmBlockingMax)
+	out.Cuts = filmPlanCuts(p.Cuts)
+	for _, l := range p.Dialogue {
+		id := resolve("character", l.Speaker)
+		line := directorClipRunes(strings.TrimSpace(l.Line), filmLineMax)
+		if id == "" || !seen[id] || line == "" || len(out.Dialogue) >= filmMaxLines {
+			continue
+		}
+		emotion := strings.TrimSpace(l.Emotion)
+		if _, ok := voiceEmotionPrompt(emotion); !ok {
+			emotion = ""
+		}
+		out.Dialogue = append(out.Dialogue, req.FilmLineRequest{SpeakerID: id, Line: line, Delivery: directorClipRunes(strings.TrimSpace(l.Delivery), filmDeliveryMax), Emotion: emotion})
+	}
+	return out
+}
+
+// filmPlanShots turns a planned shot list into shot requests. A "keep" entry reuses the stored
+// shot (same id, so its video and draft survive); shots in the same scene continue from the
+// previous shot's last frame. It returns how many shots are new or rewritten.
+func filmPlanShots(plan []filmPlanShot, ids []string, d *filmDocument, resolve func(kind, name string) string) ([]req.FilmShotRequest, int) {
+	shots := []req.FilmShotRequest{}
+	used := map[string]bool{}
+	changed, prevLocation, prevScene, prevBlocking := 0, "", 0, ""
+	for _, p := range plan {
+		if len(shots) >= filmMaxShots {
+			break
+		}
+		first := len(shots) == 0
+		if p.Keep > 0 {
+			if p.Keep > len(ids) || used[ids[p.Keep-1]] {
+				continue
+			}
+			_, sh := filmFindShot(d, ids[p.Keep-1])
+			if sh == nil {
+				continue
+			}
+			used[sh.ID] = true
+			r := filmShotRequest(sh)
+			// A kept shot keeps its own transition (its video depends on it) unless it now opens the
+			// episode or the plan moved it into a new scene.
+			if first || p.Scene != 0 && p.Scene != prevScene {
+				r.Transition = "cut"
+			} else if p.Scene != 0 && r.Transition == "cut" {
+				r.Transition = "angle"
+			}
+			shots = append(shots, r)
+			prevLocation, prevScene, prevBlocking = r.LocationID, p.Scene, r.Blocking
+			continue
+		}
+		if p.Scene != 0 {
+			// Inside a scene every shot is its own clip from a new angle, unless the plan says it
+			// continues the previous clip's motion unbroken.
+			if p.Scene != prevScene {
+				p.Transition = "cut"
+			} else if p.Transition != "continue" {
+				p.Transition = "angle"
+			}
+		}
+		r := filmResolveShot(p, prevLocation, first, resolve)
+		if r.Blocking == "" && !first && p.Scene == prevScene && r.LocationID == prevLocation {
+			// Same scene, no new blocking: everyone stays where the previous shot put them.
+			r.Blocking = prevBlocking
+		}
+		shots = append(shots, r)
+		changed++
+		prevLocation, prevScene, prevBlocking = r.LocationID, p.Scene, r.Blocking
+	}
+	return shots, changed
+}
+
+func (f *FilmFacade) planFail(c context.Context, j *models.FilmJob, message string, cause error) error {
+	if cause != nil {
+		log.Printf("film: plan job=%s failed: %v", j.ID, cause)
+	}
+	return f.store.CompleteEpisode(c, j, "failed", true, func(ep *models.FilmEpisode) error {
+		d, e := filmDecode(ep)
+		if e != nil {
+			return e
+		}
+		if d.Plan == nil || d.Plan.JobID != j.ID.String() {
+			return nil
+		}
+		d.Plan.Status, d.Plan.FailureMessage = "failed", &message
+		filmAddMessage(&d, filmMessage{Role: "assistant", Text: message + " (คืนแต้มแล้ว)", At: time.Now().UTC()})
+		return filmEncode(ep, &d)
+	})
+}
+
+func (f *FilmFacade) planJob(c context.Context, j *models.FilmJob) error {
+	var in filmPlanJob
+	if e := json.Unmarshal(j.Snapshot, &in); e != nil || j.ProjectID == nil {
+		return f.planFail(c, j, "ข้อมูลงานไม่ถูกต้อง", e)
+	}
+	if f.options.Analyzer == nil {
+		return f.planFail(c, j, "ระบบวางเรื่องยังไม่พร้อมใช้งาน", nil)
+	}
+	if e := f.store.ProgressEpisode(c, j, func(ep *models.FilmEpisode) error {
+		d, e := filmDecode(ep)
+		if e != nil {
+			return e
+		}
+		if d.Plan != nil && d.Plan.JobID == j.ID.String() {
+			d.Plan.Status = "processing"
+		}
+		return filmEncode(ep, &d)
+	}); e != nil {
+		return e
+	}
+	if in.Mode == filmPlanModeOutline {
+		return f.outlineJob(c, j, &in)
+	}
+	prompt := filmPlanPrompt(&in)
+	if in.Mode == filmPlanModeOps {
+		prompt = filmOpsPrompt(&in)
+	}
+	text, e := f.options.Analyzer.Analyze(c, in.Model, prompt)
+	if e != nil {
+		return f.planFail(c, j, "ผู้ช่วยวางเรื่องไม่สำเร็จ กรุณาลองใหม่", e)
+	}
+	var out filmPlanOutput
+	if e = directorDecodeJSON(text, &out); e != nil {
+		// One more try: models sometimes leave quotes unescaped or answer a number as a string.
+		log.Printf("film: plan job=%s unreadable answer (%v): %.1500s", j.ID, e, text)
+		retry := prompt + "\nYour previous answer was not valid JSON (" + directorTruncate(e.Error(), 200) + "). Answer again with valid JSON only: numbers as numbers, every double quote inside a string escaped, no comments, no trailing commas."
+		if text, e = f.options.Analyzer.Analyze(c, in.Model, retry); e == nil {
+			out = filmPlanOutput{}
+			e = directorDecodeJSON(text, &out)
+		}
+		if e != nil {
+			return f.planFail(c, j, "ผู้ช่วยตอบกลับในรูปแบบที่อ่านไม่ได้ กรุณาลองใหม่", e)
+		}
+	}
+	if in.Mode == filmPlanModeOps {
+		return f.planOpsJob(c, j, &in, &out)
+	}
+	if in.ShotID == "" && len(out.Shots) == 0 || in.ShotID != "" && out.Shot == nil {
+		return f.planFail(c, j, "ผู้ช่วยไม่ได้ส่งช็อตกลับมา กรุณาลองใหม่หรือเล่ารายละเอียดเพิ่ม", nil)
+	}
+	e = f.store.CompletePlan(c, j, func(ep *models.FilmEpisode, elements []models.FilmElement, s *models.DirectorSeries) ([]models.FilmElement, error) {
+		d, e := filmDecode(ep)
+		if e != nil {
+			return nil, e
+		}
+		if d.Plan == nil || d.Plan.JobID != j.ID.String() {
+			return nil, nil
+		}
+		created, resolve := filmPlanElements(j, out.Elements, elements)
+		all := append(append([]models.FilmElement{}, elements...), created...)
+		var shots []req.FilmShotRequest
+		summary := ""
+		if in.ShotID == "" {
+			editing := len(in.ShotIDs) > 0
+			var changed int
+			shots, changed = filmPlanShots(out.Shots, in.ShotIDs, &d, resolve)
+			if !editing {
+				shots = filmBalanceSeconds(shots, in.TargetSeconds)
+				total := 0
+				for _, sh := range shots {
+					total += sh.Seconds
+				}
+				// Too few shots cannot reach the target even at 15 s each; say so instead of claiming it.
+				if total != in.TargetSeconds {
+					summary = fmt.Sprintf(" · ได้ความยาวรวม %d:%02d จากที่ตั้งไว้ %d:%02d พิมพ์ให้เพิ่มช็อตได้", total/60, total%60, in.TargetSeconds/60, in.TargetSeconds%60)
+				}
+			} else {
+				kept, total := len(shots)-changed, 0
+				for _, sh := range shots {
+					total += sh.Seconds
+				}
+				summary = fmt.Sprintf(" · ความยาวรวม %d:%02d · คงไว้ %d ช็อต", total/60, total%60, kept)
+				if changed > 0 {
+					summary += fmt.Sprintf(" แก้/เพิ่ม %d ช็อต", changed)
+				}
+				if removed := len(in.ShotIDs) - kept; removed > 0 {
+					summary += fmt.Sprintf(" ลบ %d ช็อต", removed)
+				}
+			}
+			if len(shots) == 0 {
+				return nil, fmt.Errorf("plan returned no usable shots")
+			}
+		} else {
+			i, sh := filmFindShot(&d, in.ShotID)
+			if sh == nil {
+				return nil, fmt.Errorf("target shot removed")
+			}
+			prev := ""
+			if i > 0 {
+				prev = d.Shots[i-1].LocationID
+			}
+			for k := range d.Shots {
+				shots = append(shots, filmShotRequest(&d.Shots[k]))
+			}
+			r := filmResolveShot(*out.Shot, prev, i == 0, resolve)
+			r.ID = sh.ID
+			r.Seconds = min(max(r.Seconds, filmMinSeconds), filmMaxSeconds)
+			shots[i] = r
+		}
+		valid, e := filmValidateShots(shots, d.Shots, filmElementMap(all), s.Style)
+		if e != nil {
+			return nil, e
+		}
+		d.Shots = valid
+		// An edit may leave the story fields empty; keep the current story then.
+		if in.ShotID == "" && (strings.TrimSpace(out.Title) != "" || strings.TrimSpace(out.Synopsis) != "" || d.Story == nil) {
+			next := filmStory{Title: directorClipRunes(out.Title, 120), Logline: directorClipRunes(out.Logline, 600), Synopsis: directorClipRunes(out.Synopsis, 1200), Theme: directorClipRunes(out.Theme, 400)}
+			if d.Story != nil {
+				if next.Title == "" {
+					next.Title = d.Story.Title
+				}
+				if next.Logline == "" {
+					next.Logline = d.Story.Logline
+				}
+				if next.Synopsis == "" {
+					next.Synopsis = d.Story.Synopsis
+				}
+				if next.Theme == "" {
+					next.Theme = d.Story.Theme
+				}
+			}
+			d.Story = &next
+		}
+		reply := strings.TrimSpace(out.Reply)
+		if reply == "" {
+			reply = "เรียบร้อยแล้ว"
+		}
+		reply += summary
+		if len(created) > 0 {
+			reply += fmt.Sprintf(" · เพิ่มองค์ประกอบใหม่ %d รายการ กดสร้างภาพในแท็บองค์ประกอบก่อนสร้างวิดีโอ", len(created))
+		}
+		filmAddMessage(&d, filmMessage{Role: "assistant", Text: reply, ShotID: in.ShotID, At: time.Now().UTC()})
+		d.Plan = nil
+		return created, filmEncode(ep, &d)
+	})
+	if e != nil {
+		return f.planFail(c, j, "จัดช็อตจากคำตอบของผู้ช่วยไม่สำเร็จ กรุณาลองใหม่", e)
+	}
+	return nil
+}
+
+// outlineJob answers the first request of an empty episode with a story outline to approve.
+func (f *FilmFacade) outlineJob(c context.Context, j *models.FilmJob, in *filmPlanJob) error {
+	prompt := filmOutlinePrompt(in)
+	text, e := f.options.Analyzer.Analyze(c, in.Model, prompt)
+	if e != nil {
+		return f.planFail(c, j, "ผู้ช่วยวางโครงเรื่องไม่สำเร็จ กรุณาลองใหม่", e)
+	}
+	var out filmOutline
+	if e = directorDecodeJSON(text, &out); e != nil {
+		retry := prompt + "\nYour previous answer was not valid JSON (" + directorTruncate(e.Error(), 200) + "). Answer again with valid JSON only."
+		if text, e = f.options.Analyzer.Analyze(c, in.Model, retry); e == nil {
+			out = filmOutline{}
+			e = directorDecodeJSON(text, &out)
+		}
+		if e != nil {
+			return f.planFail(c, j, "ผู้ช่วยตอบกลับในรูปแบบที่อ่านไม่ได้ กรุณาลองใหม่", e)
+		}
+	}
+	if len(out.Scenes) == 0 {
+		q := strings.TrimSpace(out.Question)
+		if q == "" {
+			q = "ช่วยเล่าไอเดียเพิ่มอีกนิด เช่น ตัวละครหลัก สถานที่ หรืออารมณ์ของเรื่อง"
+		}
+		return f.planAsk(c, j, q, "")
+	}
+	stored, e := json.Marshal(out)
+	if e != nil {
+		return f.planFail(c, j, "ผู้ช่วยวางโครงเรื่องไม่สำเร็จ กรุณาลองใหม่", e)
+	}
+	e = f.store.CompletePlan(c, j, func(ep *models.FilmEpisode, _ []models.FilmElement, _ *models.DirectorSeries) ([]models.FilmElement, error) {
+		d, e := filmDecode(ep)
+		if e != nil {
+			return nil, e
+		}
+		if d.Plan == nil || d.Plan.JobID != j.ID.String() {
+			return nil, nil
+		}
+		d.Plan = nil
+		d.Outline = string(stored)
+		d.Story = &filmStory{Title: directorClipRunes(out.Title, 120), Logline: directorClipRunes(out.Logline, 600), Synopsis: directorClipRunes(out.text(), 1200), Theme: directorClipRunes(out.Look, 400)}
+		reply := strings.TrimSpace(out.Reply)
+		if reply == "" {
+			reply = "ขยายไอเดียเป็นโครงเรื่องให้แล้ว"
+		}
+		filmAddMessage(&d, filmMessage{Role: "assistant", Text: directorClipRunes(reply, 600), At: time.Now().UTC(), Outline: true, Card: string(stored)})
+		return nil, filmEncode(ep, &d)
+	})
+	if e != nil {
+		return f.planFail(c, j, "บันทึกโครงเรื่องไม่สำเร็จ กรุณาลองใหม่", e)
+	}
+	return nil
+}
+
+// filmPlanElements makes the new elements of an answer (existing names are reused) and returns
+// them with a name→id resolver over old and new elements.
+func filmPlanElements(j *models.FilmJob, planned []filmPlanElement, elements []models.FilmElement) ([]models.FilmElement, func(kind, name string) string) {
+	names := map[string]string{}
+	for i := range elements {
+		names[elements[i].Kind+":"+strings.ToLower(elements[i].Name)] = elements[i].ID.String()
+	}
+	created := []models.FilmElement{}
+	for _, pe := range planned {
+		name := directorClipRunes(filmElementName(pe.Name), filmNameMax)
+		key := pe.Kind + ":" + strings.ToLower(name)
+		if filmAssetKinds[pe.Kind] == "" || name == "" || names[key] != "" || len(elements)+len(created) >= filmPlanMaxElements {
+			continue
+		}
+		now := time.Now().UTC()
+		el := models.FilmElement{Base: models.Base{ID: uuid.New(), CreatedAt: now, UpdatedAt: now}, UserID: j.UserID, SeriesID: j.SeriesID, Kind: pe.Kind, Name: name, Spec: directorClipRunes(strings.TrimSpace(pe.Spec), filmSpecMax), ImageStatus: "idle", Revision: 1}
+		if pe.Kind == "character" {
+			el.Voice = filmPlanVoice(pe.Voice)
+			if pe.Subject != "" && filmSubjects[pe.Subject] {
+				el.Subject = pe.Subject
+			}
+		}
+		created = append(created, el)
+		names[key] = el.ID.String()
+	}
+	resolve := func(kind, name string) string {
+		if id := names[kind+":"+strings.ToLower(strings.TrimSpace(name))]; id != "" {
+			return id
+		}
+		return names[kind+":"+strings.ToLower(filmElementName(name))]
+	}
+	return created, resolve
+}
+
+// queueOpsPlan queues an operations edit of an episode with shots, or answers at once (free)
+// when the message does not say where to edit or names a position that does not exist.
+func (f *FilmFacade) queueOpsPlan(d *filmDocument, ep *models.FilmEpisode, s *models.DirectorSeries, elements []models.FilmElement, in req.FilmPlanRequest, prompt string) ([]models.FilmJob, error) {
+	scenes := filmScenes(d.Shots)
+	var target *filmPos
+	label := ""
+	if in.ShotID != "" {
+		i, sh := filmFindShot(d, in.ShotID)
+		if sh == nil {
+			return nil, ErrFilmNotFound
+		}
+		pos := filmPosOf(scenes, i)
+		if in.Scope == "scene" {
+			pos.Shot = 0
+		}
+		target, label = &pos, filmPosLabel(pos.Scene, pos.Shot)
+	}
+	now := time.Now().UTC()
+	// A new message replaces an edit still waiting for confirmation.
+	d.Pending = nil
+	names := make([]string, 0, len(elements))
+	for i := range elements {
+		names = append(names, elements[i].Name)
+	}
+	if q := filmPromptCheck(prompt, scenes, target, names...); q != "" {
+		filmAddMessage(d, filmMessage{Role: "user", Text: prompt, ShotID: in.ShotID, Target: label, At: now})
+		filmAddMessage(d, filmMessage{Role: "assistant", Text: q, Target: label, At: now})
+		return nil, filmEncode(ep, d)
+	}
+	for i := range d.Shots {
+		if filmActive(d.Shots[i].Video) {
+			return nil, &DirectorError{Status: 409, Code: "SHOT_BUSY", Message: "มีช็อตกำลังสร้างวิดีโอ กรุณารอให้เสร็จก่อนแก้"}
+		}
+	}
+	byID := filmElementMap(elements)
+	snap := filmPlanJob{Mode: filmPlanModeOps, Target: label, Prompt: prompt, ShotIndex: -1, TargetSeconds: d.TargetSeconds, Style: s.Style, Filmed: filmFilmed(s.Style), Ratio: s.AspectRatio, Model: f.options.AnalysisModel, Story: d.Story, Skills: filmPlanSkills(d), Elements: []filmPlanElement{}, Shots: []filmPlanShot{}}
+	for i := range elements {
+		snap.Elements = append(snap.Elements, filmPlanElement{Kind: elements[i].Kind, Name: elements[i].Name, Spec: elements[i].Spec, Subject: filmSubjectOf(&elements[i])})
+	}
+	for i := range d.Shots {
+		p := filmPlanShotOf(&d.Shots[i], byID)
+		pos := filmPosOf(scenes, i)
+		p.Scene, p.InScene, p.Transition = pos.Scene, pos.Shot, ""
+		snap.Shots = append(snap.Shots, p)
+		snap.ShotIDs = append(snap.ShotIDs, d.Shots[i].ID)
+	}
+	history := d.Messages
+	if len(history) > filmPlanHistoryTurns {
+		history = history[len(history)-filmPlanHistoryTurns:]
+	}
+	snap.History = append([]filmMessage{}, history...)
+	raw, e := json.Marshal(snap)
+	if e != nil {
+		return nil, e
+	}
+	// One selected shot costs a quarter; everything else the full plan price.
+	cost := f.options.PlanPoints
+	if target != nil && target.Shot > 0 && len(filmPositionMentions(prompt)) == 0 {
+		cost = max(1, (f.options.PlanPoints+3)/4)
+	}
+	jobID := uuid.New()
+	filmAddMessage(d, filmMessage{Role: "user", Text: prompt, ShotID: in.ShotID, Target: label, At: now})
+	d.Plan = &filmPlanState{Status: "queued", JobID: jobID.String(), ShotID: in.ShotID, Target: label}
+	if e = filmEncode(ep, d); e != nil {
+		return nil, e
+	}
+	project := ep.ProjectID
+	return []models.FilmJob{{ID: jobID, SeriesID: s.ID, ProjectID: &project, Kind: "plan", TargetID: "plan:" + ep.ProjectID.String(), Snapshot: raw, Cost: cost}}, nil
+}

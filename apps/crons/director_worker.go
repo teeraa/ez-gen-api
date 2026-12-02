@@ -6,18 +6,18 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/facade"
 )
 
 // DirectorWorker runs several claim loops so storyboard images of one project (and jobs of
 // different projects) are generated at the same time. Claim uses SKIP LOCKED, so loops never
 // take the same job.
 type DirectorWorker struct {
-	facade *facade_open_api.DirectorFacade
+	facade *facade.DirectorFacade
 	n      int
 }
 
-func NewDirectorWorker(f *facade_open_api.DirectorFacade, n int) *DirectorWorker {
+func NewDirectorWorker(f *facade.DirectorFacade, n int) *DirectorWorker {
 	if n < 1 {
 		n = 1
 	}

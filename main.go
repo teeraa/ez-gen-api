@@ -12,9 +12,9 @@ import (
 
 	"github.com/ez-gen/ez-gen-api/apps/crons"
 	"github.com/ez-gen/ez-gen-api/apps/db"
-	"github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
-	"github.com/ez-gen/ez-gen-api/apps/handlers/handler_open_api"
-	"github.com/ez-gen/ez-gen-api/apps/repositories/repository_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/facade"
+	"github.com/ez-gen/ez-gen-api/apps/handler"
+	"github.com/ez-gen/ez-gen-api/apps/repositories"
 	"github.com/ez-gen/ez-gen-api/apps/services/claude"
 	"github.com/ez-gen/ez-gen-api/apps/services/editorai"
 	"github.com/ez-gen/ez-gen-api/apps/services/gemini"
@@ -58,18 +58,18 @@ func main() {
 	}
 
 	// ── Repositories ──────────────────────────────────────────────────────────
-	tagRepo := repository_open_api.NewTagRepository(database)
-	characterRepo := repository_open_api.NewCharacterProfileRepository(database)
-	styleRepo := repository_open_api.NewStyleProfileRepository(database)
-	sceneRepo := repository_open_api.NewSceneRepository(database)
-	jobRepo := repository_open_api.NewJobRepository(database)
-	uploadRepo := repository_open_api.NewUploadRepository(database)
-	shareRepo := repository_open_api.NewShareRepository(database)
-	showcaseRepo := repository_open_api.NewShowcaseRepository(database)
-	exportRepo := repository_open_api.NewExportRepository(database)
+	tagRepo := repositories.NewTagRepository(database)
+	characterRepo := repositories.NewCharacterProfileRepository(database)
+	styleRepo := repositories.NewStyleProfileRepository(database)
+	sceneRepo := repositories.NewSceneRepository(database)
+	jobRepo := repositories.NewJobRepository(database)
+	uploadRepo := repositories.NewUploadRepository(database)
+	shareRepo := repositories.NewShareRepository(database)
+	showcaseRepo := repositories.NewShowcaseRepository(database)
+	exportRepo := repositories.NewExportRepository(database)
 
 	// ── External services ─────────────────────────────────────────────────────
-	usageRepo := repository_open_api.NewAIUsageRepository(database)
+	usageRepo := repositories.NewAIUsageRepository(database)
 	recordUsage := func(ctx context.Context, event modelark.UsageEvent) error {
 		var taskID *string
 		if event.ProviderTaskID != "" {
@@ -101,21 +101,21 @@ func main() {
 	mediaFetcher := storage.NewHTTPFetcher(nil, storage.ProviderHostSuffixes, maxOutputBytes)
 
 	// ── Facades ───────────────────────────────────────────────────────────────
-	dnaFacade := facade_open_api.NewDNAFacade(tagRepo, characterRepo, styleRepo, sceneRepo, jobRepo, storageClient)
-	jobFacade := facade_open_api.NewJobFacade(
+	dnaFacade := facade.NewDNAFacade(tagRepo, characterRepo, styleRepo, sceneRepo, jobRepo, storageClient)
+	jobFacade := facade.NewJobFacade(
 		jobRepo, uploadRepo, characterRepo, styleRepo, sceneRepo, tagRepo,
 		arkClient, modelRegistry, storageClient, mediaFetcher, cfg.MaxConcurrentJobsPerUser,
 	)
 
-	shareFacade := facade_open_api.NewShareFacade(shareRepo, jobRepo, storageClient, cfg.PublicWebBaseURL)
+	shareFacade := facade.NewShareFacade(shareRepo, jobRepo, storageClient, cfg.PublicWebBaseURL)
 
 	videoProcessor := videoprocessing.NewFFmpegProcessor(cfg.FFmpegFontFile)
-	exportFacade := facade_open_api.NewExportFacade(exportRepo, jobRepo, uploadRepo, sceneRepo, storageClient, videoProcessor)
-	uploadFacade := facade_open_api.NewUploadFacade(uploadRepo, storageClient)
+	exportFacade := facade.NewExportFacade(exportRepo, jobRepo, uploadRepo, sceneRepo, storageClient, videoProcessor)
+	uploadFacade := facade.NewUploadFacade(uploadRepo, storageClient)
 
 	// ── AI point charging (shared wallet with Director/Film) ──────────────────
 	if cfg.AIPointsEnabled {
-		facade_open_api.ConfigurePoints(repository_open_api.NewPointWallet(database), facade_open_api.PointPrices{
+		facade.ConfigurePoints(repositories.NewPointWallet(database), facade.PointPrices{
 			ChatMessage:    cfg.AIChatMessagePoints,
 			Video:          cfg.AIVideoPoints,
 			VideoDraft:     cfg.AIVideoDraftPoints,
@@ -171,7 +171,7 @@ func main() {
 	})
 
 	// ── Public API (/api/v1/public) — no auth, rate limited per client IP ───────
-	shareHandler := handler_open_api.NewShareHandler(shareFacade)
+	shareHandler := handler.NewShareHandler(shareFacade)
 	publicV1 := app.Group(publicPrefix, limiter.New(limiter.Config{
 		Max:        cfg.PublicRateLimitPerMinute,
 		Expiration: time.Minute,
@@ -180,102 +180,102 @@ func main() {
 		},
 	}))
 	shareHandler.RegisterPublicRoutes(publicV1)
-	handler_open_api.NewShowcaseHandler(facade_open_api.NewShowcaseFacade(showcaseRepo, storageClient)).RegisterPublicRoutes(publicV1)
+	handler.NewShowcaseHandler(facade.NewShowcaseFacade(showcaseRepo, storageClient)).RegisterPublicRoutes(publicV1)
 
 	// ── API v1 (/api/v1) ──────────────────────────────────────────────────────
 	// Public routes above are registered first, so they answer before JWTAuth runs.
 	// Local-account JWT authentication is required for all owned resources.
-	studioRepo := repository_open_api.NewStudioRepository(database)
+	studioRepo := repositories.NewStudioRepository(database)
 	imageEnabled := cfg.ArkImageAPIKey != "" && cfg.ArkImageModel != ""
 	imageModel := ""
 	if imageEnabled {
 		imageModel = cfg.ArkImageModel
 	}
-	studioFacade := facade_open_api.NewStudioFacade(studioRepo, jobRepo, uploadRepo, storageClient, cfg.JWTSecret, time.Duration(cfg.JWTExpiryHours)*time.Hour, imageModel, cfg.MaxConcurrentJobsPerUser).WithReferenceAnalysisModel(cfg.ArkReferenceAnalysisModel)
-	studioHandler := handler_open_api.NewStudioHandler(studioFacade, cfg.RateLimitJobsPerMinute)
+	studioFacade := facade.NewStudioFacade(studioRepo, jobRepo, uploadRepo, storageClient, cfg.JWTSecret, time.Duration(cfg.JWTExpiryHours)*time.Hour, imageModel, cfg.MaxConcurrentJobsPerUser).WithReferenceAnalysisModel(cfg.ArkReferenceAnalysisModel)
+	studioHandler := handler.NewStudioHandler(studioFacade, cfg.RateLimitJobsPerMinute)
 	studioHandler.RegisterAuth(app.Group(apiPrefix))
 	apiV1 := app.Group(apiPrefix, middlewares.JWTAuth(cfg.JWTSecret))
 	studioHandler.RegisterRoutes(apiV1)
-	facade_open_api.ConfigureJobPipeline(jobFacade, studioRepo)
-	pipelineRepo := repository_open_api.NewPipelineRepository(database, cfg.MaxConcurrentJobsPerUser)
-	pipelineFacade := facade_open_api.NewPipelineFacade(pipelineRepo, studioFacade, jobFacade, jobRepo, studioRepo, uploadRepo, modelRegistry, storageClient, cfg.ArkAPIKey != "")
-	handler_open_api.NewPipelineHandler(pipelineFacade, cfg.RateLimitJobsPerMinute).RegisterRoutes(apiV1)
-	productionRepo := repository_open_api.NewProductionRepository(database)
-	productionFacade := facade_open_api.NewProductionFacade(productionRepo, sceneRepo, jobRepo, uploadRepo, dnaFacade, jobFacade, modelRegistry, cfg.ArkAPIKey != "")
-	facade_open_api.ConfigureDNAProduction(dnaFacade, productionFacade)
-	facade_open_api.ConfigureJobProduction(jobFacade, productionFacade)
-	facade_open_api.ConfigureExportProduction(exportFacade, productionRepo)
+	facade.ConfigureJobPipeline(jobFacade, studioRepo)
+	pipelineRepo := repositories.NewPipelineRepository(database, cfg.MaxConcurrentJobsPerUser)
+	pipelineFacade := facade.NewPipelineFacade(pipelineRepo, studioFacade, jobFacade, jobRepo, studioRepo, uploadRepo, modelRegistry, storageClient, cfg.ArkAPIKey != "")
+	handler.NewPipelineHandler(pipelineFacade, cfg.RateLimitJobsPerMinute).RegisterRoutes(apiV1)
+	productionRepo := repositories.NewProductionRepository(database)
+	productionFacade := facade.NewProductionFacade(productionRepo, sceneRepo, jobRepo, uploadRepo, dnaFacade, jobFacade, modelRegistry, cfg.ArkAPIKey != "")
+	facade.ConfigureDNAProduction(dnaFacade, productionFacade)
+	facade.ConfigureJobProduction(jobFacade, productionFacade)
+	facade.ConfigureExportProduction(exportFacade, productionRepo)
 	productionFacade.ConfigureProcessor(videoProcessor)
-	handler_open_api.NewProductionHandler(productionFacade).RegisterRoutes(apiV1)
+	handler.NewProductionHandler(productionFacade).RegisterRoutes(apiV1)
 	voiceClient := seedaudio.New(cfg.VoiceAPIKey, cfg.VoiceBaseURL)
-	videoEditorFacade := facade_open_api.NewVideoEditorFacade(repository_open_api.NewVideoEditorRepository(database), storageClient, videoProcessor).WithMaxSourceBytes(cfg.EditorMaxSourceMB << 20).WithVoice(voiceClient)
-	handler_open_api.NewVideoEditorHandler(videoEditorFacade).RegisterRoutes(apiV1)
+	videoEditorFacade := facade.NewVideoEditorFacade(repositories.NewVideoEditorRepository(database), storageClient, videoProcessor).WithMaxSourceBytes(cfg.EditorMaxSourceMB << 20).WithVoice(voiceClient)
+	handler.NewVideoEditorHandler(videoEditorFacade).RegisterRoutes(apiV1)
 	// Voice menu (/api/v1/voice): text-to-speech with seed-audio-1.0 and a saved history.
-	voiceFacade := facade_open_api.NewVoiceFacade(repository_open_api.NewVoiceRepository(database), storageClient, voiceClient)
-	handler_open_api.NewVoiceHandler(voiceFacade, 10).RegisterRoutes(apiV1)
+	voiceFacade := facade.NewVoiceFacade(repositories.NewVoiceRepository(database), storageClient, voiceClient)
+	handler.NewVoiceHandler(voiceFacade, 10).RegisterRoutes(apiV1)
 	// Characters (library assets, film elements) can be bound to a Voice-menu voice.
 	studioFacade.WithCharacterVoices(voiceFacade)
 	// สร้างวิดีโอ dialogue can be dubbed with a Voice-menu voice, the same way films dub.
-	pipelineFacade.WithVoice(facade_open_api.PipelineVoiceOptions{Voices: voiceFacade, Processor: videoProcessor,
+	pipelineFacade.WithVoice(facade.PipelineVoiceOptions{Voices: voiceFacade, Processor: videoProcessor,
 		FetchVideo: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchVideo(c, u, 300<<20) },
 		FetchAudio: func(c context.Context, u string) ([]byte, string, error) {
-			return storage.FetchAudio(c, u, facade_open_api.FilmMusicMaxBytes)
+			return storage.FetchAudio(c, u, facade.FilmMusicMaxBytes)
 		}})
 	editorTranscriber := editorai.SelectTranscriber(cfg.EditorASRProvider, &editorai.LocalASR{Python: cfg.WhisperPython, Runner: cfg.WhisperRunner, Model: cfg.WhisperModelPath, Version: cfg.WhisperModelVersion, Device: cfg.WhisperDevice, Compute: cfg.WhisperComputeType, Language: cfg.WhisperLanguage}, &editorai.TyphoonASR{Python: cfg.TyphoonPython, Runner: cfg.TyphoonRunner, Model: cfg.TyphoonModelPath, Version: cfg.TyphoonModelVersion})
-	editorAIFacade := facade_open_api.NewVideoEditorAIFacade(repository_open_api.NewVideoEditorAIRepository(database), videoEditorFacade, editorAIProvider(cfg), editorTranscriber, facade_open_api.EditorAIOptions{Enabled: cfg.EditorAIEnabled})
-	handler_open_api.NewVideoEditorAIHandler(editorAIFacade).RegisterRoutes(apiV1)
+	editorAIFacade := facade.NewVideoEditorAIFacade(repositories.NewVideoEditorAIRepository(database), videoEditorFacade, editorAIProvider(cfg), editorTranscriber, facade.EditorAIOptions{Enabled: cfg.EditorAIEnabled})
+	handler.NewVideoEditorAIHandler(editorAIFacade).RegisterRoutes(apiV1)
 	chatCaller := editorai.SelectToolCaller(cfg.EditorAIChatProvider, editorai.NewGemini(cfg.GeminiAPIKey, cfg.GeminiModel, cfg.GeminiModelVersion), editorai.NewClaude(cfg.AnthropicAPIKey, cfg.ClaudeModel))
 	// EDITOR_AI_CHAT_MODELS lets the user pick a model per message; without it the single
 	// provider above is the only choice. That provider stays the default when listed.
 	chatCallers := editorai.ParseChatModels(cfg.EditorAIChatModels, cfg.GeminiAPIKey, cfg.GeminiModelVersion, cfg.AnthropicAPIKey)
-	handler_open_api.NewVideoEditorAIChatHandler(facade_open_api.NewVideoEditorAIChatFacade(editorAIFacade, repository_open_api.NewVideoEditorAIChatRepository(database), chatCallers, chatCaller, cfg.EditorAIChatEnabled)).RegisterRoutes(apiV1)
-	storyFacade := facade_open_api.NewStoryFlowFacade(repository_open_api.NewStoryFlowRepository(database, cfg.MaxConcurrentJobsPerUser), studioRepo, modelRegistry, modelark.NewImageClient(cfg.ArkImageAPIKey, cfg.ArkImageBaseURL, cfg.ArkImageModel), modelark.NewStoryFlowAnalyzer(cfg.ArkStoryAnalysisAPIKey, cfg.ArkStoryAnalysisBaseURL), modelark.NewClient(cfg.ArkAPIKey, cfg.ArkBaseURL), storageClient, mediaFetcher, videoProcessor, facade_open_api.StoryFlowOptions{AnalysisModel: cfg.ArkStoryAnalysisModel, ImageModel: imageModel, Enabled: cfg.ArkAPIKey != "" && cfg.ArkStoryAnalysisAPIKey != "", ExportAvailable: productionFacade.Capabilities().Export.Available})
-	handler_open_api.NewStoryFlowHandler(storyFacade, cfg.RateLimitJobsPerMinute).RegisterRoutes(apiV1)
+	handler.NewVideoEditorAIChatHandler(facade.NewVideoEditorAIChatFacade(editorAIFacade, repositories.NewVideoEditorAIChatRepository(database), chatCallers, chatCaller, cfg.EditorAIChatEnabled)).RegisterRoutes(apiV1)
+	storyFacade := facade.NewStoryFlowFacade(repositories.NewStoryFlowRepository(database, cfg.MaxConcurrentJobsPerUser), studioRepo, modelRegistry, modelark.NewImageClient(cfg.ArkImageAPIKey, cfg.ArkImageBaseURL, cfg.ArkImageModel), modelark.NewStoryFlowAnalyzer(cfg.ArkStoryAnalysisAPIKey, cfg.ArkStoryAnalysisBaseURL), modelark.NewClient(cfg.ArkAPIKey, cfg.ArkBaseURL), storageClient, mediaFetcher, videoProcessor, facade.StoryFlowOptions{AnalysisModel: cfg.ArkStoryAnalysisModel, ImageModel: imageModel, Enabled: cfg.ArkAPIKey != "" && cfg.ArkStoryAnalysisAPIKey != "", ExportAvailable: productionFacade.Capabilities().Export.Available})
+	handler.NewStoryFlowHandler(storyFacade, cfg.RateLimitJobsPerMinute).RegisterRoutes(apiV1)
 	directorAnalyzer, directorAnalysisModel, directorStoryReady := directorStoryPlanner(cfg)
-	directorFacade := facade_open_api.NewDirectorFacade(repository_open_api.NewDirectorRepository(database, cfg.MaxConcurrentJobsPerUser).SetMaxParallel(cfg.DirectorProjectParallel), studioRepo, storageClient, directorAnalyzer, modelark.NewImageClient(cfg.ArkImageAPIKey, cfg.ArkImageBaseURL, cfg.ArkImageModel), modelRegistry, modelark.NewClient(cfg.ArkAPIKey, cfg.ArkBaseURL), mediaFetcher, facade_open_api.DirectorOptions{Enabled: imageEnabled && directorStoryReady, AnalysisModel: directorAnalysisModel, ImageModel: imageModel, StoryPoints: cfg.DirectorStoryPoints, ImagePoints: cfg.DirectorImagePoints, VideoPoints: cfg.DirectorVideoPoints, DraftPoints: cfg.DirectorDraftPoints, MaxImageReferences: cfg.DirectorImageRefs, VideoHumanFaceMode: cfg.DirectorFaceMode, SampleBaseURL: cfg.DirectorSampleBaseURL, VideoEnabled: cfg.ArkAPIKey != "", ReferenceCheck: storage.Reachable, LookDescriber: directorLookDescriber(directorAnalyzer), Processor: videoProcessor, VideoFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchVideo(c, u, 300<<20) }, ImageFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchImage(c, u, 7<<20) }})
-	handler_open_api.NewDirectorHandler(directorFacade, cfg.RateLimitJobsPerMinute).RegisterRoutes(apiV1)
+	directorFacade := facade.NewDirectorFacade(repositories.NewDirectorRepository(database, cfg.MaxConcurrentJobsPerUser).SetMaxParallel(cfg.DirectorProjectParallel), studioRepo, storageClient, directorAnalyzer, modelark.NewImageClient(cfg.ArkImageAPIKey, cfg.ArkImageBaseURL, cfg.ArkImageModel), modelRegistry, modelark.NewClient(cfg.ArkAPIKey, cfg.ArkBaseURL), mediaFetcher, facade.DirectorOptions{Enabled: imageEnabled && directorStoryReady, AnalysisModel: directorAnalysisModel, ImageModel: imageModel, StoryPoints: cfg.DirectorStoryPoints, ImagePoints: cfg.DirectorImagePoints, VideoPoints: cfg.DirectorVideoPoints, DraftPoints: cfg.DirectorDraftPoints, MaxImageReferences: cfg.DirectorImageRefs, VideoHumanFaceMode: cfg.DirectorFaceMode, SampleBaseURL: cfg.DirectorSampleBaseURL, VideoEnabled: cfg.ArkAPIKey != "", ReferenceCheck: storage.Reachable, LookDescriber: directorLookDescriber(directorAnalyzer), Processor: videoProcessor, VideoFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchVideo(c, u, 300<<20) }, ImageFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchImage(c, u, 7<<20) }})
+	handler.NewDirectorHandler(directorFacade, cfg.RateLimitJobsPerMinute).RegisterRoutes(apiV1)
 	// ภาพยนตร์ (film menu): separate tables, routes and worker; shares the point wallet and prices.
-	filmFacade := facade_open_api.NewFilmFacade(repository_open_api.NewFilmRepository(database), storageClient, modelark.NewImageClient(cfg.ArkImageAPIKey, cfg.ArkImageBaseURL, cfg.ArkImageModel), modelark.NewClient(cfg.ArkAPIKey, cfg.ArkBaseURL), mediaFetcher, facade_open_api.FilmOptions{Enabled: imageEnabled, ImageModel: imageModel, ImagePoints: cfg.DirectorImagePoints, VideoPoints: cfg.DirectorVideoPoints, DraftPoints: cfg.DirectorDraftPoints, VideoEnabled: cfg.ArkAPIKey != "", ReferenceCheck: storage.Reachable, Processor: videoProcessor, Analyzer: directorAnalyzer, AnalysisModel: directorAnalysisModel, PlanPoints: cfg.DirectorStoryPoints, VoiceFirst: true, Master: videoprocessing.MasterAudio, VideoFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchVideo(c, u, 300<<20) }, MusicFetch: func(c context.Context, u string) ([]byte, string, error) {
-		return storage.FetchAudio(c, u, facade_open_api.FilmMusicMaxBytes)
+	filmFacade := facade.NewFilmFacade(repositories.NewFilmRepository(database), storageClient, modelark.NewImageClient(cfg.ArkImageAPIKey, cfg.ArkImageBaseURL, cfg.ArkImageModel), modelark.NewClient(cfg.ArkAPIKey, cfg.ArkBaseURL), mediaFetcher, facade.FilmOptions{Enabled: imageEnabled, ImageModel: imageModel, ImagePoints: cfg.DirectorImagePoints, VideoPoints: cfg.DirectorVideoPoints, DraftPoints: cfg.DirectorDraftPoints, VideoEnabled: cfg.ArkAPIKey != "", ReferenceCheck: storage.Reachable, Processor: videoProcessor, Analyzer: directorAnalyzer, AnalysisModel: directorAnalysisModel, PlanPoints: cfg.DirectorStoryPoints, VoiceFirst: true, Master: videoprocessing.MasterAudio, VideoFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchVideo(c, u, 300<<20) }, MusicFetch: func(c context.Context, u string) ([]byte, string, error) {
+		return storage.FetchAudio(c, u, facade.FilmMusicMaxBytes)
 	}})
 	filmFacade.WithCharacterVoices(voiceFacade)
 	// Film skills: an episode applies the Skills-menu film skills it chose to every plan.
-	libraryRepo := repository_open_api.NewLibraryRepository(database)
+	libraryRepo := repositories.NewLibraryRepository(database)
 	filmFacade.WithSkills(libraryRepo.FindSkill)
-	handler_open_api.NewFilmHandler(filmFacade, cfg.RateLimitJobsPerMinute).RegisterRoutes(apiV1)
+	handler.NewFilmHandler(filmFacade, cfg.RateLimitJobsPerMinute).RegisterRoutes(apiV1)
 
 	// Jobs
-	jobHandler := handler_open_api.NewJobHandler(jobFacade)
+	jobHandler := handler.NewJobHandler(jobFacade)
 	jobHandler.RegisterRoutes(apiV1)
 	shareHandler.RegisterRoutes(apiV1)
 
 	// Uploads
-	uploadHandler := handler_open_api.NewUploadHandler(uploadFacade)
+	uploadHandler := handler.NewUploadHandler(uploadFacade)
 	uploadHandler.RegisterRoutes(apiV1)
 
 	// Storyboard exports
-	exportHandler := handler_open_api.NewExportHandler(exportFacade)
+	exportHandler := handler.NewExportHandler(exportFacade)
 	exportHandler.RegisterRoutes(apiV1)
 
 	// VIOLET DNA (/api/v1/dna)
 	dnaGroup := apiV1.Group("/dna")
-	dnaHandler := handler_open_api.NewDNAHandler(dnaFacade)
+	dnaHandler := handler.NewDNAHandler(dnaFacade)
 	dnaHandler.RegisterRoutes(dnaGroup)
 	jobHandler.RegisterSceneRoutes(dnaGroup)
 
 	// Prompt library (/api/v1/prompts) and Skills (/api/v1/skills) menus
-	handler_open_api.NewLibraryHandler(facade_open_api.NewLibraryFacade(libraryRepo)).RegisterRoutes(apiV1)
+	handler.NewLibraryHandler(facade.NewLibraryFacade(libraryRepo)).RegisterRoutes(apiV1)
 
 	// Marketplace menu (/api/v1/marketplace). Manual phase: posts and sales are logged by the user,
 	// no platform API is called. AI suggestions reuse the Director story planner's text model.
-	marketplaceOptions := facade_open_api.MarketplaceOptions{}
+	marketplaceOptions := facade.MarketplaceOptions{}
 	if directorStoryReady {
-		marketplaceOptions = facade_open_api.MarketplaceOptions{Analyzer: directorAnalyzer, AnalysisModel: directorAnalysisModel}
+		marketplaceOptions = facade.MarketplaceOptions{Analyzer: directorAnalyzer, AnalysisModel: directorAnalysisModel}
 	}
-	handler_open_api.NewMarketplaceHandler(facade_open_api.NewMarketplaceFacade(repository_open_api.NewMarketplaceRepository(database), uploadRepo, storageClient, marketplaceOptions), 6).RegisterRoutes(apiV1)
+	handler.NewMarketplaceHandler(facade.NewMarketplaceFacade(repositories.NewMarketplaceRepository(database), uploadRepo, storageClient, marketplaceOptions), 6).RegisterRoutes(apiV1)
 
 	// Dashboard and cross-menu work library (/api/v1/overview): read-only counts and finished work.
-	handler_open_api.NewOverviewHandler(facade_open_api.NewOverviewFacade(repository_open_api.NewOverviewRepository(database), storageClient)).RegisterRoutes(apiV1)
+	handler.NewOverviewHandler(facade.NewOverviewFacade(repositories.NewOverviewRepository(database), storageClient)).RegisterRoutes(apiV1)
 
 	// ── Background workers ────────────────────────────────────────────────────
 	ctx, cancel := context.WithCancel(context.Background())
@@ -348,8 +348,8 @@ func directorStoryPlanner(cfg *configs.Config) (modelark.StoryFlowAnalyzer, stri
 }
 
 // The Claude and Gemini planners can read images; with the ModelArk text planner, looks fall back to library text.
-func directorLookDescriber(a modelark.StoryFlowAnalyzer) facade_open_api.DirectorLookDescriber {
-	if d, ok := a.(facade_open_api.DirectorLookDescriber); ok {
+func directorLookDescriber(a modelark.StoryFlowAnalyzer) facade.DirectorLookDescriber {
+	if d, ok := a.(facade.DirectorLookDescriber); ok {
 		return d
 	}
 	return nil

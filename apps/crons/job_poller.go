@@ -5,21 +5,21 @@ import (
 	"log"
 	"time"
 
-	"github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
-	"github.com/ez-gen/ez-gen-api/apps/repositories/repository_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/facade"
+	"github.com/ez-gen/ez-gen-api/apps/repositories"
 )
 
 // JobPoller polls pending jobs and advances their status via the provider.
 type JobPoller struct {
-	jobs     repository_open_api.JobRepository
-	facade   facade_open_api.JobFacade
+	jobs     repositories.JobRepository
+	facade   facade.JobFacade
 	interval time.Duration
 	batch    int
 }
 
 func NewJobPoller(
-	jobs repository_open_api.JobRepository,
-	facade facade_open_api.JobFacade,
+	jobs repositories.JobRepository,
+	facade facade.JobFacade,
 	interval time.Duration,
 	batch int,
 ) *JobPoller {

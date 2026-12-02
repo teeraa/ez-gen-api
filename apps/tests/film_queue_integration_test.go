@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/ez-gen/ez-gen-api/apps/models"
-	repo "github.com/ez-gen/ez-gen-api/apps/repositories/repository_open_api"
+	repo "github.com/ez-gen/ez-gen-api/apps/repositories"
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"

@@ -2,15 +2,15 @@ package crons
 
 import (
 	"context"
-	"github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/facade"
 	"time"
 )
 
 type StoryFlowWorker struct {
-	facade *facade_open_api.StoryFlowFacade
+	facade *facade.StoryFlowFacade
 }
 
-func NewStoryFlowWorker(f *facade_open_api.StoryFlowFacade) *StoryFlowWorker {
+func NewStoryFlowWorker(f *facade.StoryFlowFacade) *StoryFlowWorker {
 	return &StoryFlowWorker{f}
 }
 func (w *StoryFlowWorker) Start(c context.Context) {

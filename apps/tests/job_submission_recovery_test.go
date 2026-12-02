@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/facade"
 	"github.com/ez-gen/ez-gen-api/apps/models"
-	repo "github.com/ez-gen/ez-gen-api/apps/repositories/repository_open_api"
+	repo "github.com/ez-gen/ez-gen-api/apps/repositories"
 	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
 	"github.com/ez-gen/ez-gen-api/apps/services/storage"
 	"github.com/google/uuid"
@@ -80,10 +80,10 @@ func TestAcceptedSubmissionPersistenceRecovery(t *testing.T) {
 				provider.cancel = cancel
 			}
 			registry, _ := modelark.NewRegistry("")
-			facade := facade_open_api.NewJobFacade(jobs, nil, nil, nil, nil, nil, provider, registry, storage.NewMemoryClient(), &fakeFetcher{}, 3)
+			fac := facade.NewJobFacade(jobs, nil, nil, nil, nil, nil, provider, registry, storage.NewMemoryClient(), &fakeFetcher{}, 3)
 			key, user := uuid.NewString(), uuid.NewString()
-			input := facade_open_api.CreateJobInput{Prompt: "A quiet garden", Mode: "text", ModelID: "violet-classic", AspectRatio: "16:9", DurationSeconds: 5, Quality: "standard", IdempotencyKey: &key}
-			got, err := facade.CreateJob(ctx, user, input)
+			input := facade.CreateJobInput{Prompt: "A quiet garden", Mode: "text", ModelID: "violet-classic", AspectRatio: "16:9", DurationSeconds: 5, Quality: "standard", IdempotencyKey: &key}
+			got, err := fac.CreateJob(ctx, user, input)
 			if err != nil {
 				t.Fatalf("accepted provider task must return stable job identity: %v", err)
 			}
@@ -93,12 +93,12 @@ func TestAcceptedSubmissionPersistenceRecovery(t *testing.T) {
 			if jobs.attempts != tc.attempts {
 				t.Fatalf("updates = %d, want %d", jobs.attempts, tc.attempts)
 			}
-			replay, err := facade.CreateJob(t.Context(), user, input)
+			replay, err := fac.CreateJob(t.Context(), user, input)
 			if err != nil || replay.JobID != got.JobID || replay.Status != got.Status {
 				t.Fatalf("replay = %#v, err = %v", replay, err)
 			}
 			input.Prompt = "Different paid request"
-			if _, err := facade.CreateJob(t.Context(), user, input); !errors.Is(err, facade_open_api.ErrConflict) {
+			if _, err := fac.CreateJob(t.Context(), user, input); !errors.Is(err, facade.ErrConflict) {
 				t.Fatalf("changed request must preserve idempotency conflict, got %v", err)
 			}
 			if len(provider.CreatedRequests) != 1 {

@@ -6,16 +6,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/facade"
 	"github.com/ez-gen/ez-gen-api/apps/models"
-	"github.com/ez-gen/ez-gen-api/apps/repositories/repository_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/repositories"
 	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
 	"github.com/ez-gen/ez-gen-api/apps/services/storage"
 	"github.com/google/uuid"
 )
 
 type fakeCharacterRepo struct {
-	repository_open_api.CharacterProfileRepository
+	repositories.CharacterProfileRepository
 	profiles map[uuid.UUID]models.CharacterProfile
 }
 
@@ -67,8 +67,8 @@ func newCharacter(userID uuid.UUID, name, appearance string) models.CharacterPro
 	return p
 }
 
-func newDNAFacade(chars *fakeCharacterRepo, scenes *fakeSceneRepo) facade_open_api.DNAFacade {
-	return facade_open_api.NewDNAFacade(nil, chars, nil, scenes, newFakeJobRepo(), storage.NewMemoryClient())
+func newDNAFacade(chars *fakeCharacterRepo, scenes *fakeSceneRepo) facade.DNAFacade {
+	return facade.NewDNAFacade(nil, chars, nil, scenes, newFakeJobRepo(), storage.NewMemoryClient())
 }
 
 func sceneCharacterOrder(s *models.Scene) []uuid.UUID {
@@ -86,7 +86,7 @@ func TestCreateScene_MultipleCharactersKeepOrderAndMirrorFirst(t *testing.T) {
 	scenes := &fakeSceneRepo{scenes: map[string]*models.Scene{}}
 	f := newDNAFacade(newFakeCharacterRepo(a, b), scenes)
 
-	_, err := f.CreateScene(t.Context(), userID.String(), facade_open_api.CreateSceneInput{
+	_, err := f.CreateScene(t.Context(), userID.String(), facade.CreateSceneInput{
 		Title:               "rice",
 		CharacterProfileIDs: []string{b.ID.String(), a.ID.String()},
 	})
@@ -124,16 +124,16 @@ func TestCreateScene_RejectsInvalidCharacterLists(t *testing.T) {
 		ids  []string
 		want error
 	}{
-		{"more than three", ids(4), facade_open_api.ErrValidation},
-		{"duplicate", []string{mine.ID.String(), mine.ID.String()}, facade_open_api.ErrValidation},
-		{"another user's character", []string{mine.ID.String(), theirs.ID.String()}, facade_open_api.ErrNotFound},
+		{"more than three", ids(4), facade.ErrValidation},
+		{"duplicate", []string{mine.ID.String(), mine.ID.String()}, facade.ErrValidation},
+		{"another user's character", []string{mine.ID.String(), theirs.ID.String()}, facade.ErrNotFound},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			scenes := &fakeSceneRepo{scenes: map[string]*models.Scene{}}
 			f := newDNAFacade(newFakeCharacterRepo(mine, theirs), scenes)
-			_, err := f.CreateScene(t.Context(), userID.String(), facade_open_api.CreateSceneInput{CharacterProfileIDs: tc.ids})
+			_, err := f.CreateScene(t.Context(), userID.String(), facade.CreateSceneInput{CharacterProfileIDs: tc.ids})
 			if !errors.Is(err, tc.want) {
 				t.Errorf("err = %v, want %v", err, tc.want)
 			}
@@ -152,14 +152,14 @@ func TestUpdateScene_CharacterReplacement(t *testing.T) {
 	legacy := c.ID.String()
 	cases := []struct {
 		name   string
-		in     facade_open_api.UpdateSceneInput
+		in     facade.UpdateSceneInput
 		expect []uuid.UUID
 	}{
-		{"list replaces", facade_open_api.UpdateSceneInput{CharacterProfileIDs: []string{b.ID.String(), c.ID.String()}}, []uuid.UUID{b.ID, c.ID}},
-		{"empty list clears", facade_open_api.UpdateSceneInput{CharacterProfileIDs: []string{}}, nil},
-		{"legacy field replaces with one", facade_open_api.UpdateSceneInput{CharacterProfileID: &legacy}, []uuid.UUID{c.ID}},
-		{"legacy empty clears", facade_open_api.UpdateSceneInput{CharacterProfileID: &empty}, nil},
-		{"absent keeps", facade_open_api.UpdateSceneInput{}, []uuid.UUID{a.ID, b.ID}},
+		{"list replaces", facade.UpdateSceneInput{CharacterProfileIDs: []string{b.ID.String(), c.ID.String()}}, []uuid.UUID{b.ID, c.ID}},
+		{"empty list clears", facade.UpdateSceneInput{CharacterProfileIDs: []string{}}, nil},
+		{"legacy field replaces with one", facade.UpdateSceneInput{CharacterProfileID: &legacy}, []uuid.UUID{c.ID}},
+		{"legacy empty clears", facade.UpdateSceneInput{CharacterProfileID: &empty}, nil},
+		{"absent keeps", facade.UpdateSceneInput{}, []uuid.UUID{a.ID, b.ID}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -198,11 +198,11 @@ func TestGenerateForScene_UsesSceneCharactersInOrder(t *testing.T) {
 	jobs := newFakeJobRepo()
 	ark := modelark.NewMockClient()
 	registry, _ := modelark.NewRegistry("seedance-1-0-pro-250528")
-	f := facade_open_api.NewJobFacade(jobs, nil, newFakeCharacterRepo(a, b), nil, scenes, nil, ark, registry,
+	f := facade.NewJobFacade(jobs, nil, newFakeCharacterRepo(a, b), nil, scenes, nil, ark, registry,
 		storage.NewMemoryClient(), &fakeFetcher{}, 3)
 
 	sceneID := s.ID.String()
-	if _, err := f.CreateJob(t.Context(), userID.String(), facade_open_api.CreateJobInput{
+	if _, err := f.CreateJob(t.Context(), userID.String(), facade.CreateJobInput{
 		Prompt: "Elena hands rice to Somchai", Mode: "text", ModelID: "violet-classic",
 		AspectRatio: "16:9", DurationSeconds: 5, Quality: "standard", SceneID: &sceneID,
 	}); err != nil {
@@ -225,14 +225,14 @@ func TestCreateJob_ExplicitCharacterOfAnotherUserIsNotFound(t *testing.T) {
 	theirs := newCharacter(uuid.New(), "Other", "x")
 	ark := modelark.NewMockClient()
 	registry, _ := modelark.NewRegistry("")
-	f := facade_open_api.NewJobFacade(newFakeJobRepo(), nil, newFakeCharacterRepo(theirs), nil, nil, nil, ark, registry,
+	f := facade.NewJobFacade(newFakeJobRepo(), nil, newFakeCharacterRepo(theirs), nil, nil, nil, ark, registry,
 		storage.NewMemoryClient(), &fakeFetcher{}, 3)
 
-	_, err := f.CreateJob(t.Context(), userID.String(), facade_open_api.CreateJobInput{
+	_, err := f.CreateJob(t.Context(), userID.String(), facade.CreateJobInput{
 		Prompt: "x", Mode: "text", ModelID: "violet-classic", AspectRatio: "16:9", DurationSeconds: 5,
 		Quality: "standard", CharacterProfileIDs: []string{theirs.ID.String()},
 	})
-	if !errors.Is(err, facade_open_api.ErrNotFound) {
+	if !errors.Is(err, facade.ErrNotFound) {
 		t.Errorf("err = %v, want ErrNotFound", err)
 	}
 	if len(ark.CreatedRequests) != 0 {
@@ -251,10 +251,10 @@ func TestContinueScene_CopiesAllCharacters(t *testing.T) {
 
 	ark := modelark.NewMockClient()
 	registry, _ := modelark.NewRegistry("")
-	f := facade_open_api.NewJobFacade(newFakeJobRepo(), nil, newFakeCharacterRepo(a, b), nil, scenes, nil, ark, registry,
+	f := facade.NewJobFacade(newFakeJobRepo(), nil, newFakeCharacterRepo(a, b), nil, scenes, nil, ark, registry,
 		storage.NewMemoryClient(), &fakeFetcher{}, 3)
 
-	if _, err := f.ContinueScene(t.Context(), prev.ID.String(), userID.String(), facade_open_api.ContinueSceneInput{
+	if _, err := f.ContinueScene(t.Context(), prev.ID.String(), userID.String(), facade.ContinueSceneInput{
 		ActionOverride: "they walk home", ModelID: "violet-classic", AspectRatio: "16:9",
 		DurationSeconds: 5, Quality: "standard",
 	}); err != nil {

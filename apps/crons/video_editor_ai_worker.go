@@ -2,7 +2,7 @@ package crons
 
 import (
 	"context"
-	f "github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
+	f "github.com/ez-gen/ez-gen-api/apps/facade"
 	"time"
 )
 

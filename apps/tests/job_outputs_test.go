@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/facade"
 	"github.com/ez-gen/ez-gen-api/apps/models"
-	"github.com/ez-gen/ez-gen-api/apps/repositories/repository_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/repositories"
 	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
 	"github.com/ez-gen/ez-gen-api/apps/services/storage"
 	"github.com/google/uuid"
@@ -24,7 +24,7 @@ const (
 )
 
 type fakeJobRepo struct {
-	repository_open_api.JobRepository
+	repositories.JobRepository
 	mu            sync.Mutex
 	jobs          map[string]*models.VideoGenerationJob
 	statusUpdates []map[string]any
@@ -63,7 +63,7 @@ func (r *fakeJobRepo) FindByID(_ context.Context, id, userID string) (*models.Vi
 	defer r.mu.Unlock()
 	j, ok := r.jobs[id]
 	if !ok || j.UserID.String() != userID {
-		return nil, repository_open_api.ErrNotFound
+		return nil, repositories.ErrNotFound
 	}
 	c := *j
 	return &c, nil
@@ -135,9 +135,9 @@ func newOutputJob(status models.JobStatus, submittedAgo time.Duration) *models.V
 	return j
 }
 
-func newOutputFacade(repo *fakeJobRepo, ark *modelark.MockClient, store *storage.MemoryClient, fetcher *fakeFetcher) facade_open_api.JobFacade {
+func newOutputFacade(repo *fakeJobRepo, ark *modelark.MockClient, store *storage.MemoryClient, fetcher *fakeFetcher) facade.JobFacade {
 	registry, _ := modelark.NewRegistry("")
-	return facade_open_api.NewJobFacade(repo, nil, nil, nil, nil, nil, ark, registry, store, fetcher, 3)
+	return facade.NewJobFacade(repo, nil, nil, nil, nil, nil, ark, registry, store, fetcher, 3)
 }
 
 func TestPollAndUpdate_PersistsOutputsToStorage(t *testing.T) {
@@ -159,7 +159,7 @@ func TestPollAndUpdate_PersistsOutputsToStorage(t *testing.T) {
 	if len(repo.statuses) != 1 || repo.statuses[0] != models.JobStatusSucceeded {
 		t.Fatalf("expected one succeeded transition, got %v", repo.statuses)
 	}
-	if len(repo.steps) != 1 || repo.steps[0] != facade_open_api.StepSaving {
+	if len(repo.steps) != 1 || repo.steps[0] != facade.StepSaving {
 		t.Errorf("expected saving step before upload, got %v", repo.steps)
 	}
 	updates := repo.statusUpdates[0]
@@ -268,7 +268,7 @@ func (r *fakeJobRepo) Create(_ context.Context, job *models.VideoGenerationJob) 
 func (r *fakeJobRepo) CountActiveByUser(context.Context, string) (int64, error) { return 0, nil }
 
 type fakeSceneRepo struct {
-	repository_open_api.SceneRepository
+	repositories.SceneRepository
 	mu     sync.Mutex
 	scenes map[string]*models.Scene
 }
@@ -278,7 +278,7 @@ func (r *fakeSceneRepo) FindByID(_ context.Context, id, userID string) (*models.
 	defer r.mu.Unlock()
 	s, ok := r.scenes[id]
 	if !ok || s.UserID.String() != userID {
-		return nil, repository_open_api.ErrNotFound
+		return nil, repositories.ErrNotFound
 	}
 	c := *s
 	return &c, nil
@@ -306,10 +306,10 @@ func TestContinueScene_UsesPreviousLastFrameAsFirstFrame(t *testing.T) {
 
 	ark := modelark.NewMockClient()
 	registry, _ := modelark.NewRegistry("seedance-1-0-pro-250528")
-	f := facade_open_api.NewJobFacade(jobs, nil, nil, nil, scenes, nil, ark, registry,
+	f := facade.NewJobFacade(jobs, nil, nil, nil, scenes, nil, ark, registry,
 		storage.NewMemoryClient(), &fakeFetcher{}, 3)
 
-	_, err := f.ContinueScene(t.Context(), prevScene.ID.String(), prevJob.UserID.String(), facade_open_api.ContinueSceneInput{
+	_, err := f.ContinueScene(t.Context(), prevScene.ID.String(), prevJob.UserID.String(), facade.ContinueSceneInput{
 		ActionOverride:  "she walks to the river",
 		ModelID:         "violet-motion-2",
 		AspectRatio:     "16:9",
@@ -349,10 +349,10 @@ func TestContinueScene_WithoutLastFrameIsTextOnly(t *testing.T) {
 	scenes := &fakeSceneRepo{scenes: map[string]*models.Scene{prevScene.ID.String(): prevScene}}
 	ark := modelark.NewMockClient()
 	registry, _ := modelark.NewRegistry("")
-	f := facade_open_api.NewJobFacade(newFakeJobRepo(), nil, nil, nil, scenes, nil, ark, registry,
+	f := facade.NewJobFacade(newFakeJobRepo(), nil, nil, nil, scenes, nil, ark, registry,
 		storage.NewMemoryClient(), &fakeFetcher{}, 3)
 
-	_, err := f.ContinueScene(t.Context(), prevScene.ID.String(), userID.String(), facade_open_api.ContinueSceneInput{
+	_, err := f.ContinueScene(t.Context(), prevScene.ID.String(), userID.String(), facade.ContinueSceneInput{
 		ActionOverride: "next shot", ModelID: "violet-classic", AspectRatio: "16:9",
 		DurationSeconds: 5, Quality: "standard", UseLastFrame: true,
 	})

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/facade"
 	"github.com/ez-gen/ez-gen-api/apps/models"
-	"github.com/ez-gen/ez-gen-api/apps/repositories/repository_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/repositories"
 	"github.com/ez-gen/ez-gen-api/apps/services/storage"
 	"github.com/google/uuid"
 )
@@ -40,7 +40,7 @@ func (r *fakeShareRepo) FindActiveByJob(_ context.Context, jobID, userID string)
 			return &c, nil
 		}
 	}
-	return nil, repository_open_api.ErrNotFound
+	return nil, repositories.ErrNotFound
 }
 
 func (r *fakeShareRepo) FindActiveByToken(_ context.Context, token string) (*models.VideoShare, error) {
@@ -59,7 +59,7 @@ func (r *fakeShareRepo) FindActiveByToken(_ context.Context, token string) (*mod
 			return &c, nil
 		}
 	}
-	return nil, repository_open_api.ErrNotFound
+	return nil, repositories.ErrNotFound
 }
 
 func (r *fakeShareRepo) Revoke(_ context.Context, id, userID string) error {
@@ -72,7 +72,7 @@ func (r *fakeShareRepo) Revoke(_ context.Context, id, userID string) error {
 			return nil
 		}
 	}
-	return repository_open_api.ErrNotFound
+	return repositories.ErrNotFound
 }
 
 func (r *fakeShareRepo) IncrementViews(_ context.Context, id string) error {
@@ -86,7 +86,7 @@ func (r *fakeShareRepo) IncrementViews(_ context.Context, id string) error {
 	return nil
 }
 
-func shareFixture(t *testing.T, status models.JobStatus, mediaKey string) (facade_open_api.ShareFacade, *fakeShareRepo, *models.VideoGenerationJob) {
+func shareFixture(t *testing.T, status models.JobStatus, mediaKey string) (facade.ShareFacade, *fakeShareRepo, *models.VideoGenerationJob) {
 	t.Helper()
 	job := newOutputJob(status, time.Minute)
 	job.AspectRatio, job.DurationSeconds = "9:16", 5
@@ -97,7 +97,7 @@ func shareFixture(t *testing.T, status models.JobStatus, mediaKey string) (facad
 	}
 	jobs := newFakeJobRepo(job)
 	shares := &fakeShareRepo{jobs: jobs}
-	f := facade_open_api.NewShareFacade(shares, jobs, storage.NewMemoryClient(), "https://violetstudio.app/")
+	f := facade.NewShareFacade(shares, jobs, storage.NewMemoryClient(), "https://violetstudio.app/")
 	return f, shares, job
 }
 
@@ -140,9 +140,9 @@ func TestCreateShare_Rejections(t *testing.T) {
 		otherUsr bool
 		want     error
 	}{
-		{"still processing", models.JobStatusProcessing, "", false, facade_open_api.ErrNotShareable},
-		{"output not yet in storage", models.JobStatusSucceeded, "https://ark.tos-ap-southeast-1.volces.com/x.mp4", false, facade_open_api.ErrNotShareable},
-		{"another user's job", models.JobStatusSucceeded, "outputs/u/j.mp4", true, facade_open_api.ErrNotFound},
+		{"still processing", models.JobStatusProcessing, "", false, facade.ErrNotShareable},
+		{"output not yet in storage", models.JobStatusSucceeded, "https://ark.tos-ap-southeast-1.volces.com/x.mp4", false, facade.ErrNotShareable},
+		{"another user's job", models.JobStatusSucceeded, "outputs/u/j.mp4", true, facade.ErrNotFound},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -193,7 +193,7 @@ func TestGetPublicShare_NotFoundCases(t *testing.T) {
 	token := tokenFromURL(t, share.URL)
 
 	for _, bad := range []string{"", "short", strings.Repeat("a", 42) + "!", "../../etc/passwd"} {
-		if _, err := f.GetPublicShare(t.Context(), bad); !errors.Is(err, facade_open_api.ErrNotFound) {
+		if _, err := f.GetPublicShare(t.Context(), bad); !errors.Is(err, facade.ErrNotFound) {
 			t.Errorf("token %q: err = %v, want ErrNotFound", bad, err)
 		}
 	}
@@ -201,13 +201,13 @@ func TestGetPublicShare_NotFoundCases(t *testing.T) {
 		t.Errorf("malformed tokens must not reach the database, got %d lookups", shares.tokenLookup)
 	}
 
-	if err := f.RevokeShare(t.Context(), uuid.NewString(), share.ShareID); !errors.Is(err, facade_open_api.ErrNotFound) {
+	if err := f.RevokeShare(t.Context(), uuid.NewString(), share.ShareID); !errors.Is(err, facade.ErrNotFound) {
 		t.Errorf("another user revoking: err = %v, want ErrNotFound", err)
 	}
 	if err := f.RevokeShare(t.Context(), job.UserID.String(), share.ShareID); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
-	if _, err := f.GetPublicShare(t.Context(), token); !errors.Is(err, facade_open_api.ErrNotFound) {
+	if _, err := f.GetPublicShare(t.Context(), token); !errors.Is(err, facade.ErrNotFound) {
 		t.Errorf("revoked share: err = %v, want ErrNotFound", err)
 	}
 
@@ -227,7 +227,7 @@ func TestGetDownloadURL(t *testing.T) {
 	if dto.Filename != "violet-studio-"+job.ID.String()[:8]+".mp4" || !strings.Contains(dto.URL, "download="+dto.Filename) || dto.ExpiresAt == "" {
 		t.Errorf("unexpected download dto: %+v", dto)
 	}
-	if _, err := f.GetDownloadURL(t.Context(), uuid.NewString(), job.ID.String()); !errors.Is(err, facade_open_api.ErrNotFound) {
+	if _, err := f.GetDownloadURL(t.Context(), uuid.NewString(), job.ID.String()); !errors.Is(err, facade.ErrNotFound) {
 		t.Errorf("other user: err = %v, want ErrNotFound", err)
 	}
 }

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/facade"
 	"github.com/ez-gen/ez-gen-api/apps/models"
 	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
 	"gorm.io/datatypes"
@@ -34,7 +34,7 @@ func TestPollTerminalFailurePersistsSafeGenerationDiagnostic(t *testing.T) {
 	repo := newFakeJobRepo(job)
 	provider := &terminalFailureProvider{result: &modelark.TaskResult{Status: modelark.ProviderStatusFailed, ErrorCode: "PROVIDER_OUTPUT_REJECTED", ErrorMessage: "ผู้ให้บริการไม่อนุญาตวิดีโอที่สร้างตามนโยบายเนื้อหา", FailureDiagnostic: modelark.GenerationFailureDiagnostic{Phase: "secret-invalid-phase", ProviderCode: "OutputVideoSensitiveContentDetected.PolicyViolation"}}}
 	registry, _ := modelark.NewRegistry("")
-	facade := facade_open_api.NewJobFacade(repo, nil, nil, nil, nil, nil, provider, registry, nil, nil, 3)
+	facade := facade.NewJobFacade(repo, nil, nil, nil, nil, nil, provider, registry, nil, nil, 3)
 	if e := facade.PollAndUpdate(context.Background(), job); e != nil {
 		t.Fatal(e)
 	}
@@ -63,7 +63,7 @@ func TestPollHTTPFailureDoesNotPersistTerminalFailure(t *testing.T) {
 	repo := newFakeJobRepo(job)
 	provider := &terminalFailureProvider{err: errors.New("fixture polling transport failure")}
 	registry, _ := modelark.NewRegistry("")
-	facade := facade_open_api.NewJobFacade(repo, nil, nil, nil, nil, nil, provider, registry, nil, nil, 3)
+	facade := facade.NewJobFacade(repo, nil, nil, nil, nil, nil, provider, registry, nil, nil, 3)
 	if e := facade.PollAndUpdate(context.Background(), job); e == nil {
 		t.Fatal("polling failure ignored")
 	}

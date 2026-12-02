@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	dto "github.com/ez-gen/ez-gen-api/apps/dto/dto_open_api"
+	dto "github.com/ez-gen/ez-gen-api/apps/dto"
 	"github.com/gofiber/fiber/v2"
 )
 

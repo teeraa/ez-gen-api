@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
+	"github.com/ez-gen/ez-gen-api/apps/facade"
 	"github.com/ez-gen/ez-gen-api/apps/models"
 	"github.com/ez-gen/ez-gen-api/apps/services/storage"
 	"github.com/google/uuid"
@@ -177,11 +177,11 @@ func (r *listingSceneRepo) List(_ context.Context, _ string, _, _ int) ([]models
 	return out, int64(len(out)), nil
 }
 
-func newPreviewFacade(scenes []*models.Scene, jobs *fakeJobRepo) facade_open_api.DNAFacade {
+func newPreviewFacade(scenes []*models.Scene, jobs *fakeJobRepo) facade.DNAFacade {
 	base := &fakeSceneRepo{scenes: map[string]*models.Scene{}}
 	for _, s := range scenes {
 		base.scenes[s.ID.String()] = s
 	}
 	repo := &listingSceneRepo{fakeSceneRepo: base, order: scenes}
-	return facade_open_api.NewDNAFacade(nil, newFakeCharacterRepo(), nil, repo, jobs, storage.NewMemoryClient())
+	return facade.NewDNAFacade(nil, newFakeCharacterRepo(), nil, repo, jobs, storage.NewMemoryClient())
 }

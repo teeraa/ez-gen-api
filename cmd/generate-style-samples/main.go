@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	facade "github.com/ez-gen/ez-gen-api/apps/facades/facade_open_api"
+	facade "github.com/ez-gen/ez-gen-api/apps/facade"
 	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
 	"github.com/ez-gen/ez-gen-api/pkgs/configs"
 	"github.com/joho/godotenv"
