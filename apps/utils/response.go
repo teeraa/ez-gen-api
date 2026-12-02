@@ -67,6 +67,10 @@ func loadLocation() *time.Location {
 // Now returns the current time formatted for the envelope timestamp.
 func Now() string { return time.Now().In(location).Format(TimestampLayout) }
 
+// Location is the configured display timezone (APP_TIMEZONE, default Asia/Bangkok),
+// for features that must bucket or format times in the user's local calendar.
+func Location() *time.Location { return location }
+
 // Envelope builds a response body without writing it. Use it where the
 // response is not sent through Success/Error (e.g. fiber's ErrorHandler).
 func Envelope(c *fiber.Ctx, status int, success bool, message string, payload any) Response {

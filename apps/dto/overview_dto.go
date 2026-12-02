@@ -35,6 +35,32 @@ type OverviewDTO struct {
 	Menus []OverviewMenuDTO `json:"menus"`
 }
 
+// OverviewPointBucketDTO is one period of the point-usage chart: net points spent per menu.
+type OverviewPointBucketDTO struct {
+	// Start is the local start of the period; Label is its short Thai axis label.
+	Start time.Time `json:"start"`
+	Label string    `json:"label"`
+	Image int64     `json:"image"`
+	Video int64     `json:"video"`
+	Film  int64     `json:"film"`
+	Voice int64     `json:"voice"`
+}
+
+// OverviewPointMenuDTO is one menu's share of the points spent over the whole range.
+type OverviewPointMenuDTO struct {
+	Key    string `json:"key"`
+	Points int64  `json:"points"`
+}
+
+// OverviewPointsDTO is the point-usage chart: a zero-filled series of buckets and the
+// per-menu totals over the selected range (day = last 14 days, month = 12 months, year = 5 years).
+type OverviewPointsDTO struct {
+	Range   string                   `json:"range"`
+	Total   int64                    `json:"total"`
+	Buckets []OverviewPointBucketDTO `json:"buckets"`
+	ByMenu  []OverviewPointMenuDTO   `json:"byMenu"`
+}
+
 type OverviewLibraryDTO struct {
 	Items []OverviewItemDTO `json:"items"`
 	Total int64             `json:"total"`

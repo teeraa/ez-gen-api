@@ -47,3 +47,47 @@ func TestOverviewMenuBuckets(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 }
+
+func TestBuildPointUsageZeroFillsAndTotals(t *testing.T) {
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 0, 0, 0, 0, time.UTC) }
+	buckets := []time.Time{day(19), day(20), day(21)}
+	rows := []repo.PointUsageRow{
+		{Bucket: day(19), Menu: "video", Amount: 120},
+		{Bucket: day(19), Menu: "image", Amount: 30},
+		{Bucket: day(21), Menu: "video", Amount: 40},
+		{Bucket: day(21), Menu: "film", Amount: -5},   // net refund: dropped
+		{Bucket: day(10), Menu: "video", Amount: 999}, // outside range: ignored
+	}
+	out := buildPointUsage("day", buckets, rows)
+	if out.Range != "day" || len(out.Buckets) != 3 {
+		t.Fatalf("%+v", out)
+	}
+	if out.Buckets[0].Video != 120 || out.Buckets[0].Image != 30 || out.Buckets[0].Label != "19 พ.ย." {
+		t.Fatalf("bucket0 %+v", out.Buckets[0])
+	}
+	if out.Buckets[1].Video != 0 || out.Buckets[2].Video != 40 {
+		t.Fatalf("fill %+v", out.Buckets)
+	}
+	if out.Total != 190 {
+		t.Fatalf("total %d", out.Total)
+	}
+	if out.ByMenu[0].Key != "video" || out.ByMenu[0].Points != 160 {
+		t.Fatalf("byMenu order %+v", out.ByMenu)
+	}
+	if len(out.ByMenu) != 4 {
+		t.Fatalf("byMenu must list every menu: %+v", out.ByMenu)
+	}
+}
+
+func TestOverviewPointLabels(t *testing.T) {
+	d := time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC)
+	if got := overviewPointLabel("day", d); got != "9 ม.ค." {
+		t.Fatalf("day label %q", got)
+	}
+	if got := overviewPointLabel("month", d); got != "ม.ค. 69" {
+		t.Fatalf("month label %q", got)
+	}
+	if got := overviewPointLabel("year", d); got != "2569" {
+		t.Fatalf("year label %q", got)
+	}
+}

@@ -3,6 +3,8 @@ package facade
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -11,6 +13,7 @@ import (
 	dto "github.com/ez-gen/ez-gen-api/apps/dto"
 	"github.com/ez-gen/ez-gen-api/apps/models"
 	repo "github.com/ez-gen/ez-gen-api/apps/repositories"
+	"github.com/ez-gen/ez-gen-api/apps/utils"
 	"github.com/google/uuid"
 )
 
@@ -246,6 +249,117 @@ func (f *OverviewFacade) Dashboard(c context.Context, user string) (dto.Overview
 		out.Menus[i].Samples = append(out.Menus[i].Samples, all[sp[0]:sp[1]]...)
 	}
 	return out, nil
+}
+
+const (
+	overviewPointDays   = 14
+	overviewPointMonths = 12
+	overviewPointYears  = 5
+)
+
+var thaiShortMonths = [...]string{"ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."}
+
+// overviewPointRange turns the requested range into its date_trunc unit and the ordered list
+// of local period starts to plot (oldest first, ending in the current period).
+func overviewPointRange(rangeStr string) (unit string, buckets []time.Time) {
+	loc := utils.Location()
+	now := time.Now().In(loc)
+	switch rangeStr {
+	case "month":
+		start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc)
+		for i := overviewPointMonths - 1; i >= 0; i-- {
+			buckets = append(buckets, start.AddDate(0, -i, 0))
+		}
+		return "month", buckets
+	case "year":
+		start := time.Date(now.Year(), 1, 1, 0, 0, 0, 0, loc)
+		for i := overviewPointYears - 1; i >= 0; i-- {
+			buckets = append(buckets, start.AddDate(-i, 0, 0))
+		}
+		return "year", buckets
+	default:
+		start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+		for i := overviewPointDays - 1; i >= 0; i-- {
+			buckets = append(buckets, start.AddDate(0, 0, -i))
+		}
+		return "day", buckets
+	}
+}
+
+func overviewPointLayout(unit string) string {
+	switch unit {
+	case "month":
+		return "2006-01"
+	case "year":
+		return "2006"
+	default:
+		return "2006-01-02"
+	}
+}
+
+func overviewPointLabel(unit string, t time.Time) string {
+	month := thaiShortMonths[int(t.Month())-1]
+	switch unit {
+	case "month":
+		return fmt.Sprintf("%s %02d", month, (t.Year()+543)%100)
+	case "year":
+		return strconv.Itoa(t.Year() + 543)
+	default:
+		return fmt.Sprintf("%d %s", t.Day(), month)
+	}
+}
+
+// buildPointUsage places each ledger row in its period, zero-fills the rest and totals the
+// spend per menu. Net-negative periods (a refund outweighing charges) are dropped, so bars and
+// totals never go below zero. It takes no clock, so it is unit-testable on its own.
+func buildPointUsage(unit string, buckets []time.Time, rows []repo.PointUsageRow) dto.OverviewPointsDTO {
+	layout := overviewPointLayout(unit)
+	out := dto.OverviewPointsDTO{Range: unit, Buckets: make([]dto.OverviewPointBucketDTO, len(buckets)), ByMenu: []dto.OverviewPointMenuDTO{}}
+	idx := make(map[string]int, len(buckets))
+	for i, b := range buckets {
+		out.Buckets[i] = dto.OverviewPointBucketDTO{Start: b, Label: overviewPointLabel(unit, b)}
+		idx[b.Format(layout)] = i
+	}
+	total := map[string]int64{}
+	for _, r := range rows {
+		i, ok := idx[r.Bucket.Format(layout)]
+		if !ok || r.Amount <= 0 {
+			continue
+		}
+		switch r.Menu {
+		case "image":
+			out.Buckets[i].Image += r.Amount
+		case "video":
+			out.Buckets[i].Video += r.Amount
+		case "film":
+			out.Buckets[i].Film += r.Amount
+		case "voice":
+			out.Buckets[i].Voice += r.Amount
+		default:
+			continue
+		}
+		total[r.Menu] += r.Amount
+		out.Total += r.Amount
+	}
+	for _, k := range []string{"image", "video", "film", "voice"} {
+		out.ByMenu = append(out.ByMenu, dto.OverviewPointMenuDTO{Key: k, Points: total[k]})
+	}
+	sort.SliceStable(out.ByMenu, func(i, j int) bool { return out.ByMenu[i].Points > out.ByMenu[j].Points })
+	return out
+}
+
+// PointUsage builds the point-usage chart: net points each menu spent per period over the range.
+func (f *OverviewFacade) PointUsage(c context.Context, user, rangeStr string) (dto.OverviewPointsDTO, error) {
+	uid, e := uuid.Parse(user)
+	if e != nil {
+		return dto.OverviewPointsDTO{}, ErrValidation
+	}
+	unit, buckets := overviewPointRange(rangeStr)
+	rows, e := f.repo.PointUsage(c, uid, unit, utils.Location().String(), buckets[0])
+	if e != nil {
+		return dto.OverviewPointsDTO{}, e
+	}
+	return buildPointUsage(unit, buckets, rows), nil
 }
 
 // Library lists one kind of work from the menus that keep it outside the asset library.

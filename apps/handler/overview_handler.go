@@ -19,6 +19,7 @@ func NewOverviewHandler(facade *f.OverviewFacade) *OverviewHandler {
 // RegisterRoutes mounts on the authenticated /api/v1 router.
 func (h *OverviewHandler) RegisterRoutes(r fiber.Router) {
 	r.Get("/overview", h.dashboard)
+	r.Get("/overview/points", h.points)
 	r.Get("/overview/library", h.library)
 }
 
@@ -32,6 +33,15 @@ func overviewError(c *fiber.Ctx, e error) error {
 
 func (h *OverviewHandler) dashboard(c *fiber.Ctx) error {
 	v, e := h.facade.Dashboard(c.Context(), productionUser(c))
+	if e != nil {
+		return overviewError(c, e)
+	}
+	c.Set("Cache-Control", "private, no-cache")
+	return utils.Success(c, fiber.StatusOK, v)
+}
+
+func (h *OverviewHandler) points(c *fiber.Ctx) error {
+	v, e := h.facade.PointUsage(c.Context(), productionUser(c), c.Query("range"))
 	if e != nil {
 		return overviewError(c, e)
 	}

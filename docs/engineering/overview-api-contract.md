@@ -23,6 +23,26 @@ Dashboard counts and up to 4 recent results per creation menu.
 
 Film samples are exported films and finished shot clips, filled up with character images.
 
+## GET /overview/points?range=
+
+Point-usage chart: net points (charges minus refunds) each generation menu spent, per period.
+`range`: `day` (14 days, default) · `month` (12 months) · `year` (5 years). Unknown values fall back to `day`.
+Periods are bucketed in the display timezone (`APP_TIMEZONE`, default Asia/Bangkok) and zero-filled;
+a period whose refunds outweigh its charges is clamped to 0, so bars and totals never go negative.
+
+```json
+{ "range": "day", "total": 2426,
+  "buckets": [ { "start": "2026-11-19T00:00:00+07:00", "label": "19 พ.ย.", "image": 30, "video": 120, "film": 0, "voice": 12 } ],
+  "byMenu": [ { "key": "video", "points": 1642 } ] }
+```
+
+`buckets` is oldest-first and ends in the current period. `label` is the short Thai axis label.
+`byMenu` lists all four menus sorted by points descending (the first is the most-used).
+
+Menus pool the three point ledgers: `film` = `film_point_entries`; `video` = `director_point_entries`
+plus `ai_point_entries` features `video_job`/`story_video`/editor/chat; `image` = `image_job`/`story_image`/`marketplace_ai`;
+`voice` = `voice`/`editor_voice`; `story_analysis` counts as `film`.
+
 ## GET /overview/library?kind=&q=&page=&limit=
 
 `kind`: `film_character` · `film_video` (exports + finished shot clips) · `voice` · `product`.

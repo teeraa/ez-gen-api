@@ -31,6 +31,48 @@ type OverviewMedia struct {
 	CreatedAt time.Time
 }
 
+// PointUsageRow is the net points (charges minus refunds) one creation menu spent in one
+// local-time bucket. Bucket is the truncated local wall-clock start of the period.
+type PointUsageRow struct {
+	Bucket time.Time
+	Menu   string
+	Amount int64
+}
+
+// pointUsageMenu maps each point-ledger feature to the dashboard menu it belongs to.
+// director_point_entries (the video studio) and film_point_entries carry no feature, so
+// they are tagged in the query itself.
+const pointUsageMenu = `CASE
+    WHEN feature IN ('image_job','story_image','marketplace_ai') THEN 'image'
+    WHEN feature IN ('voice','editor_voice') THEN 'voice'
+    WHEN feature IN ('story_analysis') THEN 'film'
+    ELSE 'video'
+  END`
+
+// PointUsage sums every point ledger (AI features, the video studio and film production)
+// into net spend per menu per local-time bucket since the given instant. unit is the
+// date_trunc field and must be one of day/month/year; the caller whitelists it.
+func (r *OverviewRepository) PointUsage(ctx context.Context, user uuid.UUID, unit, tz string, since time.Time) ([]PointUsageRow, error) {
+	query := `WITH e AS (
+    SELECT created_at, CASE WHEN kind = 'refund' THEN -amount ELSE amount END AS amt, ` + pointUsageMenu + ` AS menu
+      FROM ai_point_entries WHERE user_id = ?
+    UNION ALL
+    SELECT created_at, CASE WHEN kind = 'refund' THEN -amount ELSE amount END, 'video'
+      FROM director_point_entries WHERE user_id = ?
+    UNION ALL
+    SELECT created_at, CASE WHEN kind = 'refund' THEN -amount ELSE amount END, 'film'
+      FROM film_point_entries WHERE user_id = ?
+  )
+  SELECT date_trunc(?, created_at AT TIME ZONE ?) AS bucket, menu, SUM(amt) AS amount
+  FROM e WHERE created_at >= ?
+  GROUP BY bucket, menu`
+	var rows []PointUsageRow
+	if e := r.db.WithContext(ctx).Raw(query, user, user, user, unit, tz, since).Scan(&rows).Error; e != nil {
+		return nil, wrapErr("overview point usage", e)
+	}
+	return rows, nil
+}
+
 // OverviewFilmEpisode is a film-menu episode document with its series, for exports and clips.
 type OverviewFilmEpisode struct {
 	ProjectID     string
