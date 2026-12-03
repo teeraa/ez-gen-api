@@ -1,10 +1,15 @@
 package facade
 
-// สร้างวิดีโอ (studio pipeline) dubbing, done the way films dub (voice first, film_voice.go):
-// the dialogue is spoken with the chosen Voice-menu voice (seed-audio) before the video, the
-// line is sent to the video model as reference audio 1 so the lips follow it, and once the clip
-// returns the clean line is mixed over it with the clip's own audio muted and a quiet room tone
-// underneath. Stages: [image → save_character →] voice → video → dub → save_video.
+// สร้างวิดีโอ (studio pipeline) dialogue, spoken the way films speak it (native speech,
+// film_worker.go): the line is first spoken with the chosen Voice-menu voice (seed-audio) and sent
+// to the video model only as a voice sample (reference audio 1); the model speaks the line itself
+// in that timbre and its own audio is kept, so lips and words come from one model.
+// Stages: [image → save_character →] voice → video → save_video.
+//
+// Pipelines made before native speech (voice state without Native) keep the old voice-first dub:
+// the line, fitted to the clip, was the dialogue track the video lip-synced to, and the dub stage
+// mixed it over the muted clip. That left lips and the pasted line out of time, so new pipelines
+// never take it; it stays only so those older pipelines can finish or retry.
 
 import (
 	"context"
@@ -73,7 +78,12 @@ type pipelineVoiceState struct {
 	TrackKey string `json:"trackKey,omitempty"`
 	// DubbedKey is the finished clip with the line mixed in; it becomes the Library video.
 	DubbedKey string `json:"dubbedKey,omitempty"`
+	// Native: LineKey is only a voice sample and the video model speaks the line (no track, no dub).
+	Native bool `json:"native,omitempty"`
 }
+
+// dubbed reports whether the pipeline mixes its line over the clip (pipelines from before native speech).
+func (s pipelineVoiceState) dubbed() bool { return !s.Native && s.TrackKey != "" }
 
 func pipelineVoiceRead(p *models.StudioPipeline) pipelineVoiceState {
 	var s pipelineVoiceState
@@ -104,23 +114,23 @@ func pipelineVoiceNote(scene string) string {
 	return note
 }
 
-// speakVoice is the voice stage: it charges the voice, speaks and fits the line to the clip,
-// stores the line and the dialogue track, and moves on to the video.
+// speakVoice is the voice stage: it charges the voice, speaks the line once as the character's
+// voice sample, stores it and moves on to the video.
 func (f *PipelineFacade) speakVoice(c context.Context, p *models.StudioPipeline, frozen pipelineSnapshot) error {
 	st := pipelineVoiceRead(p)
-	if st.TrackKey != "" {
+	if st.TrackKey != "" || (st.Native && st.LineKey != "") {
 		p.Stage = "video"
 		return nil
 	}
 	if !f.voiceAvailable() {
 		return pipelineVoiceFail(p, "VOICE_UNAVAILABLE", "ระบบเสียงพากย์ยังไม่พร้อมใช้งาน กรุณาลองใหม่ภายหลัง")
 	}
-	// Same line, same voice, same clip length as an earlier video: reuse its dubbed line and
-	// track instead of speaking (and charging) it again.
+	// Same line in the same voice as an earlier video: reuse its voice sample instead of speaking
+	// (and charging) it again.
 	if prev := f.reusableVoice(c, p, frozen); prev != nil {
-		st.LineKey, st.Seconds, st.At, st.TrackKey = prev.LineKey, prev.Seconds, prev.At, prev.TrackKey
+		st.LineKey, st.Seconds, st.Native = prev.LineKey, prev.Seconds, true
 		pipelineVoiceWrite(p, st)
-		log.Printf("pipeline: id=%s reuses the dubbed line of an earlier video", p.ID)
+		log.Printf("pipeline: id=%s reuses the voice sample of an earlier video", p.ID)
 		p.Stage = "video"
 		return nil
 	}
@@ -141,7 +151,7 @@ func (f *PipelineFacade) speakVoice(c context.Context, p *models.StudioPipeline,
 		return fail("VOICE_FAILED", "สร้างเสียงพากย์ไม่สำเร็จ กรุณาลองใหม่", e)
 	}
 	defer os.RemoveAll(dir)
-	path, seconds, at, e := f.speakFitted(c, user, *frozen.Voice, in.Dialogue, pipelineVoiceNote(in.ScenePrompt), in.DurationSeconds, dir)
+	path, seconds, e := f.speakSample(c, user, *frozen.Voice, in.Dialogue, pipelineVoiceNote(in.ScenePrompt), dir)
 	switch {
 	case errors.Is(e, ErrValidation):
 		return fail("VOICE_NOT_FOUND", "ไม่พบเสียงที่เลือก (อาจถูกลบไปแล้ว) กรุณาเลือกเสียงใหม่แล้วสร้างคำขอใหม่", e)
@@ -156,41 +166,60 @@ func (f *PipelineFacade) speakVoice(c context.Context, p *models.StudioPipeline,
 	if e != nil {
 		return fail("VOICE_FAILED", "สร้างเสียงพากย์ไม่สำเร็จ กรุณาลองใหม่", e)
 	}
-	clip := float64(in.DurationSeconds)
-	track, e := videoprocessing.MixAudio(c, []videoprocessing.AudioTrack{{Path: path, TrimEnd: math.Min(seconds, clip-at), At: at, Volume: 1}}, clip)
-	if e != nil {
-		return fail("VOICE_FAILED", "สร้างเสียงพากย์ไม่สำเร็จ กรุณาลองใหม่", fmt.Errorf("dialogue track: %w", e))
-	}
-	prefix := fmt.Sprintf("studio-pipelines/%s/%s/voice-%d", user, p.ID, st.Attempt)
-	if e = f.storage.Upload(c, prefix+"-line.mp3", line, "audio/mpeg"); e == nil {
-		e = f.storage.Upload(c, prefix+"-dialogue.wav", track, "audio/wav")
-	}
-	if e != nil {
+	key := fmt.Sprintf("studio-pipelines/%s/%s/voice-%d-sample.mp3", user, p.ID, st.Attempt)
+	if e = f.storage.Upload(c, key, line, "audio/mpeg"); e != nil {
 		return fail("VOICE_FAILED", "บันทึกเสียงพากย์ไม่สำเร็จ กรุณาลองใหม่", e)
 	}
-	st.LineKey, st.Seconds, st.At, st.TrackKey = prefix+"-line.mp3", seconds, at, prefix+"-dialogue.wav"
+	st.LineKey, st.Seconds, st.At, st.TrackKey, st.Native = key, seconds, 0, "", true
 	pipelineVoiceWrite(p, st)
 	p.Stage = "video"
 	return nil
+}
+
+// speakSample speaks the line once with the production-sound treatment, at its own pace: it is only
+// a sample of the voice (the video model speaks the line), so it is never sped up to fit the clip.
+func (f *PipelineFacade) speakSample(c context.Context, user string, v models.CharacterVoice, text, note, dir string) (string, float64, error) {
+	audio, e := f.voice.Voices.SpeakLine(c, user, v, text, note)
+	if e != nil {
+		return "", 0, e
+	}
+	raw := filepath.Join(dir, "line-raw.mp3")
+	if e = os.WriteFile(raw, audio, 0o600); e != nil {
+		return "", 0, e
+	}
+	out := filepath.Join(dir, "line.mp3")
+	if e = videoprocessing.TreatDialogueFile(c, raw, out, 1); e != nil {
+		// Without ffmpeg filters the raw take is used as it is.
+		log.Printf("pipeline: dialogue treatment skipped: %v", e)
+		out = raw
+	}
+	d, e := videoprocessing.AudioDuration(c, out)
+	if e != nil {
+		// The length is informational only; the sample is still usable.
+		log.Printf("pipeline: voice sample length unknown: %v", e)
+		d = 0
+	}
+	return out, math.Round(d*1000) / 1000, nil
 }
 
 // pipelineVoiceLookback is how many of the user's latest pipelines are searched for a line to reuse.
 const pipelineVoiceLookback = 30
 
 // pipelineSameLine reports whether two pipelines speak the same line with the same voice
-// settings into a clip of the same length, so one's dubbed line fits the other unchanged.
+// settings, so one's voice sample serves the other unchanged (a sample does not depend on the
+// clip length).
 func pipelineSameLine(a, b pipelineSnapshot) bool {
 	if a.Voice == nil || b.Voice == nil || strings.TrimSpace(a.Request.Dialogue) == "" {
 		return false
 	}
 	va, vb := *a.Voice, *b.Voice
 	return strings.TrimSpace(a.Request.Dialogue) == strings.TrimSpace(b.Request.Dialogue) &&
-		a.Request.DurationSeconds == b.Request.DurationSeconds &&
 		va.VoiceID == vb.VoiceID && va.Emotion == vb.Emotion && va.Speed == vb.Speed && va.Pitch == vb.Pitch
 }
 
-// reusableVoice finds a stored dubbed line among the user's recent pipelines that this one can
+// reusableVoice finds a stored voice sample among the user's recent pipelines that this one can
 // use as it is; nil when there is none (or the lookup fails: then the line is simply spoken).
+// Only native samples qualify: an older dubbed line may have been sped up to fit its clip.
 func (f *PipelineFacade) reusableVoice(c context.Context, p *models.StudioPipeline, frozen pipelineSnapshot) *pipelineVoiceState {
 	rows, _, e := f.store.List(c, p.UserID.String(), 1, pipelineVoiceLookback)
 	if e != nil {
@@ -202,7 +231,7 @@ func (f *PipelineFacade) reusableVoice(c context.Context, p *models.StudioPipeli
 			continue
 		}
 		st := pipelineVoiceRead(old)
-		if st.LineKey == "" || st.TrackKey == "" {
+		if !st.Native || st.LineKey == "" {
 			continue
 		}
 		var prev pipelineSnapshot
@@ -214,78 +243,8 @@ func (f *PipelineFacade) reusableVoice(c context.Context, p *models.StudioPipeli
 	return nil
 }
 
-// speakFitted speaks the line and gives it the production-sound treatment, placed from filmDubLead.
-// A line that would run past the clip is played faster (up to filmDubMaxTempo, pitch kept) with a
-// shorter lead; if it is still too long one brisk take is made and the shorter one kept, as films do.
-// It returns the treated file, its length and its start in the clip.
-func (f *PipelineFacade) speakFitted(c context.Context, user string, v models.CharacterVoice, text, note string, clip int, dir string) (string, float64, float64, error) {
-	take := func(name string, v models.CharacterVoice, note string) (string, error) {
-		audio, e := f.voice.Voices.SpeakLine(c, user, v, text, note)
-		if e != nil {
-			return "", e
-		}
-		raw := filepath.Join(dir, name+"-raw.mp3")
-		return raw, os.WriteFile(raw, audio, 0o600)
-	}
-	treat := func(raw, name string, tempo float64) (string, float64, error) {
-		out := filepath.Join(dir, name+".mp3")
-		if e := videoprocessing.TreatDialogueFile(c, raw, out, tempo); e != nil {
-			// Without ffmpeg filters the raw take is used as it is.
-			log.Printf("pipeline: dialogue treatment skipped: %v", e)
-			data, e := os.ReadFile(raw)
-			if e != nil {
-				return "", 0, e
-			}
-			if e = os.WriteFile(out, data, 0o600); e != nil {
-				return "", 0, e
-			}
-		}
-		d, e := videoprocessing.AudioDuration(c, out)
-		return out, math.Round(d*1000) / 1000, e
-	}
-	budget := float64(clip) - 0.3
-	raw, e := take("line", v, note)
-	if e != nil {
-		return "", 0, 0, e
-	}
-	path, d, e := treat(raw, "line", 1)
-	if e != nil || filmDubLead+d <= budget {
-		return path, d, filmDubLead, e
-	}
-	const lead = 0.15
-	squeeze := func(raw, name string, d float64) (string, float64, error) {
-		tempo := filmDubMaxTempo
-		if room := budget - lead; room > 0 {
-			tempo = math.Max(1, math.Min(filmDubMaxTempo, d/room*1.02))
-		}
-		return treat(raw, name, tempo)
-	}
-	if path, d, e = squeeze(raw, "line-tempo", d); e != nil || lead+d <= budget {
-		return path, d, lead, e
-	}
-	brisk := v
-	if brisk.Speed <= 0 {
-		brisk.Speed = 1
-	}
-	brisk.Speed = math.Min(2, brisk.Speed*1.2)
-	if fastRaw, e := take("fast", brisk, filmDubPace+" "+note); e == nil {
-		if fast, fd, e := treat(fastRaw, "fast", 1); e == nil {
-			if lead+fd > budget {
-				fast, fd, e = squeeze(fastRaw, "fast-tempo", fd)
-			}
-			if e == nil && fd < d {
-				path, d = fast, fd
-			}
-		}
-	}
-	if lead+d > budget {
-		log.Printf("pipeline: dubbed line runs %.1fs in a %ds clip; the tail is cut", lead+d, clip)
-	}
-	return path, d, lead, nil
-}
-
-// dubVideo is the dub stage: the stored line is mixed over the finished clip (clip audio muted,
-// room tone under it) and the result is stored for the Library.
+// dubVideo is the dub stage of pipelines made before native speech: the stored line is mixed over
+// the finished clip (clip audio muted, room tone under it) and the result is stored for the Library.
 func (f *PipelineFacade) dubVideo(c context.Context, p *models.StudioPipeline, frozen pipelineSnapshot) error {
 	st := pipelineVoiceRead(p)
 	if st.DubbedKey != "" {
@@ -336,9 +295,16 @@ func (f *PipelineFacade) dubVideo(c context.Context, p *models.StudioPipeline, f
 	if e != nil || length <= 0 {
 		return fail(fmt.Errorf("clip length: %v", e))
 	}
+	// The mixer rejects a track whose TrimEnd passes the file's own length ("audio track 0 invalid
+	// source"), so the line is placed by the length of the file actually downloaded, not only by
+	// the length stored when it was spoken.
+	lineLength, e := videoprocessing.AudioDuration(c, linePath)
+	if e != nil || lineLength <= 0 {
+		return fail(fmt.Errorf("line %s unreadable (stored %.3fs): %v", st.LineKey, st.Seconds, e))
+	}
 	tracks := []videoprocessing.AudioTrack{}
 	if st.At < length-0.05 {
-		seconds := math.Min(st.Seconds, length-st.At)
+		seconds := math.Min(math.Min(st.Seconds, lineLength-0.01), length-st.At)
 		tracks = append(tracks, videoprocessing.AudioTrack{Path: linePath, TrimEnd: seconds, At: st.At, Volume: 1, FadeOut: math.Min(0.08, seconds/4)})
 	}
 	// The clip's own sound is muted (the model may still voice the line), so a quiet room tone

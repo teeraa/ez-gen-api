@@ -181,3 +181,28 @@ A final made from a voiced draft reuses the draft's line (no new voice charge) a
 `voice` and `dub` failures are retryable (`DUB_FAILED`, `VOICE_FAILED`, `VOICE_UNAVAILABLE`);
 `VOICE_REJECTED` and `VOICE_NOT_FOUND` need a new request. The pipeline DTO adds `voice`
 (`CharacterVoiceDTO` or null) and capabilities add `supportsVoice` (top level and per model).
+
+## Native speech and character subject (2026-12-03)
+
+Native speech replaces the dub for new pipelines (same method as the film menu, `137f27a`):
+
+1. Stage `voice` speaks the line once with the chosen voice at its own pace (no fitting, no tempo
+   change) and stores it as `studio-pipelines/<user>/<id>/voice-<n>-sample.mp3` (voice state
+   `native: true`). Charging and refunds are unchanged; a sample of the same line and voice (any
+   clip length) from a recent native pipeline is reused without a charge.
+2. Stage `video` sends the sample as reference audio 1 with a prompt that it is only a voice sample:
+   the model speaks the quoted line itself in that timbre and keeps its own audio (snapshot
+   `voiceSample: true`). There is no `dub` stage; the provider clip is the Library video.
+3. A refused audio reference fails the video visibly (retryable); it never falls back to a dub.
+
+Pipelines created before this (voice state with a dialogue track and no `native`) keep the old
+lip-sync-to-track and `dub` stages so they can finish or retry. Finals copy `native` from the draft.
+
+`POST /studio-pipelines` accepts optional `subject`: `human`, `animal` or `creature` (other values:
+400 field `subject`, reason `invalid_option`). It is frozen into the snapshot: the request's value,
+else detected from `characterPrompt`, else — for library sources, whose request has no character
+prompt — from the library asset's prompt, description and name, else `human`. Animal and creature
+subjects take the non-human reference image and video controls. The DTO adds `subject` (effective)
+and `subjectChosen`. The Thai detector no longer lets short person words (`คน`, `สาว`, `หนุ่ม`,
+`เด็ก`, `ชาย`, `หญิง`) near the start override an earlier animal word ("แมวสาว" stays a cat); clear
+person words, or `เป็น` + a short one ("นกเป็นคนขี้อาย"), still do.

@@ -53,6 +53,30 @@ func pipelineRenderingVersion(visualStyle string) string {
 // they stay the real subject instead of being cast as a person.
 func pipelineSubject(characterPrompt string) string { return filmDetectSubject(characterPrompt) }
 
+// pipelineResolveSubject is the subject frozen into a pipeline: the user's choice, else what the
+// texts describe (the character prompt, or a library character's prompt, description and name —
+// a library request has no character prompt, and treating that as "no words, so a person" turned
+// library cats into people), else a person.
+func pipelineResolveSubject(chosen string, texts ...string) string {
+	if filmSubjects[chosen] && chosen != "" {
+		return chosen
+	}
+	for _, t := range texts {
+		if s, ok := filmFindSubject(t); ok {
+			return s
+		}
+	}
+	return filmSubjectHuman
+}
+
+// subject is the frozen subject; pipelines made before it was frozen detect it from the prompt.
+func (s pipelineSnapshot) subject() string {
+	if s.Subject != "" {
+		return s.Subject
+	}
+	return pipelineSubject(s.Request.CharacterPrompt)
+}
+
 type pipelineSnapshot struct {
 	SourceDraftID    string                    `json:"sourceDraftId,omitempty"`
 	SourceDraftJobID string                    `json:"sourceDraftJobId,omitempty"`
@@ -61,8 +85,10 @@ type pipelineSnapshot struct {
 	Request          req.CreatePipelineRequest `json:"request"`
 	ImageModel       string                    `json:"imageModel"`
 	VideoModel       modelark.ModelConfig      `json:"videoModel"`
-	// Voice is the resolved Voice-menu voice that dubs the dialogue (pipeline_voice.go).
+	// Voice is the resolved Voice-menu voice that speaks the dialogue (pipeline_voice.go).
 	Voice *models.CharacterVoice `json:"voice,omitempty"`
+	// Subject is the character's kind (human/animal/creature), resolved once at creation.
+	Subject string `json:"subject,omitempty"`
 }
 type PipelineFacade struct {
 	store        pipelineStore
@@ -94,7 +120,7 @@ func pipelineOutputSupported(image dto.ImageCapabilitiesDTO, m modelark.ModelCon
 
 // pipelineCompileInputs is the prompt Create validates; Preflight measures the same one.
 func pipelineCompileInputs(in req.CreatePipelineRequest) promptcompiler.Inputs {
-	return promptcompiler.Inputs{PipelineRenderingVersion: pipelineRenderingVersion(in.VisualStyle), Subject: pipelineSubject(in.CharacterPrompt), Dialogue: in.Dialogue, ModelID: in.ModelID, Quality: in.Quality, Scene: &promptcompiler.SceneInputs{Description: in.ScenePrompt}, Assets: []promptcompiler.AssetRef{{Role: "reference", MimeType: "image/png", StorageKey: "generated/image.png"}}}
+	return promptcompiler.Inputs{PipelineRenderingVersion: pipelineRenderingVersion(in.VisualStyle), Subject: pipelineResolveSubject(in.Subject, in.CharacterPrompt), Dialogue: in.Dialogue, ModelID: in.ModelID, Quality: in.Quality, Scene: &promptcompiler.SceneInputs{Description: in.ScenePrompt}, Assets: []promptcompiler.AssetRef{{Role: "reference", MimeType: "image/png", StorageKey: "generated/image.png"}}}
 }
 
 // Preflight applies Create's text and settings checks without touching storage, so the studio
@@ -138,7 +164,7 @@ func (f *PipelineFacade) Preflight(in req.CreatePipelineRequest) dto.PipelinePre
 	}
 	if utf8.RuneCountInString(in.Dialogue) <= 1000 && (in.Dialogue == "" || m.SupportsAudio) {
 		compile := pipelineCompileInputs(in)
-		compile.DialogueAudio = in.Voice != nil && strings.TrimSpace(in.Voice.VoiceID+in.Voice.TemplateID) != "" && pipelineVoiceModel(m)
+		compile.VoiceSample = in.Voice != nil && strings.TrimSpace(in.Voice.VoiceID+in.Voice.TemplateID) != "" && pipelineVoiceModel(m)
 		used, limit := promptcompiler.PromptUsage(compile, m)
 		out.PromptRunes, out.PromptLimit = used, limit
 		if used > limit {
@@ -224,6 +250,7 @@ func pipelineSource(in req.CreatePipelineRequest) string {
 }
 func normalizePipeline(in req.CreatePipelineRequest) req.CreatePipelineRequest {
 	in.CharacterPrompt = strings.TrimSpace(in.CharacterPrompt)
+	in.Subject = strings.ToLower(strings.TrimSpace(in.Subject))
 	in.ScenePrompt = strings.TrimSpace(in.ScenePrompt)
 	if in.VisualStyle == "" {
 		in.VisualStyle = "cinematic_realistic"
@@ -266,6 +293,9 @@ func (f *PipelineFacade) Create(c context.Context, user string, in req.CreatePip
 		if _, e = uuid.Parse(in.CharacterAssetID); e != nil {
 			return nil, pipelineValidation("characterAssetId", "invalid_uuid", "รหัสตัวละครไม่ถูกต้อง กรุณาเลือกตัวละครจากคลังอีกครั้ง")
 		}
+	}
+	if !filmSubjects[in.Subject] {
+		return nil, pipelineValidation("subject", "invalid_option", "ประเภทตัวละครไม่ถูกต้อง กรุณาเลือก คน สัตว์ หรือสิ่งมีชีวิตแฟนตาซี")
 	}
 	if in.CharacterAssetID != "" && in.ReferenceImageID != "" {
 		return nil, pipelineValidation("characterAssetId", "conflicting_sources", "กรุณาเลือกตัวละครจากคลังหรือแนบภาพใหม่เพียงอย่างเดียว")
@@ -339,7 +369,7 @@ func (f *PipelineFacade) Create(c context.Context, user string, in req.CreatePip
 		return nil, e
 	}
 	compile := pipelineCompileInputs(in)
-	compile.DialogueAudio = voice != nil
+	compile.VoiceSample = voice != nil
 	if _, err := promptcompiler.Compile(compile, m); err != nil {
 		if errors.Is(err, promptcompiler.ErrPromptBudget) {
 			return nil, pipelineValidation("scenePrompt", "prompt_budget", "รายละเอียดฉากและบทพูดรวมกันยาวเกินขีดจำกัด กรุณาย่อฉากหรือบทพูดแล้วลองอีกครั้ง")
@@ -351,6 +381,7 @@ func (f *PipelineFacade) Create(c context.Context, user string, in req.CreatePip
 	}
 	stage := "image"
 	imageModel := f.images.PipelineImageModel()
+	subjectTexts := []string{in.CharacterPrompt}
 	var assetID *uuid.UUID
 	if source == "upload" {
 		u, err := f.uploads.FindByID(c, in.ReferenceImageID, user)
@@ -372,13 +403,14 @@ func (f *PipelineFacade) Create(c context.Context, user string, in req.CreatePip
 			return nil, err
 		}
 		assetID = &a.ID
+		subjectTexts = []string{a.Prompt, a.Description, a.Name}
 		stage = "video"
 		if voice != nil {
 			stage = "voice"
 		}
 		imageModel = ""
 	}
-	snapshot, _ := json.Marshal(pipelineSnapshot{SourceMode: source, RenderingVersion: pipelineRenderingVersion(in.VisualStyle), Request: in, ImageModel: imageModel, VideoModel: m, Voice: voice})
+	snapshot, _ := json.Marshal(pipelineSnapshot{SourceMode: source, RenderingVersion: pipelineRenderingVersion(in.VisualStyle), Request: in, ImageModel: imageModel, VideoModel: m, Voice: voice, Subject: pipelineResolveSubject(in.Subject, subjectTexts...)})
 	p, e := f.store.Create(c, &models.StudioPipeline{UserID: uid, IdempotencyKey: in.IdempotencyKey, RequestHash: hash, Inputs: snapshot, Status: "queued", Stage: stage, CharacterAssetID: assetID})
 	if e != nil {
 		if errors.Is(e, repo.ErrConflict) {
@@ -498,13 +530,14 @@ func (f *PipelineFacade) Finalize(c context.Context, id, user string, in req.Fin
 	hash := hex.EncodeToString(sum[:])
 	final := &models.StudioPipeline{UserID: source.UserID, IdempotencyKey: in.IdempotencyKey, RequestHash: hash, Inputs: snapshot, Status: "queued", Stage: "video", CharacterAssetID: source.CharacterAssetID}
 	if pipelineWantsVoice(frozen.Voice) {
-		// The final refines the draft task (which already lip-synced to the line); the same line
-		// is mixed over the final clip, so no voice is generated or charged again.
+		// The final refines the draft task, which already spoke the line (native) or lip-synced to
+		// it (older dubbed drafts, whose line is mixed over the final clip again); no voice is
+		// generated or charged again.
 		st := pipelineVoiceRead(source)
 		if st.LineKey == "" {
 			return nil, ErrConflict
 		}
-		pipelineVoiceWrite(final, pipelineVoiceState{LineKey: st.LineKey, Seconds: st.Seconds, At: st.At, TrackKey: st.TrackKey})
+		pipelineVoiceWrite(final, pipelineVoiceState{LineKey: st.LineKey, Seconds: st.Seconds, At: st.At, TrackKey: st.TrackKey, Native: st.Native})
 	}
 	p, err := f.store.Create(c, final)
 	if err != nil {
@@ -542,7 +575,7 @@ func (f *PipelineFacade) view(c context.Context, p *models.StudioPipeline) (*dto
 	}
 	var frozen pipelineSnapshot
 	_ = json.Unmarshal(p.Inputs, &frozen)
-	d := &dto.PipelineDTO{IsDraft: frozen.Request.Draft, ModelID: frozen.Request.ModelID, ModelLabel: frozen.VideoModel.PublicLabel(), AspectRatio: frozen.Request.AspectRatio, DurationSeconds: frozen.Request.DurationSeconds, Quality: frozen.Request.Quality, SourceMode: pipelineSource(frozen.Request), CharacterPrompt: frozen.Request.CharacterPrompt, ScenePrompt: frozen.Request.ScenePrompt, Dialogue: frozen.Request.Dialogue, ID: p.ID.String(), Status: p.Status, Stage: p.Stage, CanRetry: p.Status == "failed" && (p.Stage == "save_character" || p.Stage == "save_video" || p.Stage == "voice" || p.Stage == "dub" || (p.Stage == "video" && p.VideoJobID != nil)), FailureCode: p.FailureCode, FailureMessage: p.FailureMessage, Voice: characterVoiceView(models.EncodeCharacterVoice(frozen.Voice)), CharacterJobID: pipelineStringID(p.CharacterJobID), CharacterAssetID: pipelineStringID(p.CharacterAssetID), VideoJobID: pipelineStringID(p.VideoJobID), VideoAssetID: pipelineStringID(p.VideoAssetID), CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339), UpdatedAt: p.UpdatedAt.UTC().Format(time.RFC3339)}
+	d := &dto.PipelineDTO{IsDraft: frozen.Request.Draft, ModelID: frozen.Request.ModelID, ModelLabel: frozen.VideoModel.PublicLabel(), AspectRatio: frozen.Request.AspectRatio, DurationSeconds: frozen.Request.DurationSeconds, Quality: frozen.Request.Quality, SourceMode: pipelineSource(frozen.Request), CharacterPrompt: frozen.Request.CharacterPrompt, Subject: frozen.subject(), SubjectChosen: frozen.Request.Subject != "", ScenePrompt: frozen.Request.ScenePrompt, Dialogue: frozen.Request.Dialogue, ID: p.ID.String(), Status: p.Status, Stage: p.Stage, CanRetry: p.Status == "failed" && (p.Stage == "save_character" || p.Stage == "save_video" || p.Stage == "voice" || p.Stage == "dub" || (p.Stage == "video" && p.VideoJobID != nil)), FailureCode: p.FailureCode, FailureMessage: p.FailureMessage, Voice: characterVoiceView(models.EncodeCharacterVoice(frozen.Voice)), CharacterJobID: pipelineStringID(p.CharacterJobID), CharacterAssetID: pipelineStringID(p.CharacterAssetID), VideoJobID: pipelineStringID(p.VideoJobID), VideoAssetID: pipelineStringID(p.VideoAssetID), CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339), UpdatedAt: p.UpdatedAt.UTC().Format(time.RFC3339)}
 	if historicalTerminal || pipelineRequiresNewRequest(strValOrDefault(p.FailureCode, "")) {
 		d.CanRetry = false
 	}
@@ -650,7 +683,7 @@ func (f *PipelineFacade) advance(c context.Context, p *models.StudioPipeline, fr
 			if in.ReferenceImageID != "" {
 				reference = &in.ReferenceImageID
 			}
-			j, e := f.images.CreatePipelineImage(c, user, req.CreateImageRequest{Category: "character", DesignFormat: "full_body", VisualStyle: in.VisualStyle, Prompt: in.CharacterPrompt, AspectRatio: in.AspectRatio, ReferenceImageID: reference, IdempotencyKey: key}, frozen.ImageModel, frozen.RenderingVersion)
+			j, e := f.images.CreatePipelineImage(c, user, req.CreateImageRequest{Category: "character", DesignFormat: "full_body", VisualStyle: in.VisualStyle, Prompt: in.CharacterPrompt, AspectRatio: in.AspectRatio, ReferenceImageID: reference, IdempotencyKey: key, Subject: frozen.subject()}, frozen.ImageModel, frozen.RenderingVersion)
 			if e != nil {
 				return e
 			}
@@ -679,8 +712,10 @@ func (f *PipelineFacade) advance(c context.Context, p *models.StudioPipeline, fr
 	case "voice":
 		return f.speakVoice(c, p, frozen)
 	case "video":
+		voice := pipelineVoiceRead(p)
 		afterVideo := "save_video"
-		if pipelineWantsVoice(frozen.Voice) {
+		if pipelineWantsVoice(frozen.Voice) && voice.dubbed() {
+			// Only pipelines from before native speech mix the line over the clip.
 			afterVideo = "dub"
 		}
 		if p.VideoJobID == nil {
@@ -689,17 +724,20 @@ func (f *PipelineFacade) advance(c context.Context, p *models.StudioPipeline, fr
 			if asset == nil {
 				return ErrAssetSource
 			}
-			input := CreateJobInput{pipelineRenderingVersion: frozen.RenderingVersion, subject: pipelineSubject(in.CharacterPrompt), PinnedModel: &frozen.VideoModel, Draft: in.Draft, Prompt: in.ScenePrompt, Dialogue: in.Dialogue, ReferenceAssetID: asset, Mode: "image_image", ModelID: in.ModelID, AspectRatio: in.AspectRatio, DurationSeconds: in.DurationSeconds, Quality: in.Quality, IdempotencyKey: &key}
+			input := CreateJobInput{pipelineRenderingVersion: frozen.RenderingVersion, subject: frozen.subject(), PinnedModel: &frozen.VideoModel, Draft: in.Draft, Prompt: in.ScenePrompt, Dialogue: in.Dialogue, ReferenceAssetID: asset, Mode: "image_image", ModelID: in.ModelID, AspectRatio: in.AspectRatio, DurationSeconds: in.DurationSeconds, Quality: in.Quality, IdempotencyKey: &key}
 			if frozen.SourceDraftJobID != "" {
 				input.draftSourceJobID = frozen.SourceDraftJobID
 				input.ReferenceAssetID = nil
 			} else if pipelineWantsVoice(frozen.Voice) {
-				st := pipelineVoiceRead(p)
-				if st.TrackKey == "" {
+				switch {
+				case voice.Native && voice.LineKey != "":
+					input.voiceSampleKey = voice.LineKey
+				case voice.dubbed():
+					input.dialogueAudioKey = voice.TrackKey
+				default:
 					p.Stage = "voice"
 					return nil
 				}
-				input.dialogueAudioKey = st.TrackKey
 			}
 			j, e := f.jobs.CreateJob(c, user, input)
 			if e != nil {

@@ -55,6 +55,7 @@ type EffectiveInputsSnapshot struct {
 	PipelineRenderingVersion string     `json:"pipelineRenderingVersion,omitempty"`
 	Dialogue                 string     `json:"dialogue,omitempty"`
 	DialogueAudio            bool       `json:"dialogueAudio,omitempty"`
+	VoiceSample              bool       `json:"voiceSample,omitempty"`
 	// CharacterProfileID/Version mirror Characters[0] for rows written before
 	// multi-character scenes.
 	CharacterProfileID      string              `json:"characterProfileId,omitempty"`
@@ -140,7 +141,8 @@ func Compile(in Inputs, model modelark.ModelConfig) (*Result, error) {
 		PipelineRenderingVersion: in.PipelineRenderingVersion,
 		FilmedLook:               activeFilmedLook(in),
 		Dialogue:                 in.Dialogue,
-		DialogueAudio:            in.DialogueAudio && in.Dialogue != "",
+		DialogueAudio:            in.DialogueAudio && !in.VoiceSample && in.Dialogue != "",
+		VoiceSample:              in.VoiceSample && in.Dialogue != "",
 		ModelID:                  in.ModelID,
 		Resolution:               resolution,
 	}
@@ -290,6 +292,9 @@ func composePrompt(controls, sections []string) string {
 // dialogueInstruction is the spoken-dialogue part of the prompt: the model speaks the line, or,
 // with DialogueAudio, performs the line already spoken in audio 1 (lip-sync, no other speech).
 func dialogueInstruction(in Inputs, providerModelID string) string {
+	if in.VoiceSample {
+		return nativeDialogue(in.Dialogue, providerModelID)
+	}
 	if in.DialogueAudio {
 		return dubbedDialogue(in.Dialogue)
 	}
@@ -300,6 +305,15 @@ func dialogueInstruction(in Inputs, providerModelID string) string {
 func dubbedDialogue(dialogue string) string {
 	quoted, _ := json.Marshal(dialogue)
 	return "Audio 1 is the finished dialogue track of this shot. The character lip-syncs to audio 1: lips move only while the line plays in audio 1 and rest closed in the silences; facial expression and body language match the emotion heard in audio 1. Do not add other speech, no subtitles. Line in audio 1: " + string(quoted)
+}
+
+// nativeDialogue matches the film menu's native speech prompt: audio 1 is only a voice sample, the
+// model speaks the line itself in that voice. The dub-over-the-clip method it replaces left the
+// lips moving out of time with the pasted line.
+func nativeDialogue(dialogue, providerModelID string) string {
+	return "Audio 1 is only a voice sample of the character: the character speaks with exactly this voice timbre, age and accent; do not play audio 1 itself. " +
+		spokenDialogue(dialogue, providerModelID) +
+		". These quoted words are the only speech, word for word, starting within the first second; no narration, no English speech, no extra words. Lips match the spoken words; facial expression and body language match the line. No background music, no subtitles."
 }
 
 func spokenDialogue(dialogue, providerModelID string) string {

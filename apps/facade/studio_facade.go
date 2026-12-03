@@ -199,7 +199,10 @@ func (f *StudioFacade) createImage(c context.Context, user string, in requests.C
 		// because the human-shaped character prompts otherwise turn "แมวดำ" into a person.
 		subject := ""
 		if renderingVersion != "" {
-			subject = filmDetectSubject(in.Prompt)
+			subject = in.Subject
+			if !filmSubjects[subject] || subject == "" {
+				subject = filmDetectSubject(in.Prompt)
+			}
 		}
 		if subject == filmSubjectAnimal || subject == filmSubjectCreature {
 			realistic := in.VisualStyle == "" || in.VisualStyle == "auto" || in.VisualStyle == "cinematic_realistic"

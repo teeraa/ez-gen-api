@@ -13,8 +13,12 @@ type PipelineDTO struct {
 	SourceDraftID          *string `json:"sourceDraftId"`
 	SourceMode             string  `json:"sourceMode"`
 	CharacterPrompt        string  `json:"characterPrompt"`
-	ScenePrompt            string  `json:"scenePrompt"`
-	Dialogue               string  `json:"dialogue"`
+	// Subject is the character's kind used for the video (human/animal/creature); SubjectChosen
+	// is true when the user picked it rather than it being detected.
+	Subject       string `json:"subject"`
+	SubjectChosen bool   `json:"subjectChosen"`
+	ScenePrompt   string `json:"scenePrompt"`
+	Dialogue      string `json:"dialogue"`
 	// Voice is the Voice-menu voice that dubs the dialogue; null when the video model speaks it.
 	Voice                      *CharacterVoiceDTO `json:"voice"`
 	ID                         string             `json:"id"`

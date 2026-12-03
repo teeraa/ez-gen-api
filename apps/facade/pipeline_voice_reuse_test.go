@@ -40,22 +40,24 @@ func voiceReuseRow(t *testing.T, user uuid.UUID, snap pipelineSnapshot, st pipel
 	return p
 }
 
-func TestPipelineReusesDubbedLineOfSameLineAndVoice(t *testing.T) {
+func TestPipelineReusesVoiceSampleOfSameLineAndVoice(t *testing.T) {
 	user := uuid.New()
-	done := pipelineVoiceState{LineKey: "old-line.mp3", TrackKey: "old-dialogue.wav", Seconds: 2.4, At: 0.6}
+	sample := pipelineVoiceState{LineKey: "old-sample.mp3", Seconds: 2.4, Native: true}
+	dubbed := pipelineVoiceState{LineKey: "old-line.mp3", TrackKey: "old-dialogue.wav", Seconds: 2.4, At: 0.6}
 	store := voiceReuseStore{rows: []models.StudioPipeline{
-		// Another clip length, another voice, a line never spoken, then the match.
-		voiceReuseRow(t, user, voiceReuseSnapshot("สวัสดีค่ะ", 8, "v1", 1), done),
-		voiceReuseRow(t, user, voiceReuseSnapshot("สวัสดีค่ะ", 5, "v2", 1), done),
+		// Another voice, a line never spoken, an older dubbed (possibly sped-up) line, then the match
+		// in another clip length (a voice sample does not depend on it).
+		voiceReuseRow(t, user, voiceReuseSnapshot("สวัสดีค่ะ", 5, "v2", 1), sample),
 		voiceReuseRow(t, user, voiceReuseSnapshot("สวัสดีค่ะ", 5, "v1", 1), pipelineVoiceState{}),
-		voiceReuseRow(t, user, voiceReuseSnapshot(" สวัสดีค่ะ ", 5, "v1", 1), done),
+		voiceReuseRow(t, user, voiceReuseSnapshot("สวัสดีค่ะ", 5, "v1", 1), dubbed),
+		voiceReuseRow(t, user, voiceReuseSnapshot(" สวัสดีค่ะ ", 8, "v1", 1), sample),
 	}}
 	f := &PipelineFacade{store: store}
 	p := &models.StudioPipeline{UserID: user}
 	p.ID = uuid.New()
 
 	got := f.reusableVoice(context.Background(), p, voiceReuseSnapshot("สวัสดีค่ะ", 5, "v1", 1))
-	if got == nil || got.LineKey != "old-line.mp3" || got.TrackKey != "old-dialogue.wav" || got.At != 0.6 {
+	if got == nil || got.LineKey != "old-sample.mp3" || !got.Native {
 		t.Fatalf("reused %+v", got)
 	}
 	if f.reusableVoice(context.Background(), p, voiceReuseSnapshot("สวัสดีค่ะ", 5, "v1", 1.2)) != nil {

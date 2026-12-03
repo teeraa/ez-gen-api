@@ -92,6 +92,10 @@ type CreateJobInput struct {
 	// it is sent as reference audio 1 and the prompt asks the video to lip-sync to it.
 	// Unexported so only the pipeline can set it, never request input.
 	dialogueAudioKey string
+	// voiceSampleKey is the storage key of the character's spoken line used only as a voice
+	// sample (studio pipeline native speech): sent as reference audio 1, the model speaks the
+	// line itself in that voice. Unexported so only the pipeline can set it.
+	voiceSampleKey string
 }
 
 // ContinueSceneInput carries per-scene overrides for a Continue Scene operation.
@@ -174,7 +178,8 @@ func (f *jobFacade) CreateJob(ctx context.Context, userID string, in CreateJobIn
 		PipelineRenderingVersion string `json:",omitempty"`
 		DraftSourceJobID         string `json:",omitempty"`
 		DialogueAudioKey         string `json:",omitempty"`
-	}{in, in.firstFrameKey, in.pipelineRenderingVersion, in.draftSourceJobID, in.dialogueAudioKey})
+		VoiceSampleKey           string `json:",omitempty"`
+	}{in, in.firstFrameKey, in.pipelineRenderingVersion, in.draftSourceJobID, in.dialogueAudioKey, in.voiceSampleKey})
 	requestSum := sha256.Sum256(requestBytes)
 	requestHash := hex.EncodeToString(requestSum[:])
 	var scene *models.Scene
@@ -355,9 +360,14 @@ func (f *jobFacade) CreateJob(ctx context.Context, userID string, in CreateJobIn
 			}
 			item.URL = signed
 		}
-		if in.dialogueAudioKey != "" {
-			// Seedance lip-syncs to reference audio; it also needs the reference image above.
-			signed, _, err := f.resolveMediaURL(ctx, in.dialogueAudioKey)
+		audioKey := in.voiceSampleKey
+		if audioKey == "" {
+			audioKey = in.dialogueAudioKey
+		}
+		if audioKey != "" {
+			// Reference audio needs the reference image above: a voice sample (native speech) or,
+			// for older pipelines, the dubbed dialogue track the video lip-syncs to.
+			signed, _, err := f.resolveMediaURL(ctx, audioKey)
 			if err != nil {
 				return nil, fmt.Errorf("sign dialogue audio: %w", err)
 			}
@@ -775,6 +785,7 @@ func (f *jobFacade) buildCompilerInputs(ctx context.Context, userID string, in C
 		Subject:                  in.subject,
 		Dialogue:                 in.Dialogue,
 		DialogueAudio:            in.dialogueAudioKey != "",
+		VoiceSample:              in.voiceSampleKey != "",
 		ModelID:                  in.ModelID,
 		Quality:                  in.Quality,
 	}

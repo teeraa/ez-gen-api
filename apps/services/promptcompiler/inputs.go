@@ -26,6 +26,10 @@ type Inputs struct {
 	// DialogueAudio: the dialogue is already spoken in reference audio 1 (a dubbed voice track),
 	// so the video lip-syncs to it instead of voicing the line itself.
 	DialogueAudio bool
+	// VoiceSample: reference audio 1 is only a sample of the character's voice (native speech, as
+	// films do): the video model speaks the line itself in that timbre, so lips and words come
+	// from one model. Takes precedence over DialogueAudio.
+	VoiceSample bool
 	// Characters featured in the scene, in billing order (at most 3).
 	Characters []CharacterInputs
 	// Style profile to draw visual/tone tokens from.

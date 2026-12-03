@@ -42,8 +42,10 @@ func filmHumanCharacter(el *models.FilmElement) bool {
 // filmSubjectScan is how much of a spec is read: the subject noun opens a spec.
 const filmSubjectScan = 200
 
-// filmThaiHumanLead: a Thai human word this close to the start makes the character a person even
-// after an animal word, because Thai nicknames are often animals ("นกเป็นผู้หญิงอายุ 25").
+// filmThaiHumanLead: a clear Thai person word this close to the start makes the character a person
+// even after an animal word, because Thai nicknames are often animals ("นกเป็นผู้หญิงอายุ 25").
+// Only filmThPersonLead words count there: short words such as "คน", "สาว" or "เด็ก" also describe
+// animals ("แมวสาว", "แมวที่คนในบ้านรัก"), so they only win when they come first.
 const filmThaiHumanLead = 40
 
 var (
@@ -51,9 +53,12 @@ var (
 	filmEnCreature = regexp.MustCompile(`\b(dragons?|unicorns?|phoenix|griffins?|gryphons?|monsters?|robots?|aliens?|demons?|yetis?|kaiju|creatures?|naga|qilin|kirin)\b`)
 	filmEnAnimal   = regexp.MustCompile(`\b(animals?|cats?|kittens?|kitty|dogs?|puppy|puppies|pups?|hounds?|retrievers?|poodles?|shiba|corgis?|huskies|husky|birds?|parrots?|owls?|eagles?|hawks?|crows?|ravens?|chickens?|hens?|roosters?|chicks?|ducks?|ducklings?|geese|goose|penguins?|horses?|ponies|pony|foals?|cows?|calf|calves|oxen|ox|bulls?|buffalo(es)?|pigs?|piglets?|sheep|lambs?|goats?|rabbits?|bunny|bunnies|hamsters?|mice|mouse|rats?|squirrels?|foxes|fox|wolves|wolf|bears?|pandas?|tigers?|lions?|lioness|leopards?|cheetahs?|elephants?|monkeys?|apes?|gorillas?|chimpanzees?|deer|giraffes?|zebras?|camels?|frogs?|toads?|turtles?|tortoises?|snakes?|lizards?|geckos?|crocodiles?|alligators?|fish|fishes|sharks?|whales?|dolphins?|octopus|crabs?|butterfl(y|ies)|bees?|otters?|raccoons?|hedgehogs?|koalas?|kangaroos?|sloths?|capybaras?|seals?|walrus)\b`)
 
-	filmThHuman    = []string{"ผู้ชาย", "ผู้หญิง", "ชายหนุ่ม", "หญิงสาว", "ชาย", "หญิง", "เด็ก", "หนุ่ม", "สาว", "คน", "มนุษย์", "นักรบ", "ทหาร", "ลุง", "ป้า", "คุณยาย", "คุณตา"}
-	filmThCreature = []string{"มังกร", "ยูนิคอร์น", "หุ่นยนต์", "สัตว์ประหลาด", "ปีศาจ", "เอเลี่ยน", "พญานาค", "กิเลน", "อสุรกาย"}
-	filmThAnimal   = []string{"สัตว์", "แมว", "สุนัข", "หมา", "นก", "ม้า", "วัว", "ควาย", "หมู", "แพะ", "กระต่าย", "แฮมสเตอร์", "กระรอก", "จิ้งจอก", "หมี", "แพนด้า", "เสือ", "สิงโต", "ช้าง", "ลิง", "กวาง", "ยีราฟ", "อูฐ", "กบ", "เต่า", "งู", "จิ้งจก", "ตุ๊กแก", "จระเข้", "ปลา", "ฉลาม", "วาฬ", "โลมา", "ผีเสื้อ", "ผึ้ง", "นาก", "เม่น", "ไก่", "เป็ด", "ห่าน", "เพนกวิน", "นกฮูก", "หนูแฮมสเตอร์"}
+	filmThHuman = []string{"ผู้ชาย", "ผู้หญิง", "ชายหนุ่ม", "หญิงสาว", "ชาย", "หญิง", "เด็ก", "หนุ่ม", "สาว", "คน", "มนุษย์", "นักรบ", "ทหาร", "ลุง", "ป้า", "คุณยาย", "คุณตา"}
+	// filmThPersonLead are unambiguous person words for the lead rule; "เป็น" + a short person word
+	// ("นกเป็นคนขี้อาย", "นกเป็นสาวออฟฟิศ") counts as well.
+	filmThPersonLead = []string{"ผู้ชาย", "ผู้หญิง", "ชายหนุ่ม", "หญิงสาว", "มนุษย์", "นักรบ", "ทหาร", "คุณยาย", "คุณตา", "เป็นคน", "เป็นสาว", "เป็นหนุ่ม", "เป็นเด็ก", "เป็นชาย", "เป็นหญิง", "เป็นลุง", "เป็นป้า"}
+	filmThCreature   = []string{"มังกร", "ยูนิคอร์น", "หุ่นยนต์", "สัตว์ประหลาด", "ปีศาจ", "เอเลี่ยน", "พญานาค", "กิเลน", "อสุรกาย"}
+	filmThAnimal     = []string{"สัตว์", "แมว", "สุนัข", "หมา", "นก", "ม้า", "วัว", "ควาย", "หมู", "แพะ", "กระต่าย", "แฮมสเตอร์", "กระรอก", "จิ้งจอก", "หมี", "แพนด้า", "เสือ", "สิงโต", "ช้าง", "ลิง", "กวาง", "ยีราฟ", "อูฐ", "กบ", "เต่า", "งู", "จิ้งจก", "ตุ๊กแก", "จระเข้", "ปลา", "ฉลาม", "วาฬ", "โลมา", "ผีเสื้อ", "ผึ้ง", "นาก", "เม่น", "ไก่", "เป็ด", "ห่าน", "เพนกวิน", "นกฮูก", "หนูแฮมสเตอร์"}
 	// Thai words that contain a subject word but mean something else; blanked before matching.
 	filmThFalseWords = []string{"ชายหาด", "ชายคา", "ชายฝั่ง", "ชายป่า", "ชายเสื้อ", "หมาย", "หมู่", "ปลาย", "ม้านั่ง", "ม้าหมุน", "ลิงก์", "นกหวีด", "แพะรับบาป", "งูๆปลาๆ", "หมูกระทะ", "ไก่ทอด", "สัตว์เลี้ยงของ"}
 )
@@ -61,6 +66,15 @@ var (
 // filmDetectSubject guesses whether a spec describes a person, an animal or a creature: the
 // earliest subject word wins, a Thai human word near the start wins, and no match means a person.
 func filmDetectSubject(spec string) string {
+	if subject, ok := filmFindSubject(spec); ok {
+		return subject
+	}
+	return filmSubjectHuman
+}
+
+// filmFindSubject is filmDetectSubject that also says whether any subject word was found, so a
+// caller can try several texts (a library asset's prompt, description and name) in turn.
+func filmFindSubject(spec string) (string, bool) {
 	runes := []rune(strings.ToLower(strings.TrimSpace(spec)))
 	if len(runes) > filmSubjectScan {
 		runes = runes[:filmSubjectScan]
@@ -70,12 +84,12 @@ func filmDetectSubject(spec string) string {
 		text = strings.ReplaceAll(text, w, strings.Repeat("_", len(w)))
 	}
 	lead := string([]rune(text)[:min(len([]rune(text)), filmThaiHumanLead)])
-	for _, w := range filmThHuman {
+	for _, w := range filmThPersonLead {
 		if strings.Contains(lead, w) {
-			return filmSubjectHuman
+			return filmSubjectHuman, true
 		}
 	}
-	best, subject := len(text)+1, filmSubjectHuman
+	best, subject := len(text)+1, ""
 	consider := func(at int, s string) {
 		if at >= 0 && at < best {
 			best, subject = at, s
@@ -97,7 +111,7 @@ func filmDetectSubject(spec string) string {
 			consider(strings.Index(text, w), c.s)
 		}
 	}
-	return subject
+	return subject, subject != ""
 }
 
 // filmSubjectNoun names the subject inside prompts.

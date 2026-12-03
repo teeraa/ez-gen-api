@@ -39,4 +39,6 @@ type CreateImageRequest struct {
 	AspectRatio      string  `json:"aspectRatio" validate:"required,oneof=1:1 3:4 4:3 16:9 9:16"`
 	ReferenceImageID *string `json:"referenceImageId" validate:"omitempty,uuid4"`
 	IdempotencyKey   string  `json:"idempotencyKey" validate:"required,uuid4"`
+	// Subject is set only by the video pipeline (human/animal/creature); never read from JSON.
+	Subject string `json:"-"`
 }
