@@ -55,6 +55,9 @@ type JobFacade interface {
 	BackfillOutputs(ctx context.Context, limit int) (int, error)
 }
 
+// maxProductRefImages caps the product photos of one promo clip (the Marketplace keeps 6 per product).
+const maxProductRefImages = 6
+
 // CreateJobInput is the validated payload for job creation.
 type CreateJobInput struct {
 	pipelineRenderingVersion string
@@ -96,6 +99,14 @@ type CreateJobInput struct {
 	// sample (studio pipeline native speech): sent as reference audio 1, the model speaks the
 	// line itself in that voice. Unexported so only the pipeline can set it.
 	voiceSampleKey string
+	// editVideoKey is the storage key of a finished pipeline clip to edit (edit mode): it is sent
+	// as reference video 1 and the prompt becomes the edit of editInstruction. Unexported so only
+	// the pipeline can set them.
+	editVideoKey    string
+	editInstruction string
+	// productRefKeys are storage keys of product photos (Marketplace promo clips), sent in order as
+	// reference images 1..n with Subject "product". Unexported so only the marketplace can set them.
+	productRefKeys []string
 }
 
 // ContinueSceneInput carries per-scene overrides for a Continue Scene operation.
@@ -175,11 +186,14 @@ func (f *jobFacade) CreateJob(ctx context.Context, userID string, in CreateJobIn
 	requestBytes, _ := json.Marshal(struct {
 		Input                    CreateJobInput
 		FirstFrame               string
-		PipelineRenderingVersion string `json:",omitempty"`
-		DraftSourceJobID         string `json:",omitempty"`
-		DialogueAudioKey         string `json:",omitempty"`
-		VoiceSampleKey           string `json:",omitempty"`
-	}{in, in.firstFrameKey, in.pipelineRenderingVersion, in.draftSourceJobID, in.dialogueAudioKey, in.voiceSampleKey})
+		PipelineRenderingVersion string   `json:",omitempty"`
+		DraftSourceJobID         string   `json:",omitempty"`
+		DialogueAudioKey         string   `json:",omitempty"`
+		VoiceSampleKey           string   `json:",omitempty"`
+		EditVideoKey             string   `json:",omitempty"`
+		EditInstruction          string   `json:",omitempty"`
+		ProductRefKeys           []string `json:",omitempty"`
+	}{in, in.firstFrameKey, in.pipelineRenderingVersion, in.draftSourceJobID, in.dialogueAudioKey, in.voiceSampleKey, in.editVideoKey, in.editInstruction, in.productRefKeys})
 	requestSum := sha256.Sum256(requestBytes)
 	requestHash := hex.EncodeToString(requestSum[:])
 	var scene *models.Scene
@@ -240,6 +254,10 @@ func (f *jobFacade) CreateJob(ctx context.Context, userID string, in CreateJobIn
 		libraryKey = *a.StorageKey
 		libraryID = a.ID.String()
 	}
+	products := !refining && len(in.productRefKeys) > 0
+	if products && (in.Mode != "image_image" || in.UploadID != nil || in.ReferenceAssetID != nil || in.SceneID != nil || in.firstFrameKey != "" || len(in.productRefKeys) > maxProductRefImages) {
+		return nil, ErrValidation
+	}
 	if !refining && scene != nil && scene.ReferenceAssetID != nil && f.production != nil {
 		a, e := f.production.repo.Asset(ctx, scene.ReferenceAssetID.String(), userID)
 		if e != nil {
@@ -254,7 +272,7 @@ func (f *jobFacade) CreateJob(ctx context.Context, userID string, in CreateJobIn
 		libraryKey = *a.StorageKey
 		libraryID = a.ID.String()
 	}
-	if !refining && (in.Mode == "image_video" || in.Mode == "image_image") && in.firstFrameKey == "" && libraryKey == "" {
+	if !refining && !products && (in.Mode == "image_video" || in.Mode == "image_image") && in.firstFrameKey == "" && libraryKey == "" {
 		if in.UploadID == nil || *in.UploadID == "" {
 			return nil, ErrImageRequired
 		}
@@ -343,6 +361,11 @@ func (f *jobFacade) CreateJob(ctx context.Context, userID string, in CreateJobIn
 			}
 			compilerIn.Assets = append(compilerIn.Assets, promptcompiler.AssetRef{UploadID: libraryID, StorageKey: libraryKey, Role: role, MimeType: "image/png"})
 		}
+		if products {
+			for _, key := range in.productRefKeys {
+				compilerIn.Assets = append(compilerIn.Assets, promptcompiler.AssetRef{StorageKey: key, Role: "reference", MimeType: frameMimeType(key)})
+			}
+		}
 		compiled, err = promptcompiler.Compile(compilerIn, modelCfg)
 		if err != nil {
 			return nil, fmt.Errorf("compile prompt: %w", err)
@@ -374,6 +397,25 @@ func (f *jobFacade) CreateJob(ctx context.Context, userID string, in CreateJobIn
 			compiled.ContentItems = append(compiled.ContentItems, modelark.ContentItem{Type: modelark.ContentTypeAudioURL, URL: signed, Role: modelark.RoleReferenceAudio})
 			compiled.GenerateAudio = true
 		}
+		if in.editVideoKey != "" {
+			// Edit mode: the finished clip is video 1 and the prompt is only the edit; the character
+			// image stays as image 1 so the edited clip keeps its look.
+			if len(compiled.ContentItems) == 0 || compiled.ContentItems[0].Type != modelark.ContentTypeText {
+				return nil, ErrValidation
+			}
+			prompt := pipelineEditPrompt(in.editInstruction, in.subject)
+			if err := promptcompiler.ValidateVideoPrompt(prompt); err != nil {
+				return nil, ErrValidation
+			}
+			signed, _, err := f.resolveMediaURL(ctx, in.editVideoKey)
+			if err != nil {
+				return nil, fmt.Errorf("sign edit video: %w", err)
+			}
+			compiled.CompiledPrompt = prompt
+			compiled.ContentItems[0].Text = prompt
+			compiled.ContentItems = append(compiled.ContentItems, modelark.ContentItem{Type: modelark.ContentTypeVideoURL, URL: signed, Role: modelark.RoleReferenceVideo})
+			compiled.GenerateAudio = true
+		}
 
 		if in.Draft {
 			compiled.Resolution = "480p"
@@ -382,7 +424,8 @@ func (f *jobFacade) CreateJob(ctx context.Context, userID string, in CreateJobIn
 		snapJSON, err = json.Marshal(struct {
 			promptcompiler.EffectiveInputsSnapshot
 			ProviderModelID string `json:"providerModelId"`
-		}{compiled.Snapshot, compiled.ProviderModelID})
+			EditInstruction string `json:"editInstruction,omitempty"`
+		}{compiled.Snapshot, compiled.ProviderModelID, in.editInstruction})
 	}
 	if err != nil {
 		return nil, fmt.Errorf("marshal snapshot: %w", err)
@@ -448,6 +491,9 @@ func (f *jobFacade) CreateJob(ctx context.Context, userID string, in CreateJobIn
 	if in.Draft && !refining {
 		price = pointPrices.VideoDraft
 	}
+	if in.editVideoKey != "" {
+		price = pipelineEditPrice(in.Draft)
+	}
 	if e := chargePoints(ctx, job.UserID.String(), pointFeatureVideo, job.ID.String(), price); e != nil {
 		_ = f.jobs.UpdateStatus(context.WithoutCancel(ctx), job.ID.String(), models.JobStatusFailed, map[string]any{
 			"failure_code":    "INSUFFICIENT_POINTS",
@@ -477,6 +523,11 @@ func (f *jobFacade) CreateJob(ctx context.Context, userID string, in CreateJobIn
 		arkReq = modelark.CreateTaskRequest{Model: compiled.ProviderModelID, Content: compiled.ContentItems, Resolution: "1080p", ReturnLastFrame: true, ExpiresAfterSeconds: 3600}
 	}
 
+	if in.editVideoKey != "" && strings.Contains(compiled.ProviderModelID, "seedance-2-5") {
+		// Seedance 2.5 video edit: the output keeps the edited video's ratio and length, and the
+		// task type is stated so a mismatch is refused at submission, not after a wait.
+		arkReq.Ratio, arkReq.DurationSeconds, arkReq.OmniReferenceTaskType = "adaptive", -1, "edit"
+	}
 	log.Printf("[ark] submit job=%s model=%s", job.ID, arkReq.Model)
 
 	providerTaskID, err := f.ark.CreateTask(modelark.WithUsageOwner(ctx, job.UserID, job.ID), arkReq)

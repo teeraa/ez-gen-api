@@ -10,6 +10,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -134,6 +135,45 @@ type VoiceInput struct {
 }
 
 func (f *VoiceFacade) available() bool { return f.gen != nil && f.storage != nil }
+
+// VoiceGender guesses whether a bound voice sounds male or female ("male", "female" or "" when
+// unknown) from the preset's description or the words the user gave their own voice. Video models
+// follow what they see over a voice sample, so callers use this to keep picture, words and voice in
+// agreement.
+func (f *VoiceFacade) VoiceGender(ctx context.Context, userID string, v models.CharacterVoice) string {
+	if p, ok := findVoicePreset(v.VoiceID); ok {
+		return voiceGenderOf(p.Description + " " + p.Prompt)
+	}
+	uid, e := uuid.Parse(userID)
+	pid, e2 := uuid.Parse(v.VoiceID)
+	if e != nil || e2 != nil {
+		return voiceGenderOf(v.VoiceName)
+	}
+	p, e := f.repo.FindProfile(ctx, pid, uid)
+	if e != nil {
+		return voiceGenderOf(v.VoiceName)
+	}
+	return voiceGenderOf(p.Name + " " + p.Description)
+}
+
+// voiceGenderOf reads a Thai or English description; mixed or missing signals give "".
+func voiceGenderOf(text string) string {
+	t := strings.ToLower(text)
+	female := voiceFemaleWords.MatchString(t)
+	male := voiceMaleWords.MatchString(t)
+	switch {
+	case female && !male:
+		return "female"
+	case male && !female:
+		return "male"
+	}
+	return ""
+}
+
+var (
+	voiceFemaleWords = regexp.MustCompile(`หญิง|สาว|คุณแม่|\b(woman|women|female|girl|lady)\b`)
+	voiceMaleWords   = regexp.MustCompile(`ชาย|หนุ่ม|คุณพ่อ|\b(man|men|male|boy|guy)\b`)
+)
 
 func (f *VoiceFacade) Capabilities() dto.VoiceCapabilitiesDTO {
 	out := dto.VoiceCapabilitiesDTO{Available: f.available(), Model: seedaudio.Model, MaxChars: VoiceMaxTextRunes, Voices: []dto.VoicePresetDTO{}, Emotions: []string{},

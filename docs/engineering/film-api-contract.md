@@ -393,3 +393,24 @@ go run ./migrate               # applies pending migrations up to 043 (or psql -
 - Web studio: the music block's edges drag the head trim and the length, the body drags `start`; a
   music row under the toolbar edits the same values as numbers. Music edits no longer wait for shot
   edits to be saved.
+
+## Edit mode (2026-12-03)
+
+`POST /film/episodes/{id}/shots/{shot}/video` with `{idempotencyKey, edit: "<instruction ≤1000>"}`
+edits the shot's finished clip with Seedance 2.x video edit; the edited clip **replaces** it.
+`draft`/`finalize` are not allowed with `edit` (a draft clip is edited as a draft, 480p, and can
+then be finalized from the edit). 409 `EDIT_UNAVAILABLE` when the clip is running, missing, shorter
+than 4 s or from a model that cannot edit.
+
+The job (`shot_video`, video mode `edit`) sends: text = edit prompt (edit keyword, the instruction
+quoted, keep cast/setting/camera/cuts/timing/style/dialogue/voices/sound), the shot's prepared
+element images (`reference_image`), the current clip (`reference_video`), `generate_audio=true`;
+on Seedance 2.5 also `ratio=adaptive`, `duration=-1`, `omni_reference_task_type=edit`. The clip's
+sound comes from the model (no dub afterwards). The edited clip keeps the previous clip's hash, so
+staleness does not change.
+
+While it runs `video.mode` is `edit`, `video.edit` is the instruction, and `url` still plays the
+clip being replaced. A failed edit puts that clip back (`status` succeeded) with
+`video.editFailed` set, and refunds. Price: a quarter more than making the clip, rounded up
+(`video.editPoints`; draft clips from the draft price). `video.canEdit` says whether it can be
+edited now.

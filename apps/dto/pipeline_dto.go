@@ -37,6 +37,20 @@ type PipelineDTO struct {
 	VideoMediaURLExpiresAt     *string            `json:"videoMediaUrlExpiresAt"`
 	CreatedAt                  string             `json:"createdAt"`
 	UpdatedAt                  string             `json:"updatedAt"`
+	// Edit mode: the latest edit (null before the first), whether the video can be edited now
+	// (or why not, for a finished video) and the points one edit costs.
+	Edit                  *PipelineEditDTO `json:"edit"`
+	CanEdit               bool             `json:"canEdit"`
+	EditUnavailableReason *string          `json:"editUnavailableReason"`
+	EditPoints            int              `json:"editPoints"`
+}
+
+// PipelineEditDTO is the latest edit of a pipeline video; count is how many edits were applied.
+type PipelineEditDTO struct {
+	Status      string `json:"status"`
+	Instruction string `json:"instruction"`
+	Message     string `json:"message,omitempty"`
+	Count       int    `json:"count"`
 }
 type PipelineListDTO struct {
 	Items []PipelineDTO `json:"items"`

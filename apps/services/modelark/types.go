@@ -36,9 +36,11 @@ type ContentItem struct {
 // CreateTaskRequest is the application-domain representation of a generation request.
 // All fields are validated before reaching this point.
 type CreateTaskRequest struct {
-	Model           string
-	Content         []ContentItem
-	Ratio           string
+	Model   string
+	Content []ContentItem
+	Ratio   string
+	// DurationSeconds is sent when positive; -1 is sent as is (Seedance 2.5 edits keep the
+	// edited video's own length).
 	DurationSeconds int64
 	Resolution      string
 	OptimizePrompt  bool
@@ -51,6 +53,10 @@ type CreateTaskRequest struct {
 	ExpiresAfterSeconds int64
 	// HumanFaceMode is passed through as human_face_mode ("strict" | "relaxed") when set.
 	HumanFaceMode string
+	// OmniReferenceTaskType is sent as omni_reference_task_type ("auto" | "edit" | "extend") when
+	// set. Seedance 2.5 needs "edit" with ratio "adaptive" and duration -1 for a video edit; a task
+	// that only reads as an edit from its prompt fails after submission instead.
+	OmniReferenceTaskType string
 	// Draft requests a faster, lower-quality preview render.
 	// Only supported by dreamina-seedance-2-5-260628 (violet-realism).
 	Draft bool

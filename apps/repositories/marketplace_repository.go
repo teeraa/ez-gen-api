@@ -70,6 +70,8 @@ type MarketplaceRepository interface {
 	ListContents(ctx context.Context, productID, userID uuid.UUID) ([]models.MarketplaceContent, error)
 	FindContent(ctx context.Context, id, userID uuid.UUID) (*models.MarketplaceContent, error)
 	CreateContent(ctx context.Context, c *models.MarketplaceContent) error
+	// UpdateContentClip points a promo clip at a new video job (finalize) and stores its request.
+	UpdateContentClip(ctx context.Context, id, userID, jobID uuid.UUID, promo []byte) error
 	DeleteContent(ctx context.Context, id, userID uuid.UUID) error
 
 	ListPublishes(ctx context.Context, productID, userID uuid.UUID) ([]models.MarketplacePublish, error)
@@ -267,6 +269,12 @@ func (r *marketplaceRepository) FindContent(ctx context.Context, id, userID uuid
 
 func (r *marketplaceRepository) CreateContent(ctx context.Context, c *models.MarketplaceContent) error {
 	return wrapErr("create content", r.db.WithContext(ctx).Create(c).Error)
+}
+
+func (r *marketplaceRepository) UpdateContentClip(ctx context.Context, id, userID, jobID uuid.UUID, promo []byte) error {
+	return affected("update content clip", r.db.WithContext(ctx).Model(&models.MarketplaceContent{}).
+		Where("id = ? AND user_id = ? AND ref_type = 'video_job'", id, userID).
+		Updates(map[string]any{"ref_id": jobID, "promo": promo, "updated_at": time.Now()}))
 }
 
 func (r *marketplaceRepository) DeleteContent(ctx context.Context, id, userID uuid.UUID) error {

@@ -58,7 +58,7 @@ func (a *arkClient) CreateTask(ctx context.Context, req CreateTaskRequest) (stri
 	if req.Ratio != "" {
 		sdkReq.Ratio = contentgeneration.OptString{Value: req.Ratio, Set: true}
 	}
-	if req.DurationSeconds > 0 {
+	if req.DurationSeconds > 0 || req.DurationSeconds == -1 {
 		sdkReq.Duration = contentgeneration.OptInt64{Value: req.DurationSeconds, Set: true}
 	}
 	if req.Resolution != "" {
@@ -86,7 +86,17 @@ func (a *arkClient) CreateTask(ctx context.Context, req CreateTaskRequest) (stri
 		sdkReq.Draft = contentgeneration.OptBool{Value: true, Set: true}
 	}
 
-	res, err := a.sdk.CreateContentGenerationTask(ctx, sdkReq)
+	var extra []map[string]interface{}
+	if req.OmniReferenceTaskType != "" {
+		// Not a typed field of the SDK request yet.
+		extra = append(extra, map[string]interface{}{"omni_reference_task_type": req.OmniReferenceTaskType})
+	}
+	var res *contentgeneration.CreateContentGenerationTaskResponseWithHeader
+	if len(extra) > 0 {
+		res, err = a.sdk.CreateContentGenerationTask(ctx, sdkReq, arkruntime.WithExtraBody(extra[0]))
+	} else {
+		res, err = a.sdk.CreateContentGenerationTask(ctx, sdkReq)
+	}
 	if err != nil {
 		return "", classifyVideoError(err)
 	}

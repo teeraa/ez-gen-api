@@ -170,6 +170,15 @@ func (r *fakeMarketplaceRepo) CreateContent(_ context.Context, c *models.Marketp
 	return nil
 }
 
+func (r *fakeMarketplaceRepo) UpdateContentClip(_ context.Context, id, uid, jobID uuid.UUID, promo []byte) error {
+	c, ok := r.contents[id]
+	if !ok || c.UserID != uid || c.RefType != "video_job" {
+		return repositories.ErrNotFound
+	}
+	c.RefID, c.Promo = &jobID, promo
+	return nil
+}
+
 func (r *fakeMarketplaceRepo) DeleteContent(_ context.Context, id, uid uuid.UUID) error {
 	if c, ok := r.contents[id]; !ok || c.UserID != uid {
 		return repositories.ErrNotFound

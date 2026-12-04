@@ -63,6 +63,8 @@ type MarketplaceContent struct {
 	Brief     string     `gorm:"not null;default:''"`
 	RefType   string     `gorm:"column:ref_type;not null;default:''"`
 	RefID     *uuid.UUID `gorm:"column:ref_id;type:uuid"`
+	// Promo is the generation request of a promo clip (ref_type 'video_job'); nil otherwise.
+	Promo []byte `gorm:"column:promo;type:jsonb"`
 }
 
 func (MarketplaceContent) TableName() string { return "marketplace_contents" }

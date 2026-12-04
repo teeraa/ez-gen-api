@@ -52,6 +52,9 @@ func (h *PipelineHandler) RegisterRoutes(r fiber.Router) {
 	}})
 	r.Post("/studio-pipelines/:id/retry", rate, h.retry)
 	r.Post("/studio-pipelines/:id/finalize", rate, h.finalize)
+	if e, ok := h.facade.(pipelineEditor); ok {
+		r.Post("/studio-pipelines/:id/edit", rate, func(c *fiber.Ctx) error { return h.edit(c, e) })
+	}
 	r.Post("/studio-pipelines", rate, h.create)
 	if p, ok := h.facade.(pipelinePreflighter); ok {
 		// Called while the user types (debounced), so it is not under the create rate limit;
@@ -68,6 +71,38 @@ func (h *PipelineHandler) RegisterRoutes(r fiber.Router) {
 			return utils.Success(c, 200, p.Preflight(in))
 		})
 	}
+}
+
+// pipelineEditor is optional so existing pipelineAPI fakes keep compiling.
+type pipelineEditor interface {
+	Edit(context.Context, string, string, req.EditPipelineRequest) (*dto.PipelineDTO, error)
+}
+
+// edit queues an edit of a finished video (edit mode); the result replaces the video.
+func (h *PipelineHandler) edit(c *fiber.Ctx, e pipelineEditor) error {
+	if _, err := uuid.Parse(c.Params("id")); err != nil {
+		return utils.Error(c, 404, "NOT_FOUND", "ไม่พบงานที่ต้องการ", nil)
+	}
+	if len(c.Body()) > 16<<10 {
+		return utils.Error(c, 413, "FILE_TOO_LARGE", "คำขอยาวเกินไป", nil)
+	}
+	var in req.EditPipelineRequest
+	decoder := json.NewDecoder(bytes.NewReader(c.Body()))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&in) != nil || decoder.Decode(new(any)) != io.EOF {
+		return utils.Error(c, 400, "VALIDATION_ERROR", "รูปแบบคำขอไม่ถูกต้อง", nil)
+	}
+	if strings.TrimSpace(in.Instruction) == "" {
+		return utils.Error(c, 400, "VALIDATION_ERROR", "กรุณาพิมพ์สิ่งที่ต้องการแก้ในวิดีโอ", []pipelineValidationDetail{{Field: "instruction", Reason: "required", Message: "กรุณาพิมพ์สิ่งที่ต้องการแก้ในวิดีโอ"}})
+	}
+	if validateRequest(in) != nil {
+		return utils.Error(c, 400, "VALIDATION_ERROR", "กรุณาตรวจสอบคำสั่งแก้ไข (ไม่เกิน 1000 ตัวอักษร)", []pipelineValidationDetail{{Field: "instruction", Reason: "invalid", Message: "กรุณาตรวจสอบคำสั่งแก้ไข (ไม่เกิน 1000 ตัวอักษร)"}})
+	}
+	d, err := e.Edit(c.Context(), c.Params("id"), c.Locals("userID").(string), in)
+	if err != nil {
+		return pipelineError(c, err)
+	}
+	return utils.Success(c, 202, d)
 }
 
 // pipelinePreflighter is optional so existing pipelineAPI fakes keep compiling.

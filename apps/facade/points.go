@@ -25,6 +25,8 @@ type PointPrices struct {
 	ChatMessage    int // one message to the AI chat editor
 	Video          int // one video generation
 	VideoDraft     int // one draft (lower quality) video generation
+	VideoEdit      int // one video edit (the clip is sent back as input video); 0 = Video
+	VideoEditDraft int // one draft video edit; 0 = VideoDraft
 	Image          int // one image generation
 	StoryAnalysis  int // one story / shot-plan analysis by the text model
 	EditorAnalysis int // one AI editor analysis job (transcription + planning)

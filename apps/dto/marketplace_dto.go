@@ -79,6 +79,82 @@ type MarketplaceContentDTO struct {
 	RefType   string  `json:"refType"`
 	RefID     *string `json:"refId"`
 	CreatedAt string  `json:"createdAt"`
+	// Clip is set for a promo clip made from product photos (refType "video_job").
+	Clip *MarketplaceClipDTO `json:"clip,omitempty"`
+}
+
+// MarketplaceClipDTO is the live state of a promo clip's video job.
+type MarketplaceClipDTO struct {
+	JobID                     string             `json:"jobId"`
+	Status                    string             `json:"status"`
+	Progress                  int                `json:"progress"`
+	EstimatedSecondsRemaining *int               `json:"estimatedSecondsRemaining"`
+	IsDraft                   bool               `json:"isDraft"`
+	Finalized                 bool               `json:"finalized"`
+	VideoURL                  string             `json:"videoUrl,omitempty"`
+	ThumbnailURL              string             `json:"thumbnailUrl,omitempty"`
+	ErrorMessage              string             `json:"errorMessage,omitempty"`
+	Style                     string             `json:"style"`
+	StyleLabel                string             `json:"styleLabel"`
+	Scene                     string             `json:"scene"`
+	Voiceover                 string             `json:"voiceover"`
+	AspectRatio               string             `json:"aspectRatio"`
+	DurationSeconds           int                `json:"durationSeconds"`
+	ImageCount                int                `json:"imageCount"`
+	Actor                     string             `json:"actor"`
+	Speaker                   string             `json:"speaker"`
+	ActorDescription          string             `json:"actorDescription"`
+	Voice                     *CharacterVoiceDTO `json:"voice"`
+}
+
+type MarketplacePromoStyleDTO struct {
+	Key         string `json:"key"`
+	Label       string `json:"label"`
+	Description string `json:"description"`
+}
+
+// MarketplacePromoOptionsDTO tells the promo clip form what the server offers.
+type MarketplacePromoOptionsDTO struct {
+	Available       bool                       `json:"available"`
+	ScriptAvailable bool                       `json:"scriptAvailable"`
+	MaxImages       int                        `json:"maxImages"`
+	MinSeconds      int                        `json:"minSeconds"`
+	MaxSeconds      int                        `json:"maxSeconds"`
+	AspectRatios    []string                   `json:"aspectRatios"`
+	VideoPoints     int                        `json:"videoPoints"`
+	DraftPoints     int                        `json:"draftPoints"`
+	VoiceAvailable  bool                       `json:"voiceAvailable"`
+	VoicePoints     int                        `json:"voicePoints"`
+	Styles          []MarketplacePromoStyleDTO `json:"styles"`
+}
+
+// MarketplacePromoScriptDTO is a drafted promo script; AI is false for the no-model template.
+// MarketplaceRuleHitDTO is one risky phrase found in promo copy.
+type MarketplaceRuleHitDTO struct {
+	RuleID     string `json:"ruleId"`
+	Level      string `json:"level"` // must | warn
+	Where      string `json:"where"` // voiceover | scene
+	Match      string `json:"match"`
+	Message    string `json:"message"`
+	Suggestion string `json:"suggestion"`
+}
+
+type MarketplacePromoCheckDTO struct {
+	Hits     []MarketplaceRuleHitDTO `json:"hits"`
+	Blocked  bool                    `json:"blocked"`
+	OwnVoice bool                    `json:"ownVoice"`
+	// VoiceGender is "male", "female" or "" for the chosen voice.
+	VoiceGender string `json:"voiceGender"`
+}
+
+type MarketplacePromoScriptDTO struct {
+	Speaker          string                  `json:"speaker"`
+	Hits             []MarketplaceRuleHitDTO `json:"hits"`
+	Scene            string                  `json:"scene"`
+	Voiceover        string                  `json:"voiceover"`
+	Actor            string                  `json:"actor"`
+	ActorDescription string                  `json:"actorDescription"`
+	AI               bool                    `json:"ai"`
 }
 
 type MarketplaceContentListDTO struct {

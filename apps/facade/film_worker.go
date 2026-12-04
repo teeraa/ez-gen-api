@@ -286,6 +286,17 @@ func (f *FilmFacade) videoFail(c context.Context, j *models.FilmJob, in *filmVid
 	}
 	return f.store.CompleteEpisode(c, j, "failed", refund, func(ep *models.FilmEpisode) error {
 		return filmUpdateShot(ep, in.ShotID, j.ID.String(), func(v *filmVideo) {
+			// A failed edit leaves the clip it was editing in place.
+			edit := "แก้ไขวิดีโอไม่สำเร็จ คลิปเดิมยังอยู่ กรุณาปรับคำสั่งแล้วลองใหม่"
+			if code == "PROVIDER_OUTPUT_REJECTED" || code == "PROVIDER_IMAGE_REJECTED" || code == "PROVIDER_TEXT_REJECTED" {
+				edit = "ผู้ให้บริการไม่อนุญาตผลการแก้ไขนี้ตามนโยบายเนื้อหา คลิปเดิมยังอยู่ กรุณาปรับคำสั่งแล้วลองใหม่"
+			}
+			if refund {
+				edit += " (คืนแต้มแล้ว)"
+			}
+			if filmEditRestore(v, edit) {
+				return
+			}
 			v.Status, v.Progress, v.FailureCode, v.FailureMessage, v.CanRetry = "failed", 0, &code, &message, true
 			if refund {
 				v.PointsRefunded = j.Cost
@@ -382,6 +393,27 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 		// Refining a draft: the provider inherits prompt, frames, ratio and duration and rejects resubmission.
 		task.Mode = "finalize"
 		request = modelark.CreateTaskRequest{Model: in.ProviderModel, Resolution: in.Resolution, ReturnLastFrame: true, Content: []modelark.ContentItem{{Type: modelark.ContentTypeDraftTask, DraftTaskID: in.DraftTaskID}}}
+	} else if in.EditKey != "" {
+		// Edit mode: the clip is video 1, the shot's element images follow, and the prompt is the edit.
+		task.Mode = "edit"
+		u, _, e := f.storage.SignedURL(c, in.EditKey, time.Hour)
+		if e != nil {
+			return f.videoFail(c, j, in, true, "REFERENCE_UNAVAILABLE", "เปิดคลิปเดิมของช็อตนี้ไม่ได้ กรุณาลองใหม่", e)
+		}
+		request.Content = []modelark.ContentItem{{Type: modelark.ContentTypeText, Text: in.ReferencePrompt}}
+		for _, ref := range in.Refs {
+			ru, _, e := f.storage.SignedURL(c, ref.Key, time.Hour)
+			if e != nil {
+				return f.videoFail(c, j, in, true, "REFERENCE_UNAVAILABLE", "เปิดภาพอ้างอิงของ "+ref.Label+" ไม่ได้ กรุณาลองใหม่", e)
+			}
+			request.Content = append(request.Content, modelark.ContentItem{Type: modelark.ContentTypeImageURL, URL: ru, Role: modelark.RoleReferenceImage})
+		}
+		request.Content = append(request.Content, modelark.ContentItem{Type: modelark.ContentTypeVideoURL, URL: u, Role: modelark.RoleReferenceVideo})
+		request.GenerateAudio, request.NoAudio = true, false
+		if strings.Contains(in.ProviderModel, "seedance-2-5") {
+			// Seedance 2.5 edits keep the clip's ratio and length and must say they are edits.
+			request.Ratio, request.DurationSeconds, request.OmniReferenceTaskType = "adaptive", -1, "edit"
+		}
 	} else if in.Transition == "continue" && !task.Fallback {
 		task.Mode = "continue"
 		if index < 1 || d.Shots[index-1].ID != in.PrevShotID {
@@ -499,6 +531,10 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 		return f.videoFail(c, j, in, false, "VIDEO_PROVIDER_ERROR", "", errors.New("empty task id"))
 	}
 	task.Submitting, task.TaskID, task.SubmittedAt = false, id, time.Now().UTC()
+	if task.Mode == "edit" {
+		// Edits that come back looking unchanged are checked against the provider task from here.
+		log.Printf("film: job=%s shot=%s edit submitted task=%s model=%s draft=%t refs=%d edit=%q", j.ID, in.ShotID, id, in.ProviderModel, in.Draft, len(in.Refs), in.Edit)
+	}
 	return f.wait(c, j, task, filmVideoPoll)
 }
 
@@ -569,7 +605,7 @@ func (f *FilmFacade) pollVideo(c context.Context, j *models.FilmJob, in *filmVid
 		undubbed := data
 		var spoken []filmDubbed
 		// Native speech (or a finalize of a native draft) keeps the provider's audio as the dialogue.
-		task.Native = in.Native && (task.AudioRef || in.DraftTaskID != "")
+		task.Native = in.Native && (task.AudioRef || in.DraftTaskID != "" || task.Mode == "edit")
 		if task.Native {
 			task.OwnedLines = nil
 		} else if len(task.OwnedLines) > 0 {
@@ -680,6 +716,8 @@ func (f *FilmFacade) storeVideo(c context.Context, j *models.FilmJob, in *filmVi
 			v.RawKey, v.VoiceHash, v.Lines, v.Mix, v.Silent = "", filmNoVoices, nil, filmMixVersion, false
 		}
 		v.Native = task.Native
+		// An edit has replaced its clip.
+		v.Edit, v.Prev, v.EditFailed = in.Edit, nil, ""
 		// Only the newest draft can be finalized; a full clip retires it.
 		if in.Draft && task.TaskID != "" {
 			if d.Drafts == nil {

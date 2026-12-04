@@ -49,6 +49,45 @@ type MarketplaceContentRequest struct {
 	RefID   *string `json:"refId"   validate:"omitempty,uuid"`
 }
 
+// MarketplacePromoScriptRequest asks for a drafted promo clip script.
+type MarketplacePromoScriptRequest struct {
+	Style           string `json:"style"           validate:"required,oneof=showcase ugc_review problem_solution unboxing lifestyle"`
+	DurationSeconds int    `json:"durationSeconds" validate:"omitempty,min=5,max=30"`
+}
+
+// MarketplacePromoClipRequest makes a promo clip from product photos (imageIds) and photos attached
+// for this clip only (uploadIds); 1 to 6 in total.
+type MarketplacePromoClipRequest struct {
+	Title            string                 `json:"title"           validate:"max=120"`
+	Style            string                 `json:"style"           validate:"required,oneof=showcase ugc_review problem_solution unboxing lifestyle"`
+	Scene            string                 `json:"scene"           validate:"required,max=2000"`
+	Voiceover        string                 `json:"voiceover"       validate:"max=300"`
+	Actor            string                 `json:"actor"            validate:"omitempty,oneof=human animal"`
+	ActorDescription string                 `json:"actorDescription" validate:"max=200"`
+	Speaker          string                 `json:"speaker"          validate:"omitempty,oneof=narrator actor"`
+	Voice            *CharacterVoiceRequest `json:"voice,omitempty"`
+	ImageIDs         []string               `json:"imageIds"        validate:"max=6,unique,dive,uuid"`
+	UploadIDs        []string               `json:"uploadIds"       validate:"max=6,unique,dive,uuid"`
+	AspectRatio      string                 `json:"aspectRatio"     validate:"omitempty,oneof=9:16 1:1 16:9"`
+	DurationSeconds  int                    `json:"durationSeconds" validate:"omitempty,min=5,max=30"`
+	Draft            bool                   `json:"draft"`
+	IdempotencyKey   string                 `json:"idempotencyKey"  validate:"required,uuid"`
+}
+
+// MarketplacePromoCheckRequest runs the risky-claim rules on draft promo copy.
+type MarketplacePromoCheckRequest struct {
+	Scene            string                 `json:"scene"     validate:"max=2000"`
+	Voiceover        string                 `json:"voiceover" validate:"max=300"`
+	Speaker          string                 `json:"speaker"          validate:"omitempty,oneof=narrator actor"`
+	Actor            string                 `json:"actor"            validate:"omitempty,oneof=human animal"`
+	ActorDescription string                 `json:"actorDescription" validate:"max=200"`
+	Voice            *CharacterVoiceRequest `json:"voice,omitempty"`
+}
+
+type MarketplaceFinalizeClipRequest struct {
+	IdempotencyKey string `json:"idempotencyKey" validate:"required,uuid"`
+}
+
 type MarketplacePublishRequest struct {
 	ContentID *string `json:"contentId" validate:"omitempty,uuid"`
 	Platform  string  `json:"platform"  validate:"required,oneof=tiktok_shop shopee lazada"`

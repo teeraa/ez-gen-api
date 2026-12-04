@@ -25,3 +25,9 @@ type CreatePipelineRequest struct {
 type FinalizePipelineRequest struct {
 	IdempotencyKey string `json:"idempotencyKey" validate:"required,uuid4"`
 }
+
+// EditPipelineRequest edits a finished pipeline video (edit mode); the result replaces the video.
+type EditPipelineRequest struct {
+	Instruction    string `json:"instruction" validate:"required,min=1,max=1000"`
+	IdempotencyKey string `json:"idempotencyKey" validate:"required,uuid4"`
+}

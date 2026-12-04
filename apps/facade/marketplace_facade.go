@@ -60,6 +60,12 @@ type marketplaceStorage interface {
 type MarketplaceOptions struct {
 	Analyzer      MarketplaceAnalyzer
 	AnalysisModel string
+	// Jobs makes promo clips from product photos; nil when video generation is not configured.
+	Jobs MarketplaceJobs
+	// Voice speaks promo voice-overs with Voice-menu voices; zero when seed-audio is not set up.
+	Voice MarketplaceVoiceOptions
+	// Media stores fitted copies of promo photos the video model would refuse (too small, too wide).
+	Media MarketplaceMedia
 }
 
 type MarketplaceShopInput struct {
@@ -597,7 +603,7 @@ func (f *MarketplaceFacade) ListContents(ctx context.Context, productID, userID 
 	}
 	out := make([]dto.MarketplaceContentDTO, 0, len(rows))
 	for _, c := range rows {
-		out = append(out, marketplaceContentDTO(c))
+		out = append(out, *f.contentView(ctx, c, userID))
 	}
 	return out, nil
 }

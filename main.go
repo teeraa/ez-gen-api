@@ -119,6 +119,8 @@ func main() {
 			ChatMessage:    cfg.AIChatMessagePoints,
 			Video:          cfg.AIVideoPoints,
 			VideoDraft:     cfg.AIVideoDraftPoints,
+			VideoEdit:      cfg.AIVideoEditPoints,
+			VideoEditDraft: cfg.AIVideoEditDraftPoints,
 			Image:          cfg.AIImagePoints,
 			StoryAnalysis:  cfg.AIStoryAnalysisPoints,
 			EditorAnalysis: cfg.AIEditorAnalysisPoints,
@@ -272,6 +274,13 @@ func main() {
 	if directorStoryReady {
 		marketplaceOptions = facade.MarketplaceOptions{Analyzer: directorAnalyzer, AnalysisModel: directorAnalysisModel}
 	}
+	if cfg.ArkAPIKey != "" {
+		// Promo clips are ordinary video jobs made from the product's own photos.
+		marketplaceOptions.Jobs = jobFacade
+	}
+	// Promo voice-overs are spoken like สร้างวิดีโอ dialogue: a Voice-menu voice (seed-audio) sample.
+	marketplaceOptions.Voice = facade.MarketplaceVoiceOptions{Voices: voiceFacade, Storage: storageClient}
+	marketplaceOptions.Media = storageClient
 	handler.NewMarketplaceHandler(facade.NewMarketplaceFacade(repositories.NewMarketplaceRepository(database), uploadRepo, storageClient, marketplaceOptions), 6).RegisterRoutes(apiV1)
 
 	// Dashboard and cross-menu work library (/api/v1/overview): read-only counts and finished work.

@@ -357,6 +357,13 @@ func activeFilmedLook(in Inputs) FilmedLook {
 	return ""
 }
 
+// SubjectProduct marks a Marketplace promo clip: the reference images are photos of the product
+// being sold, so it must appear unchanged (no redesign) rather than as a character.
+const SubjectProduct = "product"
+
+// productControl keeps an advertised product true to its photos across the whole clip.
+const productControl = "This is a product advertisement. The advertised product appears exactly as in its reference photos in every shot, sharp, well lit and clearly recognisable, with stable shape, size, colours and legible branding; exactly one unit (one pair for footwear) in one colour, no lineup of variants; rigid parts never bend, stretch, melt or morph; never duplicate or replace it, never add claims, prices or extra text onto it, and never copy shop logos or watermarks from the photos. Real-world physics, natural hands and props, commercial-grade lighting, smooth deliberate camera motion"
+
 // subjectNonHuman reports whether the pipeline subject is an animal or creature.
 func subjectNonHuman(subject string) bool { return subject == "animal" || subject == "creature" }
 
@@ -373,6 +380,7 @@ func referenceControls(assets []AssetRef, pipelineRenderingVersion, subject stri
 		look = looks[0]
 	}
 	nonHuman := subjectNonHuman(subject)
+	product := subject == SubjectProduct
 	// Only the realistic pipeline treatments ask for photographic footage; the others keep the
 	// selected stylized art direction, so an animal stays a stylized animal, not a real one.
 	realistic := pipelineRenderingVersion == PipelineFilmedHumanVideoVersion || pipelineRenderingVersion == PipelineCinematicVideoVersion
@@ -394,7 +402,9 @@ func referenceControls(assets []AssetRef, pipelineRenderingVersion, subject stri
 			controls = append(controls, fmt.Sprintf("Image %d: preserve the complete supplied ending frame, including its composition and background, as the video end", imageIndex))
 		case modelark.RoleReferenceImage:
 			hasImageSubject = true
-			if nonHuman && realistic {
+			if product {
+				controls = append(controls, fmt.Sprintf("Image %d: photo of the real product being advertised. Show exactly this product: same shape, proportions, colours, materials, packaging, label, logo and printed text; do not redesign, recolour, restyle or invent text on it. Its background is not the scene", imageIndex))
+			} else if nonHuman && realistic {
 				controls = append(controls, fmt.Sprintf("Image %d: appearance reference for the %s's species, markings, colours and build only. Keep it the same real, photographic %s with true-to-life %s anatomy and its natural species-correct stance (a four-legged animal stays on all four legs); do not turn it into a person, a human, an upright humanoid, or a cartoon, CG or 3D character.", imageIndex, noun, noun, noun))
 			} else if nonHuman {
 				controls = append(controls, fmt.Sprintf("Image %d: appearance reference for the %s only. Keep it the same %s with its own %s anatomy in the selected art style; never replace it with a human or a person in a costume.", imageIndex, noun, noun, noun))
@@ -415,6 +425,9 @@ func referenceControls(assets []AssetRef, pipelineRenderingVersion, subject stri
 	}
 	if hasImageSubject && sceneLook {
 		return controls
+	}
+	if hasImageSubject && product {
+		return append(controls, productControl)
 	}
 	if hasImageSubject && nonHuman {
 		if realistic {

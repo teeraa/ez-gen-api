@@ -49,6 +49,11 @@ func (h *MarketplaceHandler) RegisterRoutes(r fiber.Router) {
 	g.Post("/products/:id/suggestions", ai, h.SuggestForProduct)
 	g.Get("/products/:id/contents", h.ListContents)
 	g.Post("/products/:id/contents", h.CreateContent)
+	g.Get("/promo-options", h.PromoOptions)
+	g.Post("/products/:id/promo-script", ai, h.PromoScript)
+	g.Post("/products/:id/promo-clips", h.CreatePromoClip)
+	g.Post("/products/:id/promo-check", h.PromoCheck)
+	g.Post("/contents/:id/finalize", h.FinalizePromoClip)
 	g.Get("/products/:id/publishes", h.ListPublishes)
 	g.Post("/products/:id/publishes", h.CreatePublish)
 	g.Get("/products/:id/sales", h.GetSales)
@@ -63,6 +68,10 @@ func marketplaceError(c *fiber.Ctx, err error) error {
 	if r, ok := insufficientPoints(c, err); ok {
 		return r
 	}
+	var rule *facade.MarketplaceRuleError
+	if errors.As(err, &rule) {
+		return utils.Error(c, fiber.StatusUnprocessableEntity, "RULE_MUST", "บทมีคำที่เสี่ยงผิดกฎโฆษณา กรุณาแก้ตามที่ระบบแนะนำก่อนสร้างคลิป", rule.Hits)
+	}
 	switch {
 	case errors.Is(err, facade.ErrMarketplaceLimit):
 		return utils.Error(c, fiber.StatusConflict, "MARKETPLACE_LIMIT_REACHED", "จำนวนรายการครบขีดจำกัดแล้ว กรุณาลบรายการที่ไม่ใช้ก่อน", nil)
@@ -70,6 +79,26 @@ func marketplaceError(c *fiber.Ctx, err error) error {
 		return utils.Error(c, fiber.StatusServiceUnavailable, "AI_NOT_CONFIGURED", "ระบบยังไม่ได้ตั้งค่าโมเดลสำหรับคำแนะนำ AI กรุณาติดต่อผู้ดูแลระบบ", nil)
 	case errors.Is(err, facade.ErrMarketplaceAIFailed):
 		return utils.Error(c, fiber.StatusBadGateway, "AI_FAILED", "AI สร้างคำแนะนำไม่สำเร็จ กรุณาลองใหม่อีกครั้ง", nil)
+	case errors.Is(err, facade.ErrMarketplacePromoUnavailable):
+		return utils.Error(c, fiber.StatusServiceUnavailable, "VIDEO_UNAVAILABLE", "ระบบสร้างวิดีโอยังไม่พร้อมใช้งาน กรุณาติดต่อผู้ดูแลระบบ", nil)
+	case errors.Is(err, facade.ErrRateLimit):
+		return utils.Error(c, fiber.StatusTooManyRequests, "RATE_LIMITED", "มีวิดีโอที่กำลังสร้างอยู่มากเกินไป กรุณารอให้งานก่อนหน้าเสร็จก่อน", nil)
+	case errors.Is(err, facade.ErrModelInvalid):
+		return utils.Error(c, fiber.StatusUnprocessableEntity, "MODEL_NOT_SUPPORTED", "โมเดลวิดีโอไม่รองรับสัดส่วนหรือความยาวที่เลือก กรุณาปรับแล้วลองใหม่", nil)
+	case errors.Is(err, facade.ErrDraftExpired):
+		return utils.Error(c, fiber.StatusConflict, "DRAFT_EXPIRED", "ร่างคลิปนี้หมดอายุแล้ว กรุณาสร้างคลิปใหม่", nil)
+	case errors.Is(err, facade.ErrConflict):
+		return utils.Error(c, fiber.StatusConflict, "CONFLICT", "คลิปนี้ยังทำเป็นวิดีโอจริงไม่ได้ (ต้องเป็นร่างที่สร้างเสร็จแล้ว)", nil)
+	case errors.Is(err, facade.ErrInvalidFileType):
+		return utils.Error(c, fiber.StatusBadRequest, "INVALID_FILE_TYPE", "ไฟล์ที่แนบต้องเป็นรูปภาพ", nil)
+	case errors.Is(err, facade.ErrMarketplaceVoiceRequired):
+		return utils.Error(c, fiber.StatusUnprocessableEntity, "VOICE_REQUIRED", "เลือกเสียงพากย์ก่อนใส่บทพากย์ หรือเว้นบทพากย์ว่างไว้ถ้าต้องการแค่เพลง", nil)
+	case errors.Is(err, facade.ErrVoiceRejected):
+		return utils.Error(c, fiber.StatusUnprocessableEntity, "VOICE_REJECTED", "ระบบเสียงไม่รับบทพากย์หรือเสียงนี้ กรุณาปรับบทพากย์หรือเปลี่ยนเสียง", nil)
+	case errors.Is(err, facade.ErrVoiceUnavailable), errors.Is(err, facade.ErrVoiceNotGranted):
+		return utils.Error(c, fiber.StatusServiceUnavailable, "VOICE_UNAVAILABLE", "ระบบเสียงพากย์ยังไม่พร้อมใช้งาน กรุณาลองใหม่ภายหลัง", nil)
+	case errors.Is(err, facade.ErrVoiceFailed):
+		return utils.Error(c, fiber.StatusBadGateway, "VOICE_FAILED", "สร้างเสียงพากย์ไม่สำเร็จ กรุณาลองใหม่ (คืนพอยต์เสียงแล้ว)", nil)
 	}
 	return mapFacadeError(c, err)
 }
@@ -258,6 +287,62 @@ func (h *MarketplaceHandler) CreateContent(c *fiber.Ctx) error {
 		return marketplaceError(c, err)
 	}
 	return utils.Success(c, fiber.StatusCreated, dto)
+}
+
+func (h *MarketplaceHandler) PromoOptions(c *fiber.Ctx) error {
+	return utils.Success(c, fiber.StatusOK, h.facade.PromoOptions())
+}
+
+func (h *MarketplaceHandler) PromoScript(c *fiber.Ctx) error {
+	var req requests.MarketplacePromoScriptRequest
+	if ok, sent := marketplaceBody(c, &req); !ok {
+		return sent
+	}
+	out, err := h.facade.PromoScript(c.Context(), c.Params("id"), userIDOf(c), facade.MarketplacePromoScriptInput{Style: req.Style, DurationSeconds: req.DurationSeconds})
+	if err != nil {
+		return marketplaceError(c, err)
+	}
+	return utils.Success(c, fiber.StatusOK, out)
+}
+
+func (h *MarketplaceHandler) PromoCheck(c *fiber.Ctx) error {
+	var req requests.MarketplacePromoCheckRequest
+	if ok, sent := marketplaceBody(c, &req); !ok {
+		return sent
+	}
+	out, err := h.facade.PromoCheck(c.Context(), c.Params("id"), userIDOf(c), facade.MarketplacePromoCheckInput{Scene: req.Scene, Voiceover: req.Voiceover, Speaker: req.Speaker, Actor: req.Actor, ActorDescription: req.ActorDescription, Voice: req.Voice})
+	if err != nil {
+		return marketplaceError(c, err)
+	}
+	return utils.Success(c, fiber.StatusOK, out)
+}
+
+func (h *MarketplaceHandler) CreatePromoClip(c *fiber.Ctx) error {
+	var req requests.MarketplacePromoClipRequest
+	if ok, sent := marketplaceBody(c, &req); !ok {
+		return sent
+	}
+	out, err := h.facade.CreatePromoClip(c.Context(), c.Params("id"), userIDOf(c), facade.MarketplacePromoClipInput{
+		Title: req.Title, Style: req.Style, Scene: req.Scene, Voiceover: req.Voiceover, Actor: req.Actor, ActorDescription: req.ActorDescription, Speaker: req.Speaker, Voice: req.Voice,
+		ImageIDs: req.ImageIDs, UploadIDs: req.UploadIDs,
+		AspectRatio: req.AspectRatio, DurationSeconds: req.DurationSeconds, Draft: req.Draft, IdempotencyKey: req.IdempotencyKey,
+	})
+	if err != nil {
+		return marketplaceError(c, err)
+	}
+	return utils.Success(c, fiber.StatusCreated, out)
+}
+
+func (h *MarketplaceHandler) FinalizePromoClip(c *fiber.Ctx) error {
+	var req requests.MarketplaceFinalizeClipRequest
+	if ok, sent := marketplaceBody(c, &req); !ok {
+		return sent
+	}
+	out, err := h.facade.FinalizePromoClip(c.Context(), c.Params("id"), userIDOf(c), req.IdempotencyKey)
+	if err != nil {
+		return marketplaceError(c, err)
+	}
+	return utils.Success(c, fiber.StatusOK, out)
 }
 
 func (h *MarketplaceHandler) DeleteContent(c *fiber.Ctx) error {

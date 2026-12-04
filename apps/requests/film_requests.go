@@ -74,6 +74,9 @@ type FilmVideoRequest struct {
 	// Speech "native" (experimental): the provider speaks the Thai lines itself with each speaker's
 	// voice as a timbre sample, so lips match; "" or "dub" overlays the generated lines (default).
 	Speech string `json:"speech,omitempty"`
+	// Edit (edit mode) edits the shot's current clip with this instruction (Seedance 2.x video edit);
+	// the edited clip replaces it, and a failed edit leaves the clip as it was.
+	Edit string `json:"edit,omitempty"`
 }
 
 // FilmPlanRequest asks the chat assistant to plan the whole episode, or to rewrite one shot when ShotID is set.

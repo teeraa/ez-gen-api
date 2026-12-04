@@ -72,6 +72,13 @@ type FilmShotVideo struct {
 	// where the line was placed when generated). The studio plays them together and can move lines.
 	RawURL *string       `json:"rawUrl"`
 	Lines  []FilmDubLine `json:"lines"`
+	// Edit mode: Edit is the instruction of the latest edit (mode "edit"), EditFailed why the last
+	// edit failed (the clip shown is the one it would have replaced), CanEdit whether the clip can be
+	// edited now and EditPoints what one edit costs.
+	Edit       string  `json:"edit,omitempty"`
+	EditFailed *string `json:"editFailed,omitempty"`
+	CanEdit    bool    `json:"canEdit"`
+	EditPoints int     `json:"editPoints,omitempty"`
 	FilmFailure
 }
 

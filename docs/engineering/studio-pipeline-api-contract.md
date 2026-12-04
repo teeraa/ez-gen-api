@@ -206,3 +206,34 @@ subjects take the non-human reference image and video controls. The DTO adds `su
 and `subjectChosen`. The Thai detector no longer lets short person words (`คน`, `สาว`, `หนุ่ม`,
 `เด็ก`, `ชาย`, `หญิง`) near the start override an earlier animal word ("แมวสาว" stays a cat); clear
 person words, or `เป็น` + a short one ("นกเป็นคนขี้อาย"), still do.
+
+## Edit mode (2026-12-03, migration 051)
+
+`POST /studio-pipelines/{id}/edit` with `{instruction (1–1000 chars), idempotencyKey (uuid4)}` edits a
+finished video with Seedance 2.x video edit and **replaces the video in place**. 202 returns the
+pipeline (stage `edit`). The same key with the same instruction is a replay; with another
+instruction it is 409 `IDEMPOTENCY_CONFLICT`. 400 `VALIDATION_ERROR` field `instruction`
+(`required`, `too_long`, `invalid`, `unavailable` — not succeeded, still running, no video or
+character, a non-Seedance-2 model, or the active-pipeline limit).
+
+Worker stages `edit` → `save_edit` → `done`:
+
+1. `edit` submits a video job: text = edit prompt (the instruction quoted, "apply only this
+   change", keep characters, setting, camera, timing, style, dialogue/voice/sound; non-human
+   subjects stay the real animal), image 1 = the pipeline's character asset, video 1
+   (`reference_video`) = the current video job's own output (trusted model output for input
+   moderation), `generate_audio=true`, same model, ratio, duration, draft flag and quality.
+   Charged `AI_VIDEO_EDIT_POINTS` (default 25) or `AI_VIDEO_EDIT_DRAFT_POINTS` (default 10) —
+   BytePlus bills input + output seconds at its with-video token rate (~1.2× a new clip of the
+   same length); failed jobs are refunded as usual.
+2. `save_edit` points the same Library asset (`video_asset_id`) at the edited file (`job_id`,
+   `storage_key`, `media_type`, `version+1`) and makes the edit job the pipeline's `video_job_id`,
+   so a draft can still be finalized from its edited version (a final of an edited draft does
+   not mix an old dub track over it).
+
+A failed edit never touches the video: the pipeline stays `succeeded` and only `edit.status` is
+`failed` with a Thai `message`. `studio_pipelines.edit` keeps the current request and a history of
+applied edits with the job and file each replaced (old files are kept in storage).
+
+DTO adds `edit` (`{status, instruction, message?, count}` or null), `canEdit`,
+`editUnavailableReason` (finished videos only) and `editPoints`.

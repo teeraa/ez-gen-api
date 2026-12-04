@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -189,6 +190,11 @@ type filmVideo struct {
 	Mix int `json:"mix,omitempty"`
 	// Native: the clip's dialogue was spoken by the video model itself (lips and voice from one model).
 	Native bool `json:"native,omitempty"`
+	// Edit is the instruction of the latest edit (mode "edit"); Prev is the clip an edit in progress
+	// replaces, put back if the edit fails, with EditFailed saying why.
+	Edit       string     `json:"edit,omitempty"`
+	Prev       *filmVideo `json:"prev,omitempty"`
+	EditFailed string     `json:"editFailed,omitempty"`
 }
 
 // filmCut is one shot inside a multi-shot clip (English camera and one clear action).
@@ -867,8 +873,14 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 			video.CanFinalize = finalizable && filmDraftDubbable(draft, sh, byID)
 			video.CanFinalize = video.CanFinalize && f.options.DraftPoints > 0
 			video.FailureCode, video.FailureMessage, video.CanRetry = v.FailureCode, v.FailureMessage, v.CanRetry
-			if v.ClipKey != "" && f.storage != nil {
-				u, t, e := f.storage.SignedURL(c, v.ClipKey, time.Hour)
+			f.presentEdit(video, v)
+			clip := v.ClipKey
+			if clip == "" && v.Prev != nil {
+				// An edit in progress keeps showing the clip it replaces.
+				clip = v.Prev.ClipKey
+			}
+			if clip != "" && f.storage != nil {
+				u, t, e := f.storage.SignedURL(c, clip, time.Hour)
 				if e != nil {
 					return out, e
 				}
@@ -897,6 +909,11 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 	return out, nil
 }
 
+// filmShotInvalid names the shot and what is wrong, so the user can find it without guessing.
+func filmShotInvalid(scene, shot int, field, msg string) error {
+	return &StoryFlowValidationError{Field: field, Message: filmPosLabel(scene, shot) + ": " + msg}
+}
+
 func filmNonNil(v []string) []string {
 	if v == nil {
 		return []string{}
@@ -908,7 +925,7 @@ func filmNonNil(v []string) []string {
 // shots that keep their id. Shots with a running video may not change or disappear.
 func filmValidateShots(in []req.FilmShotRequest, current []filmShot, elements map[string]*models.FilmElement, style string) ([]filmShot, error) {
 	if len(in) > filmMaxShots {
-		return nil, directorInvalid("shots")
+		return nil, &StoryFlowValidationError{Field: "shots", Message: fmt.Sprintf("หนึ่งตอนมีได้ไม่เกิน %d ช็อต", filmMaxShots)}
 	}
 	old := map[string]*filmShot{}
 	for i := range current {
@@ -916,23 +933,29 @@ func filmValidateShots(in []req.FilmShotRequest, current []filmShot, elements ma
 	}
 	kind := func(id, want string) bool { el, ok := elements[id]; return ok && el.Kind == want }
 	seen, out, total := map[string]bool{}, make([]filmShot, 0, len(in)), 0
+	scene, inScene := 0, 0
 	for i, r := range in {
+		if i == 0 || r.Transition == "" || r.Transition == "cut" {
+			scene, inScene = scene+1, 0
+		}
+		inScene++
+		bad := func(field, msg string) error { return filmShotInvalid(scene, inScene, field, msg) }
 		sh := filmShot{ID: r.ID, Seconds: r.Seconds, Transition: r.Transition, CharacterIDs: filmNonNil(r.CharacterIDs), LocationID: strings.TrimSpace(r.LocationID), PropIDs: filmNonNil(r.PropIDs), Action: strings.TrimSpace(r.Action), Camera: strings.TrimSpace(r.Camera), Audio: strings.TrimSpace(r.Audio), Blocking: strings.TrimSpace(r.Blocking), Dialogue: []filmLine{}}
 		if sh.ID == "" {
 			sh.ID = uuid.NewString()
 		} else if old[sh.ID] == nil || seen[sh.ID] {
-			return nil, directorInvalid("shots.id")
+			return nil, bad("shots.id", "ช็อตนี้ไม่ตรงกับข้อมูลล่าสุด กรุณาโหลดหน้าใหม่")
 		}
 		seen[sh.ID] = true
 		if sh.Seconds < filmMinSeconds || sh.Seconds > filmMaxSeconds {
-			return nil, directorInvalid("shots.seconds")
+			return nil, bad("shots.seconds", fmt.Sprintf("ความยาวต้องอยู่ระหว่าง %d–%d วินาที", filmMinSeconds, filmMaxSeconds))
 		}
 		var ok bool
 		if sh.TrimIn, sh.TrimOut, ok = filmTrim(r.TrimIn, r.TrimOut, sh.Seconds); !ok {
-			return nil, directorInvalid("shots.trim")
+			return nil, bad("shots.trim", "ช่วงตัดหัว/ท้ายคลิปยาวเกินความยาวช็อต")
 		}
 		if sh.LineAt, ok = filmLineAt(r.LineAt, sh.Seconds); !ok {
-			return nil, directorInvalid("shots.lineAt")
+			return nil, bad("shots.lineAt", "ตำแหน่งบทพูดบนไทม์ไลน์เกินความยาวช็อต")
 		}
 		total += sh.Seconds
 		if sh.Transition == "" {
@@ -943,46 +966,63 @@ func filmValidateShots(in []req.FilmShotRequest, current []filmShot, elements ma
 			sh.Transition = "cut"
 		}
 		if (sh.Transition != "cut" && sh.Transition != "angle" && sh.Transition != "continue") || (i == 0 && sh.Transition == "continue") {
-			return nil, directorInvalid("shots.transition")
+			return nil, bad("shots.transition", "การต่อช็อตไม่ถูกต้อง (ช็อตแรกต่อเนื่องจากช็อตก่อนหน้าไม่ได้)")
 		}
 		if len(sh.CharacterIDs) > filmMaxCharacters || len(sh.PropIDs) > filmMaxProps {
-			return nil, directorInvalid("shots.references")
+			return nil, bad("shots.references", fmt.Sprintf("ใส่ตัวละครได้ไม่เกิน %d ตัว และพร็อพไม่เกิน %d ชิ้น", filmMaxCharacters, filmMaxProps))
 		}
 		dup := map[string]bool{}
 		for _, id := range sh.CharacterIDs {
 			if !kind(id, "character") || dup[id] {
-				return nil, directorInvalid("shots.characterIds")
+				return nil, bad("shots.characterIds", "มีตัวละครที่ถูกลบไปแล้วหรือเลือกซ้ำ")
 			}
 			dup[id] = true
 		}
 		for _, id := range sh.PropIDs {
 			if !kind(id, "prop") || dup[id] {
-				return nil, directorInvalid("shots.propIds")
+				return nil, bad("shots.propIds", "มีพร็อพที่ถูกลบไปแล้วหรือเลือกซ้ำ")
 			}
 			dup[id] = true
 		}
 		if sh.LocationID != "" && !kind(sh.LocationID, "location") {
-			return nil, directorInvalid("shots.locationId")
+			return nil, bad("shots.locationId", "สถานที่ที่เลือกถูกลบไปแล้ว")
+		}
+		if sh.Action == "" {
+			return nil, bad("shots.action", "ยังไม่ได้ใส่สิ่งที่เกิดขึ้นในช็อต")
 		}
 		if !filmBound(sh.Action, 1, filmActionMax) {
-			return nil, directorInvalid("shots.action")
+			return nil, bad("shots.action", fmt.Sprintf("สิ่งที่เกิดขึ้นยาวเกิน %d ตัวอักษร", filmActionMax))
 		}
-		if !filmBound(sh.Camera, 0, filmCameraMax) || !filmBound(sh.Audio, 0, filmAudioMax) || !filmBound(sh.Blocking, 0, filmBlockingMax) {
-			return nil, directorInvalid("shots.camera")
+		if !filmBound(sh.Camera, 0, filmCameraMax) {
+			return nil, bad("shots.camera", fmt.Sprintf("มุมกล้องยาวเกิน %d ตัวอักษร", filmCameraMax))
+		}
+		if !filmBound(sh.Audio, 0, filmAudioMax) {
+			return nil, bad("shots.camera", fmt.Sprintf("เสียงประกอบยาวเกิน %d ตัวอักษร", filmAudioMax))
+		}
+		if !filmBound(sh.Blocking, 0, filmBlockingMax) {
+			return nil, bad("shots.camera", fmt.Sprintf("ตำแหน่งตัวละครยาวเกิน %d ตัวอักษร", filmBlockingMax))
 		}
 		if sh.Cuts, ok = filmCutsFrom(r.Cuts); !ok {
-			return nil, directorInvalid("shots.cuts")
+			return nil, bad("shots.cuts", "ช็อตย่อยในคลิปไม่ถูกต้อง (2–8 ช็อตย่อย และทุกช็อตย่อยต้องมีสิ่งที่เกิดขึ้น)")
 		}
 		if len(r.Dialogue) > filmMaxLines {
-			return nil, directorInvalid("shots.dialogue")
+			return nil, bad("shots.dialogue", fmt.Sprintf("บทพูดได้ไม่เกิน %d บรรทัด", filmMaxLines))
 		}
-		for _, l := range r.Dialogue {
+		for k, l := range r.Dialogue {
+			lineNo := fmt.Sprintf("บทพูดบรรทัดที่ %d", k+1)
 			line := filmLine{SpeakerID: l.SpeakerID, Line: strings.TrimSpace(l.Line), Delivery: strings.TrimSpace(l.Delivery), Emotion: strings.TrimSpace(l.Emotion)}
 			if _, ok := voiceEmotionPrompt(line.Emotion); line.Emotion != "" && !ok {
-				return nil, directorInvalid("shots.dialogue.emotion")
+				return nil, bad("shots.dialogue.emotion", lineNo+": อารมณ์ที่เลือกไม่รองรับ")
 			}
-			if !dup[line.SpeakerID] || !kind(line.SpeakerID, "character") || !filmBound(line.Line, 1, filmLineMax) || !filmBound(line.Delivery, 0, filmDeliveryMax) {
-				return nil, directorInvalid("shots.dialogue")
+			switch {
+			case !dup[line.SpeakerID] || !kind(line.SpeakerID, "character"):
+				return nil, bad("shots.dialogue", lineNo+": ผู้พูดไม่ได้อยู่ในตัวละครของช็อตนี้")
+			case line.Line == "":
+				return nil, bad("shots.dialogue", lineNo+": ยังไม่ได้ใส่ข้อความ")
+			case !filmBound(line.Line, 1, filmLineMax):
+				return nil, bad("shots.dialogue", fmt.Sprintf("%s: ข้อความยาวเกิน %d ตัวอักษร", lineNo, filmLineMax))
+			case !filmBound(line.Delivery, 0, filmDeliveryMax):
+				return nil, bad("shots.dialogue", fmt.Sprintf("%s: น้ำเสียงยาวเกิน %d ตัวอักษร", lineNo, filmDeliveryMax))
 			}
 			sh.Dialogue = append(sh.Dialogue, line)
 		}
@@ -995,7 +1035,7 @@ func filmValidateShots(in []req.FilmShotRequest, current []filmShot, elements ma
 		out = append(out, sh)
 	}
 	if total > filmTotalMax {
-		return nil, directorInvalid("shots.seconds")
+		return nil, &StoryFlowValidationError{Field: "shots.seconds", Message: fmt.Sprintf("ความยาวรวมทั้งตอนเกิน %d วินาที", filmTotalMax)}
 	}
 	for id, prev := range old {
 		if !seen[id] && filmActive(prev.Video) {
@@ -1080,6 +1120,9 @@ type filmVideoJob struct {
 	// Native (experimental): the provider speaks the lines itself, with each speaker's generated
 	// line as a voice-timbre sample, and its own audio is kept (no dub over it).
 	Native bool `json:"native,omitempty"`
+	// Edit and EditKey (edit mode): the instruction and the clip edited (reference video 1).
+	Edit    string `json:"edit,omitempty"`
+	EditKey string `json:"editKey,omitempty"`
 }
 
 func filmVideoCost(points, seconds int) int {
@@ -1106,6 +1149,9 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 	}
 	if in.Speech != "" && in.Speech != "dub" && in.Speech != "native" {
 		return dto.FilmEpisode{}, directorInvalid("speech")
+	}
+	if strings.TrimSpace(in.Edit) != "" {
+		return f.requestEdit(c, projectID, shotID, user, in)
 	}
 	if in.Draft && in.Finalize {
 		return dto.FilmEpisode{}, directorInvalid("draft")

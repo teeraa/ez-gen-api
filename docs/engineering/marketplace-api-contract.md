@@ -24,6 +24,11 @@ entered or imported by the user. Money is sent as a number in baht and stored in
 | POST | `/products/:id/suggestions` | | Suggestion (AI, rate limited) |
 | GET / POST | `/products/:id/contents` | ContentBody | `{ items: Content[] }` / Content (201) |
 | DELETE | `/contents/:id` | | 204 |
+| GET | `/promo-options` | | PromoOptions (styles, limits, point prices, `available`) |
+| POST | `/products/:id/promo-script` | `{ style, durationSeconds? }` | `{ scene, voiceover, ai }` (AI, rate limited) |
+| POST | `/products/:id/promo-check` | `{ scene, voiceover, voice? }` | `{ hits[], blocked, ownVoice }` (free, no AI) |
+| POST | `/products/:id/promo-clips` | PromoClipBody | Content with `clip` (201) |
+| POST | `/contents/:id/finalize` | `{ idempotencyKey }` | Content with `clip` (draft clip re-rendered at 1080p) |
 | GET / POST | `/products/:id/publishes` | PublishBody | `{ items: Publish[] }` / Publish (201) |
 | DELETE | `/publishes/:id` | | 204 |
 | GET | `/products/:id/sales` | `days` (7-365, default 30) | `{ days, from, to, total, byPlatform[], rows[] }` |
@@ -40,7 +45,36 @@ Notes:
   kept without a new lookup. Image URLs in responses are signed for one hour.
 - Links (`website`, `*Url`, `postUrl`) must be http(s); a value without a scheme gets `https://`.
 - Dates (`postedOn`, sale `date`) are `YYYY-MM-DD` calendar days in Thai time, not later than tomorrow.
-- Content `refType` is `director_series` or `film_series` with `refId`, or both omitted.
+- Content `refType` is `director_series` or `film_series` with `refId`, or both omitted. Promo clips use
+  `video_job` (set by the server only); their `clip` carries the job's live status, progress and video URL.
+- Promo clips: 1-6 photos in reference order (`imageIds` from the product, then `uploadIds` attached for
+  this clip only), sent to Seedance 2.5 (`violet-realism`) as reference images with the product treatment
+  (no synthetic image step). Styles `showcase|ugc_review|problem_solution|unboxing|lifestyle`; ratio
+  `9:16|1:1|16:9`; 5-30 s; `scene` ≤ 2000, `voiceover` ≤ 300 (spoken by an off-screen Thai narrator).
+  `draft: true` renders 480p and costs the draft price; finalize refines it at 1080p. Both are
+  idempotent on `idempotencyKey`. Codes: `VIDEO_UNAVAILABLE` (503), `RATE_LIMITED` (429, too many active
+  videos), `INSUFFICIENT_POINTS`, `DRAFT_EXPIRED` (409), `CONFLICT` (409, not a finished draft).
+  A promo script costs one AI suggestion; without a text model it returns a template (`ai: false`, free).
+- Promo voice-over is spoken the way สร้างวิดีโอ speaks dialogue: `voice` (a Voice-menu voice, required
+  whenever `voiceover` is set: `422 VOICE_REQUIRED`) speaks it once with seed-audio (one voice charge,
+  refunded on failure) and that take goes to the video only as a voice sample (reference audio 1); the
+  video model narrates the words itself. Voice errors: `VOICE_REJECTED`, `VOICE_UNAVAILABLE`, `VOICE_FAILED`.
+- Speaker: `speaker` `narrator` (off-screen, default) or `actor` (the person on screen talks to the camera,
+  lip-synced; only with `actor: human`). The voice note given to seed-audio follows the speaker.
+- Risky-claim rules (`apps/services/promorules`, adapted from the AI clip handoff's `rules-th.json`):
+  absolute/superlative claims, health and beauty claims, before/after, false urgency, unproven numbers and
+  fake first-person reviews. `must` hits block `promo-clips` with `422 RULE_MUST` (details = hits); `warn`
+  hits are shown only. First-person rules are skipped when the voice is the user's own recorded voice
+  (`kind: reference`); numbers that appear in the product fields are facts. Spoken-only rules (first
+  person, urgency) are not applied to the shot list. The promo script returns its own `hits`.
+- Voice gender: the video model follows the picture and Thai polite particles over the voice sample, so
+  the chosen voice's gender (preset description, or the words on the user's own voice) must agree:
+  `voice-particle` (ค่ะ with a male voice, ครับ with a female one) and `voice-speaker` (`speaker: actor`
+  with an `actorDescription` of the other gender) are must hits; the prompt names the speaker's gender.
+  `promo-check` takes `speaker`, `actor`, `actorDescription` too and returns `voiceGender`.
+- Real use: `actor` `human|animal` (omit for product only) plus `actorDescription` (≤ 200) asks for at
+  least one shot of the target buyer using the product (shoes on feet, a pet using a pet product). The
+  promo script suggests both.
 - AI routes use the Director story planner's text model, cost no points, and are limited to
   6 requests per user per minute. Codes: `AI_NOT_CONFIGURED` (503), `AI_FAILED` (502), `RATE_LIMITED` (429).
   Trends come from the model's general knowledge, not live marketplace data.

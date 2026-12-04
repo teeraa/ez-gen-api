@@ -9,10 +9,14 @@ import (
 
 type Config struct {
 	// Point prices for AI features outside Director/Film (see facade.PointPrices).
-	AIPointsEnabled         bool
-	AIChatMessagePoints     int
-	AIVideoPoints           int
-	AIVideoDraftPoints      int
+	AIPointsEnabled     bool
+	AIChatMessagePoints int
+	AIVideoPoints       int
+	AIVideoDraftPoints  int
+	// Edit mode of สร้างวิดีโอ sends the clip back as input video, which BytePlus bills as
+	// (input + output) seconds at its with-video token rate: about 1.2x a new clip of that length.
+	AIVideoEditPoints       int
+	AIVideoEditDraftPoints  int
 	AIImagePoints           int
 	AIStoryAnalysisPoints   int
 	AIEditorAnalysisPoints  int
@@ -167,6 +171,8 @@ func Load() *Config {
 		AIChatMessagePoints:         getEnvInt("AI_CHAT_MESSAGE_POINTS", 3),
 		AIVideoPoints:               getEnvInt("AI_VIDEO_POINTS", getEnvInt("DIRECTOR_VIDEO_POINTS", 20)),
 		AIVideoDraftPoints:          getEnvInt("AI_VIDEO_DRAFT_POINTS", getEnvInt("DIRECTOR_VIDEO_DRAFT_POINTS", 8)),
+		AIVideoEditPoints:           getEnvInt("AI_VIDEO_EDIT_POINTS", 25),
+		AIVideoEditDraftPoints:      getEnvInt("AI_VIDEO_EDIT_DRAFT_POINTS", 10),
 		AIImagePoints:               getEnvInt("AI_IMAGE_POINTS", getEnvInt("DIRECTOR_IMAGE_POINTS", 3)),
 		AIStoryAnalysisPoints:       getEnvInt("AI_STORY_ANALYSIS_POINTS", getEnvInt("DIRECTOR_STORY_POINTS", 4)),
 		AIEditorAnalysisPoints:      getEnvInt("AI_EDITOR_ANALYSIS_POINTS", 10),

@@ -19,7 +19,9 @@ type StudioPipeline struct {
 	VideoAssetID     *uuid.UUID `gorm:"type:uuid"`
 	VideoAttempt     int
 	// Voice is the dubbing state (pipelineVoiceState JSON) of a pipeline with a chosen voice.
-	Voice          []byte `gorm:"type:jsonb"`
+	Voice []byte `gorm:"type:jsonb"`
+	// Edit is the edit-mode state (pipelineEditState JSON): the current edit and applied edits.
+	Edit           []byte `gorm:"type:jsonb"`
 	FailureCode    *string
 	FailureMessage *string
 	LeaseToken     *uuid.UUID `gorm:"type:uuid"`

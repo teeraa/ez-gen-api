@@ -29,6 +29,9 @@ type pipelineStore interface {
 	Advance(context.Context, *models.StudioPipeline) error
 	Retry(context.Context, string, string) error
 	InsertAsset(context.Context, *models.LibraryAsset) error
+	// StartEdit and ReplaceAsset serve edit mode (pipeline_edit.go).
+	StartEdit(context.Context, string, string, []byte) error
+	ReplaceAsset(context.Context, string, string, uuid.UUID, string, string) error
 }
 type pipelineImages interface {
 	PipelineImageModel() string
@@ -537,7 +540,12 @@ func (f *PipelineFacade) Finalize(c context.Context, id, user string, in req.Fin
 		if st.LineKey == "" {
 			return nil, ErrConflict
 		}
-		pipelineVoiceWrite(final, pipelineVoiceState{LineKey: st.LineKey, Seconds: st.Seconds, At: st.At, TrackKey: st.TrackKey, Native: st.Native})
+		next := pipelineVoiceState{LineKey: st.LineKey, Seconds: st.Seconds, At: st.At, TrackKey: st.TrackKey, Native: st.Native}
+		if len(pipelineEditRead(source).History) > 0 {
+			// An edited draft already carries its sound from the edit; an old dub track no longer fits it.
+			next.TrackKey = ""
+		}
+		pipelineVoiceWrite(final, next)
 	}
 	p, err := f.store.Create(c, final)
 	if err != nil {
@@ -582,6 +590,7 @@ func (f *PipelineFacade) view(c context.Context, p *models.StudioPipeline) (*dto
 	if frozen.SourceDraftID != "" {
 		d.SourceDraftID = &frozen.SourceDraftID
 	}
+	f.editView(d, p, frozen)
 	if frozen.Request.Draft {
 		if p.VideoJobID != nil {
 			if job, err := f.reader.FindByID(c, p.VideoJobID.String(), p.UserID.String()); err == nil {
@@ -765,6 +774,10 @@ func (f *PipelineFacade) advance(c context.Context, p *models.StudioPipeline, fr
 		return pipelineChild(p, j, afterVideo)
 	case "dub":
 		return f.dubVideo(c, p, frozen)
+	case "edit":
+		return f.advanceEdit(c, p, frozen)
+	case "save_edit":
+		return f.saveEdit(c, p)
 	case "save_video":
 		id, e := f.saveAsset(c, p, p.VideoJobID, "video", "วิดีโอจากตัวละคร", pipelineVoiceRead(p).DubbedKey)
 		if e != nil {

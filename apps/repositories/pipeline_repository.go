@@ -86,7 +86,7 @@ func (r *PipelineRepository) Claim(c context.Context) (*models.StudioPipeline, e
 	return &p, studioErr(e)
 }
 func (r *PipelineRepository) Advance(c context.Context, p *models.StudioPipeline) error {
-	q := r.db.WithContext(c).Model(&models.StudioPipeline{}).Where("id=? AND user_id=? AND lease_token=?", p.ID, p.UserID, p.LeaseToken).Updates(map[string]any{"status": p.Status, "stage": p.Stage, "character_job_id": p.CharacterJobID, "character_asset_id": p.CharacterAssetID, "video_job_id": p.VideoJobID, "video_asset_id": p.VideoAssetID, "voice": p.Voice, "failure_code": p.FailureCode, "failure_message": p.FailureMessage, "lease_token": nil, "lease_until": nil, "updated_at": time.Now()})
+	q := r.db.WithContext(c).Model(&models.StudioPipeline{}).Where("id=? AND user_id=? AND lease_token=?", p.ID, p.UserID, p.LeaseToken).Updates(map[string]any{"status": p.Status, "stage": p.Stage, "character_job_id": p.CharacterJobID, "character_asset_id": p.CharacterAssetID, "video_job_id": p.VideoJobID, "video_asset_id": p.VideoAssetID, "voice": p.Voice, "edit": p.Edit, "failure_code": p.FailureCode, "failure_message": p.FailureMessage, "lease_token": nil, "lease_until": nil, "updated_at": time.Now()})
 	if q.Error != nil {
 		return studioErr(q.Error)
 	}
@@ -138,6 +138,53 @@ func (r *PipelineRepository) Retry(c context.Context, id, user string) error {
 		return tx.Model(&p).Updates(updates).Error
 	})
 }
+
+// StartEdit queues an edit of a finished pipeline: it must be succeeded (an edit already queued
+// with the same state is a replay), and the user's active-pipeline limit applies as for Retry.
+func (r *PipelineRepository) StartEdit(c context.Context, id, user string, edit []byte) error {
+	return r.db.WithContext(c).Transaction(func(tx *gorm.DB) error {
+		if e := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", user).Error; e != nil {
+			return e
+		}
+		var p models.StudioPipeline
+		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND user_id=?", id, user).First(&p).Error; e != nil {
+			return studioErr(e)
+		}
+		if p.Status != "succeeded" {
+			return ErrConflict
+		}
+		var active int64
+		if e := tx.Model(&models.StudioPipeline{}).Where("user_id=? AND status IN ?", user, []string{"queued", "processing"}).Count(&active).Error; e != nil {
+			return e
+		}
+		if active >= r.maxActive {
+			return ErrConflict
+		}
+		return tx.Model(&p).Updates(map[string]any{"status": "queued", "stage": "edit", "edit": edit, "failure_code": nil, "failure_message": nil, "lease_token": nil, "lease_until": nil, "updated_at": time.Now()}).Error
+	})
+}
+
+// ReplaceAsset points an existing video asset at an edited file (edit mode replaces the video in
+// place). Replaying the same job is a no-op; a missing or deleted asset is ErrNotFound.
+func (r *PipelineRepository) ReplaceAsset(c context.Context, assetID, user string, jobID uuid.UUID, key, mediaType string) error {
+	q := r.db.WithContext(c).Model(&models.LibraryAsset{}).Where("id=? AND user_id=? AND asset_type=? AND (job_id IS NULL OR job_id<>?)", assetID, user, "video", jobID).
+		Updates(map[string]any{"job_id": jobID, "storage_key": key, "media_type": mediaType, "version": gorm.Expr("version + 1"), "updated_at": time.Now()})
+	if q.Error != nil {
+		return studioErr(q.Error)
+	}
+	if q.RowsAffected == 1 {
+		return nil
+	}
+	var n int64
+	if e := r.db.WithContext(c).Model(&models.LibraryAsset{}).Where("id=? AND user_id=? AND job_id=? AND storage_key=?", assetID, user, jobID, key).Count(&n).Error; e != nil {
+		return studioErr(e)
+	}
+	if n == 1 {
+		return nil
+	}
+	return ErrNotFound
+}
+
 func (r *PipelineRepository) InsertAsset(c context.Context, a *models.LibraryAsset) error {
 	if e := r.db.WithContext(c).Clauses(clause.OnConflict{DoNothing: true}).Create(a).Error; e != nil {
 		return studioErr(e)

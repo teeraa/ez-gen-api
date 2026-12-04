@@ -115,6 +115,29 @@ func (s *httpPipelineStore) InsertAsset(_ context.Context, a *models.LibraryAsse
 	s.assets[a.ID.String()] = a
 	return nil
 }
+func (s *httpPipelineStore) ReplaceAsset(_ context.Context, assetID, user string, jobID uuid.UUID, key, mediaType string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.assets[assetID]
+	if a == nil || a.UserID.String() != user || a.AssetType != "video" {
+		return repo.ErrNotFound
+	}
+	a.JobID, a.StorageKey, a.MediaType = &jobID, &key, &mediaType
+	a.Version++
+	return nil
+}
+func (s *httpPipelineStore) StartEdit(_ context.Context, id, user string, edit []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.p == nil || s.p.ID.String() != id || s.p.UserID.String() != user {
+		return repo.ErrNotFound
+	}
+	if s.p.Status != "succeeded" {
+		return repo.ErrConflict
+	}
+	s.p.Status, s.p.Stage, s.p.Edit, s.p.FailureCode, s.p.FailureMessage = "queued", "edit", edit, nil, nil
+	return nil
+}
 
 type httpStudioRepo struct {
 	repo.StudioRepository
