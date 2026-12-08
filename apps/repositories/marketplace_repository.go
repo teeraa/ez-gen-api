@@ -47,6 +47,10 @@ type MarketplaceProductFields struct {
 	Status                                          string
 	Images                                          []byte
 	TiktokShopURL, ShopeeURL, LazadaURL             string
+	// Affiliate products only (empty / nil for a seller's own products).
+	AffiliatePlatform, ProductURL, SourceShop, TermsNote string
+	CommissionBps                                        *int
+	PriceCheckedAt                                       *time.Time
 }
 
 // Every method that takes a userID only touches rows owned by that user.
@@ -73,6 +77,11 @@ type MarketplaceRepository interface {
 	// UpdateContentClip points a promo clip at a new video job (finalize) and stores its request.
 	UpdateContentClip(ctx context.Context, id, userID, jobID uuid.UUID, promo []byte) error
 	DeleteContent(ctx context.Context, id, userID uuid.UUID) error
+
+	ListLinks(ctx context.Context, productID, userID uuid.UUID) ([]models.MarketplaceAffiliateLink, error)
+	FindLink(ctx context.Context, id, userID uuid.UUID) (*models.MarketplaceAffiliateLink, error)
+	CreateLink(ctx context.Context, l *models.MarketplaceAffiliateLink) error
+	DeleteLink(ctx context.Context, id, userID uuid.UUID) error
 
 	ListPublishes(ctx context.Context, productID, userID uuid.UUID) ([]models.MarketplacePublish, error)
 	CreatePublish(ctx context.Context, p *models.MarketplacePublish) error
@@ -238,6 +247,8 @@ func (r *marketplaceRepository) UpdateProduct(ctx context.Context, id, userID uu
 		"name": f.Name, "description": f.Description, "selling_points": f.SellingPoints, "category": f.Category, "sku": f.SKU,
 		"price_minor": f.PriceMinor, "stock": f.Stock, "status": f.Status, "images": f.Images,
 		"tiktok_shop_url": f.TiktokShopURL, "shopee_url": f.ShopeeURL, "lazada_url": f.LazadaURL,
+		"affiliate_platform": f.AffiliatePlatform, "product_url": f.ProductURL, "source_shop": f.SourceShop,
+		"commission_bps": f.CommissionBps, "price_checked_at": f.PriceCheckedAt, "terms_note": f.TermsNote,
 	})
 	return affected("update product", res)
 }
@@ -282,6 +293,30 @@ func (r *marketplaceRepository) DeleteContent(ctx context.Context, id, userID uu
 }
 
 // ── Publishes ─────────────────────────────────────────────────────────────────
+
+// ── Affiliate links ───────────────────────────────────────────────────────────
+
+func (r *marketplaceRepository) ListLinks(ctx context.Context, productID, userID uuid.UUID) ([]models.MarketplaceAffiliateLink, error) {
+	rows := []models.MarketplaceAffiliateLink{}
+	err := r.db.WithContext(ctx).Where("product_id = ? AND user_id = ?", productID, userID).Order("created_at, id").Limit(100).Find(&rows).Error
+	return rows, wrapErr("list links", err)
+}
+
+func (r *marketplaceRepository) FindLink(ctx context.Context, id, userID uuid.UUID) (*models.MarketplaceAffiliateLink, error) {
+	var l models.MarketplaceAffiliateLink
+	if err := r.db.WithContext(ctx).Where("id = ? AND user_id = ?", id, userID).First(&l).Error; err != nil {
+		return nil, wrapErr("find link", err)
+	}
+	return &l, nil
+}
+
+func (r *marketplaceRepository) CreateLink(ctx context.Context, l *models.MarketplaceAffiliateLink) error {
+	return wrapErr("create link", r.db.WithContext(ctx).Create(l).Error)
+}
+
+func (r *marketplaceRepository) DeleteLink(ctx context.Context, id, userID uuid.UUID) error {
+	return affected("delete link", r.db.WithContext(ctx).Where("id = ? AND user_id = ?", id, userID).Delete(&models.MarketplaceAffiliateLink{}))
+}
 
 func (r *marketplaceRepository) ListPublishes(ctx context.Context, productID, userID uuid.UUID) ([]models.MarketplacePublish, error) {
 	rows := []models.MarketplacePublish{}

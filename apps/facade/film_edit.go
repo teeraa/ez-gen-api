@@ -306,11 +306,13 @@ type filmEditVoiceTarget struct {
 
 // filmPendingEdit is an assistant edit waiting for the user's confirmation.
 type filmPendingEdit struct {
-	ID      string       `json:"id"`
-	Ops     []filmEditOp `json:"ops"`
-	Story   *filmStory   `json:"story,omitempty"`
-	Reply   string       `json:"reply"`
-	Deletes []string     `json:"deletes,omitempty"`
+	ID    string       `json:"id"`
+	Ops   []filmEditOp `json:"ops"`
+	Story *filmStory   `json:"story,omitempty"`
+	Reply string       `json:"reply"`
+	// Scenes is the scene bible after the edit (nil: keep the current one).
+	Scenes  []filmScene `json:"scenes,omitempty"`
+	Deletes []string    `json:"deletes,omitempty"`
 	// Outdated lists positions whose paid clip the edit makes out of date without being asked to.
 	Outdated    []string               `json:"outdated,omitempty"`
 	Voices      []dto.FilmPendingVoice `json:"voices,omitempty"`
@@ -779,10 +781,12 @@ func filmVoicesAfter(byID map[string]*models.FilmElement, ops []filmEditOp) (map
 func filmOpsPrompt(in *filmPlanJob) string {
 	ctx, _ := json.Marshal(struct {
 		Story    *filmStory        `json:"story,omitempty"`
+		Outline  json.RawMessage   `json:"approvedOutline,omitempty"`
+		Scenes   []filmScene       `json:"scenes,omitempty"`
 		Elements []filmPlanElement `json:"elements"`
 		Shots    []filmPlanShot    `json:"shots"`
 		History  []filmMessage     `json:"conversation"`
-	}{in.Story, in.Elements, in.Shots, in.History})
+	}{in.Story, filmRawJSON(in.Outline), in.Scenes, in.Elements, in.Shots, in.History})
 	style := directorStyleTerms[in.Style]
 	if style == "" {
 		style = in.Style
@@ -805,13 +809,14 @@ func filmOpsPrompt(in *filmPlanJob) string {
 - {"op":"delete","scene":N,"shot":M} removes a shot; {"op":"delete","scene":N} removes the whole scene.
 - {"op":"add","scene":N,"shot":M,"data":SHOT} inserts a new shot that becomes ฉาก N · ช็อต M of that scene (it goes in front of the current shot M; M = the scene's shot count + 1 adds it at the end of the scene). Several adds with the same scene and shot are inserted in order. A shot added inside a scene is a new camera angle with its own clip; set "transition":"continue" in its data only if it must continue the previous clip's motion without a cut.
 - {"op":"add","scene":N,"newScene":true,"data":SHOT} inserts a new scene in front of the current scene N (N = scene count + 1 adds it at the end); more adds with the same scene and newScene continue that new scene in order.
-- {"op":"voice","character":"name","voice":"preset id"} gives a character another preset voice (the server re-dubs its clips).
+- {"op":"voice","character":"name","voice":"preset id"} gives a character another preset voice (the server re-dubs its clips). Use it ONLY when the user wants a different voice: another person, age or gender, or a preset by name. Each character's "currentVoice" is what it has now; a new preset keeps that gender and age unless the user asks to change them. A change of tone or acting (จริงจัง, ติดเล่น, ร่าเริง, เศร้า, โกรธ, นุ่มลง, ดุขึ้น) is NOT a voice change: keep the voice and "edit" that character's dialogue lines instead, setting "emotion" and "delivery" in every shot where they speak (or only the selected position).
 - {"op":"element","kind":"character|location|prop","name":"its current exact name","newName":"Thai, only to rename","spec":"English, the COMPLETE new spec (<=600 chars), only when its look changes","subject":"human|animal|creature, characters only"} changes an existing character, location or prop everywhere it appears. Use it whenever the user changes who or what an element is (not a single shot); it needs no position. When it renames, also "edit" every shot whose action, blocking or camera text names the old name, writing the new one.
+Scenes: "scenes" in the context is the scene bible, one entry per current scene. Return the complete new "scenes" list (one entry per scene after your operations, in order) only when you add, delete or move a scene or change a scene's place, time, light or situation; otherwise return "scenes": []. Edits must keep cause and effect with the shots and scenes around them.
 If the request is ambiguous (you cannot tell which position, which element or what to change), do not guess: return "question" (Thai, one short question) and an empty "ops".
 `)
 	b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
 	shotJSON := `{"transition":"angle","seconds":5,"characters":["names"],"location":"name","props":["names"],"blocking":"English","action":"English","camera":"English","cuts":[{"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
-	b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences naming every position you changed as ฉาก N · ช็อต M","question":"","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","voice":"preset id, characters only"}],"ops":[{"op":"edit","scene":1,"shot":1,"data":{"camera":"English"}},{"op":"add","scene":1,"shot":2,"data":` + shotJSON + `}]}` + "\n")
+	b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences naming every position you changed as ฉาก N · ช็อต M","question":"","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","goal":"Thai","time":"English","state":"English","ends":"English"}],"ops":[{"op":"edit","scene":1,"shot":1,"data":{"camera":"English"}},{"op":"add","scene":1,"shot":2,"data":` + shotJSON + `}]}` + "\n")
 	fmt.Fprintf(&b, "Current episode data: %s\n", ctx)
 	fmt.Fprintf(&b, "User request: %s\n", in.Prompt)
 	return b.String()
@@ -865,6 +870,13 @@ func (f *FilmFacade) planOpsJob(c context.Context, j *models.FilmJob, in *filmPl
 		if e != nil {
 			return fail(e)
 		}
+		for _, op := range ops {
+			if op.Op == "voice" && !filmVoiceSwapAsked(in.History) {
+				if q := filmVoiceSwapProblem(in.Prompt, byID[op.Voice.CharacterID], models.DecodeCharacterVoice(op.Voice.Voice)); q != "" {
+					return fail(&filmEditError{q})
+				}
+			}
+		}
 		if len(ops) == 0 {
 			return fail(&filmEditError{unclear})
 		}
@@ -890,12 +902,13 @@ func (f *FilmFacade) planOpsJob(c context.Context, j *models.FilmJob, in *filmPl
 			}
 		}
 		story := filmNextStory(d.Story, out)
+		scenes := filmNextScenes(d.Scenes, out.Scenes, len(filmScenes(valid)))
 		reply := strings.TrimSpace(out.Reply)
 		if reply == "" {
 			reply = "เรียบร้อยแล้ว"
 		}
 		// Confirmation: losing or outdating a paid clip, or a voice change that costs points.
-		pending := &filmPendingEdit{ID: uuid.NewString(), Ops: ops, Story: story, Reply: reply, Layout: filmLayout(d.Shots), CreatedAt: time.Now().UTC()}
+		pending := &filmPendingEdit{ID: uuid.NewString(), Ops: ops, Story: story, Scenes: scenes, Reply: reply, Layout: filmLayout(d.Shots), CreatedAt: time.Now().UTC()}
 		pending.Deletes, pending.Outdated = filmEditLosses(&d, valid, structural, byID, s.Style)
 		if len(changes) > 0 {
 			// Changing a character, place or prop outdates every paid clip that shows it.
@@ -930,7 +943,7 @@ func (f *FilmFacade) planOpsJob(c context.Context, j *models.FilmJob, in *filmPl
 			d.Pending = pending
 			filmAddMessage(&d, filmMessage{Role: "assistant", Text: reply + " · " + summary + " · รอยืนยันก่อนแก้", Target: in.Target, At: time.Now().UTC()})
 		} else {
-			d.Shots, d.Story = valid, story
+			d.Shots, d.Story, d.Scenes = valid, story, scenes
 			// Voices and element changes that touch no paid clip are set right after this transaction.
 			direct = append(voices, changes...)
 			filmAddMessage(&d, filmMessage{Role: "assistant", Text: reply + " · " + summary + filmCreatedNote(len(created)), Target: in.Target, At: time.Now().UTC()})
@@ -1174,6 +1187,9 @@ func (f *FilmFacade) ConfirmPlan(c context.Context, projectID, user string, in r
 		}
 		d.Pending = nil
 		d.Story = p.Story
+		if p.Scenes != nil {
+			d.Scenes = p.Scenes
+		}
 		filmAddMessage(&d, filmMessage{Role: "assistant", Text: "ยืนยันแล้ว · " + filmOpsSummary(p.Ops), At: time.Now().UTC()})
 		return nil, filmEncode(ep, &d)
 	})

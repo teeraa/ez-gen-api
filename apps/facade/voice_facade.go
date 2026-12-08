@@ -10,8 +10,10 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/ez-gen/ez-gen-api/apps/models"
 	repo "github.com/ez-gen/ez-gen-api/apps/repositories"
 	"github.com/ez-gen/ez-gen-api/apps/services/seedaudio"
+	"github.com/ez-gen/ez-gen-api/apps/services/videoprocessing"
 	"github.com/google/uuid"
 )
 
@@ -113,6 +116,9 @@ type VoiceFacade struct {
 	prepare   func(context.Context, []byte) ([]byte, float64, error)
 	refsReady func() bool
 	client    *http.Client
+	// genders caches the gender heard in a reference profile's own clip (by profile id and clip key).
+	genderMu sync.Mutex
+	genders  map[string]string
 }
 
 // NewVoiceFacade treats a nil client (no API key) as "voice off".
@@ -153,7 +159,50 @@ func (f *VoiceFacade) VoiceGender(ctx context.Context, userID string, v models.C
 	if e != nil {
 		return voiceGenderOf(v.VoiceName)
 	}
-	return voiceGenderOf(p.Name + " " + p.Description)
+	if g := voiceGenderOf(p.Name + " " + p.Description); g != "" || p.Kind != "reference" || p.AudioKey == nil {
+		return g
+	}
+	// An uploaded voice is often named without a gender ("bankkooo"): listen to its own clip.
+	cacheKey := p.ID.String() + ":" + *p.AudioKey
+	f.genderMu.Lock()
+	g, ok := f.genders[cacheKey]
+	f.genderMu.Unlock()
+	if ok {
+		return g
+	}
+	clip, e := f.fetch(ctx, *p.AudioKey)
+	if e != nil {
+		return ""
+	}
+	hz, e := measureVoicePitch(ctx, clip)
+	if e != nil {
+		log.Printf("voice: profile=%s pitch unknown: %v", p.ID, e)
+		return ""
+	}
+	g = videoprocessing.PitchGender(hz)
+	f.genderMu.Lock()
+	if f.genders == nil {
+		f.genders = map[string]string{}
+	}
+	f.genders[cacheKey] = g
+	f.genderMu.Unlock()
+	return g
+}
+
+// measureVoicePitch is the median pitch of an audio clip (any format ffmpeg reads). A variable so
+// tests need no ffmpeg.
+var measureVoicePitch = func(ctx context.Context, audio []byte) (float64, error) {
+	tmp, err := os.CreateTemp("", "voice-pitch-*")
+	if err != nil {
+		return 0, err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(audio); err != nil {
+		tmp.Close()
+		return 0, err
+	}
+	tmp.Close()
+	return videoprocessing.MedianPitch(ctx, tmp.Name())
 }
 
 // voiceGenderOf reads a Thai or English description; mixed or missing signals give "".

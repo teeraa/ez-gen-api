@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -293,7 +294,7 @@ func composePrompt(controls, sections []string) string {
 // with DialogueAudio, performs the line already spoken in audio 1 (lip-sync, no other speech).
 func dialogueInstruction(in Inputs, providerModelID string) string {
 	if in.VoiceSample {
-		return nativeDialogue(in.Dialogue, providerModelID)
+		return nativeDialogue(in.Dialogue, providerModelID) + " " + VoiceGenderLine(in.VoiceGender, "The character who speaks") + SpeechEnd(in.SpeechSeconds, in.ClipSeconds, "the character stops talking, mouth closed")
 	}
 	if in.DialogueAudio {
 		return dubbedDialogue(in.Dialogue)
@@ -314,6 +315,33 @@ func nativeDialogue(dialogue, providerModelID string) string {
 	return "Audio 1 is only a voice sample of the character: the character speaks with exactly this voice timbre, age and accent; do not play audio 1 itself. " +
 		spokenDialogue(dialogue, providerModelID) +
 		". These quoted words are the only speech, word for word, starting within the first second; no narration, no English speech, no extra words. Lips match the spoken words; facial expression and body language match the line. No background music, no subtitles."
+}
+
+// VoiceGenderLine names the gender heard in the voice sample: the video model otherwise picks a
+// voice from the picture and the mood and can turn a man's sample into a woman's voice.
+func VoiceGenderLine(gender, who string) string {
+	switch gender {
+	case "male":
+		return who + " has a low adult male voice like audio 1, never a woman's or a child's voice. "
+	case "female":
+		return who + " has an adult female voice like audio 1, never a man's or a child's voice. "
+	}
+	return ""
+}
+
+// SpeechEnd says when the speech is over and keeps the rest of the clip free of speech. Seedance
+// fills a clip: a line that ends early is followed by words of its own (a repeated phrase, a
+// sign-off, a call to action). speechEnd is where the last word ends at the latest (0 = unknown).
+func SpeechEnd(speechEnd float64, clipSeconds int, silent string) string {
+	out := "After the last quoted word nobody speaks again: no added, repeated or improvised words, no sign-off, no humming. "
+	if speechEnd <= 0 || clipSeconds <= 0 {
+		return out
+	}
+	end := math.Min(speechEnd+0.5, float64(clipSeconds)-0.3)
+	if float64(clipSeconds)-end < 0.8 {
+		return out + "The last word ends just before the clip ends. "
+	}
+	return out + fmt.Sprintf("The words are over by about %.1f s at the latest; from then until the end of the %d-second clip %s and no voice is heard, only natural sounds. ", end, clipSeconds, silent)
 }
 
 func spokenDialogue(dialogue, providerModelID string) string {

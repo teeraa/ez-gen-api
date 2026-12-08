@@ -374,3 +374,57 @@ func TestFitPromoImageBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestMarketplacePromoSpeechTimingAndLength(t *testing.T) {
+	fx, jobs, p := newPromoFixture(t)
+	ctx := context.Background()
+	measured := 6.2
+	old := promoTreatVoice
+	heard := ""
+	promoTreatVoice = func(_ context.Context, raw []byte, _ float64) promoVoiceTake {
+		return promoVoiceTake{Audio: append([]byte("treated-"), raw...), Seconds: measured, Gender: heard}
+	}
+	t.Cleanup(func() { promoTreatVoice = old })
+	in := MarketplacePromoClipInput{Style: "showcase", Scene: "ช็อต 1: ขวดบนโต๊ะ", Voiceover: "ขวดเก็บเย็น พกง่าย กดตะกร้าเลย", Voice: &req.CharacterVoiceRequest{VoiceID: "nara"},
+		Speaker: "narrator", ImageIDs: []string{p.Images[0].ID}, DurationSeconds: 10, AspectRatio: "9:16", IdempotencyKey: uuid.NewString()}
+	if _, err := fx.facade.CreatePromoClip(ctx, p.ID, fx.user, in); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	prompt := jobs.inputs[0].Prompt
+	if v := fx.facade.options.Voice.Voices.(*fakePromoVoices); string(v.uploads[jobs.inputs[0].voiceSampleKey]) != "treated-mp3" {
+		t.Fatalf("the uploaded voice sample must be the treated take, got %q", v.uploads[jobs.inputs[0].voiceSampleKey])
+	}
+	if strings.Contains(prompt, "background music underneath") || !strings.Contains(prompt, "no background music") {
+		t.Fatalf("spoken clips must have no music under the voice: %s", prompt)
+	}
+	for _, want := range []string{"no added call to action", "The last spoken words are {Thai: \"กดตะกร้าเลย\"}", "over by about 6.7 s at the latest", "until the end of the 10-second clip the narrator is silent"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt lacks %q: %s", want, prompt)
+		}
+	}
+	measured = 9.6
+	in.IdempotencyKey = uuid.NewString()
+	_, err := fx.facade.CreatePromoClip(ctx, p.ID, fx.user, in)
+	var long *MarketplaceVoiceLengthError
+	if !errors.As(err, &long) || !errors.Is(err, ErrMarketplaceVoiceTooLong) || long.Limit != 9.2 || len(jobs.inputs) != 1 {
+		t.Fatalf("a 9.6 s line in a 10 s clip: want MarketplaceVoiceLengthError and no job, got %v", err)
+	}
+	// A voice named without a gender ("bankkooo") that sounds male: the heard gender is named in the
+	// prompt, and a female particle in the words is refused after the sample is spoken.
+	measured, heard = 6, "male"
+	in.IdempotencyKey = uuid.NewString()
+	if _, err := fx.facade.CreatePromoClip(ctx, p.ID, fx.user, in); err != nil {
+		t.Fatalf("create with a heard male voice: %v", err)
+	}
+	if got := jobs.inputs[len(jobs.inputs)-1].Prompt; !strings.Contains(got, "The narrator is a man: a low adult male voice") {
+		t.Fatalf("prompt must name the heard gender: %s", got)
+	}
+	in.IdempotencyKey, in.Voiceover = uuid.NewString(), "ขวดเก็บเย็น พกง่าย กดตะกร้าเลยค่ะ"
+	before := len(jobs.inputs)
+	if _, err := fx.facade.CreatePromoClip(ctx, p.ID, fx.user, in); !errors.Is(err, ErrMarketplaceRuleMust) || len(jobs.inputs) != before {
+		t.Fatalf("female particle with a heard male voice: want rule error and no job, got %v", err)
+	}
+	if marketplaceLastWords("ไม่มีเว้นวรรคเลยสักคำ") != "" {
+		t.Fatal("an unbroken Thai line must not be cut for its last words")
+	}
+}

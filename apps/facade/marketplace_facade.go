@@ -75,6 +75,8 @@ type MarketplaceShopInput struct {
 	BrandTone, TargetAudience              string
 	TiktokShopURL, ShopeeURL, LazadaURL    string
 	Status                                 string
+	// Kind ('seller' or 'affiliate') is used on create only.
+	Kind string
 }
 
 type MarketplaceProductInput struct {
@@ -84,7 +86,19 @@ type MarketplaceProductInput struct {
 	Status                                          string
 	ImageUploadIDs                                  []string
 	TiktokShopURL, ShopeeURL, LazadaURL             string
+	// Affiliate shops only: where the merchant sells it, its page, the merchant, the commission the
+	// user was told (%, nil = unknown) and the program's promotion terms. AffiliateURL is read on
+	// create only and becomes the product's first affiliate link (required for an affiliate shop).
+	AffiliatePlatform, ProductURL, SourceShop, TermsNote string
+	AffiliateURL, AffiliateLinkLabel                     string
+	CommissionRate                                       *float64
 }
+
+// Shop kinds: the user's own store, or an affiliate channel promoting other stores' products.
+const (
+	marketplaceKindSeller    = "seller"
+	marketplaceKindAffiliate = "affiliate"
+)
 
 type MarketplaceContentInput struct {
 	Kind, Title, Brief, RefType string
@@ -92,7 +106,7 @@ type MarketplaceContentInput struct {
 }
 
 type MarketplacePublishInput struct {
-	ContentID                            *string
+	ContentID, LinkID                    *string
 	Platform, Caption, PostURL, PostedOn string
 }
 
@@ -263,7 +277,7 @@ func marketplaceShopDTO(r repositories.MarketplaceShopRow, logoURL string) dto.M
 		Phone: r.Phone, Email: r.Email, LineID: r.LineID, Website: r.Website, Address: r.Address,
 		BrandTone: r.BrandTone, TargetAudience: r.TargetAudience,
 		TiktokShopURL: r.TiktokShopURL, ShopeeURL: r.ShopeeURL, LazadaURL: r.LazadaURL,
-		Status: r.Status, ProductCount: r.ProductCount,
+		Status: r.Status, Kind: marketplaceShopKind(r.Kind), ProductCount: r.ProductCount,
 		CreatedAt: libraryTime(r.CreatedAt), UpdatedAt: libraryTime(r.UpdatedAt),
 	}
 	if r.LogoUploadID != nil {
@@ -338,8 +352,16 @@ func (f *MarketplaceFacade) CreateShop(ctx context.Context, userID string, in Ma
 	if n >= maxMarketplaceShops {
 		return nil, ErrMarketplaceLimit
 	}
+	kind := in.Kind
+	switch kind {
+	case "":
+		kind = marketplaceKindSeller
+	case marketplaceKindSeller, marketplaceKindAffiliate:
+	default:
+		return nil, ErrValidation
+	}
 	shop := &models.MarketplaceShop{
-		UserID: uid, Name: fields.Name, Description: fields.Description, Category: fields.Category,
+		Kind: kind, UserID: uid, Name: fields.Name, Description: fields.Description, Category: fields.Category,
 		LogoUploadID: fields.LogoUploadID, LogoKey: fields.LogoKey,
 		Phone: fields.Phone, Email: fields.Email, LineID: fields.LineID, Website: fields.Website, Address: fields.Address,
 		BrandTone: fields.BrandTone, TargetAudience: fields.TargetAudience,
@@ -388,7 +410,54 @@ func marketplaceImages(raw []byte) []marketplaceImage {
 	return images
 }
 
-func (f *MarketplaceFacade) productFields(ctx context.Context, userID string, in MarketplaceProductInput, current []marketplaceImage) (repositories.MarketplaceProductFields, error) {
+// marketplaceShopKind reads a stored kind; rows from before affiliate mode are sellers.
+func marketplaceShopKind(kind string) string {
+	if kind == marketplaceKindAffiliate {
+		return kind
+	}
+	return marketplaceKindSeller
+}
+
+// affiliateFields checks an affiliate product: the platform the merchant sells on is required and
+// the commission, when known, is 0-100 %. The price check time moves only when the price changes.
+// A seller's product carries none of these.
+func (f *MarketplaceFacade) affiliateFields(out *repositories.MarketplaceProductFields, in MarketplaceProductInput, kind string, current *models.MarketplaceProduct) error {
+	if kind != marketplaceKindAffiliate {
+		return nil
+	}
+	if !marketplacePlatform(in.AffiliatePlatform) {
+		return ErrValidation
+	}
+	if r := in.CommissionRate; r != nil {
+		if math.IsNaN(*r) || *r < 0 || *r > 100 {
+			return ErrValidation
+		}
+		bps := int(math.Round(*r * 100))
+		out.CommissionBps = &bps
+	}
+	var err error
+	if out.ProductURL, err = marketplaceURL(in.ProductURL); err != nil {
+		return err
+	}
+	out.AffiliatePlatform = in.AffiliatePlatform
+	out.SourceShop = marketplaceClip(strings.Join(strings.Fields(in.SourceShop), " "), 120)
+	out.TermsNote = marketplaceClip(strings.TrimSpace(in.TermsNote), 1000)
+	if current != nil && current.PriceMinor == out.PriceMinor {
+		out.PriceCheckedAt = current.PriceCheckedAt
+	} else if out.PriceMinor > 0 {
+		now := f.now().UTC()
+		out.PriceCheckedAt = &now
+	}
+	// Stock and SKU belong to the merchant, not to the affiliate.
+	out.Stock, out.SKU = 0, ""
+	return nil
+}
+
+func (f *MarketplaceFacade) productFields(ctx context.Context, userID string, in MarketplaceProductInput, product *models.MarketplaceProduct, kind string) (repositories.MarketplaceProductFields, error) {
+	var current []marketplaceImage
+	if product != nil {
+		current = marketplaceImages(product.Images)
+	}
 	out := repositories.MarketplaceProductFields{
 		Name: strings.TrimSpace(in.Name), Description: strings.TrimSpace(in.Description), SellingPoints: strings.TrimSpace(in.SellingPoints),
 		Category: strings.TrimSpace(in.Category), SKU: strings.TrimSpace(in.SKU), Stock: in.Stock, Status: in.Status,
@@ -401,6 +470,9 @@ func (f *MarketplaceFacade) productFields(ctx context.Context, userID string, in
 	}
 	var err error
 	if out.PriceMinor, err = marketplaceMinor(in.Price); err != nil {
+		return out, err
+	}
+	if err := f.affiliateFields(&out, in, kind, product); err != nil {
 		return out, err
 	}
 	for _, link := range []struct {
@@ -442,6 +514,8 @@ func marketplaceProductDTO(p models.MarketplaceProduct, images []dto.Marketplace
 		ID: p.ID.String(), ShopID: p.ShopID.String(), Name: p.Name, Description: p.Description, SellingPoints: p.SellingPoints,
 		Category: p.Category, SKU: p.SKU, Price: marketplaceBaht(p.PriceMinor), Stock: p.Stock, Status: p.Status, Images: images,
 		TiktokShopURL: p.TiktokShopURL, ShopeeURL: p.ShopeeURL, LazadaURL: p.LazadaURL,
+		SourceType: p.SourceType, AffiliatePlatform: p.AffiliatePlatform, ProductURL: p.ProductURL, SourceShop: p.SourceShop,
+		CommissionRate: marketplaceRate(p.CommissionBps), PriceCheckedAt: marketplaceOptionalTime(p.PriceCheckedAt), TermsNote: p.TermsNote,
 		CreatedAt: libraryTime(p.CreatedAt), UpdatedAt: libraryTime(p.UpdatedAt),
 	}
 }
@@ -514,7 +588,14 @@ func (f *MarketplaceFacade) GetProduct(ctx context.Context, id, userID string) (
 	}
 	d := marketplaceProductDTO(*p, images)
 	if shop, err := f.repo.FindShop(ctx, p.ShopID, uid); err == nil {
-		d.ShopName = shop.Name
+		d.ShopName, d.ShopKind = shop.Name, marketplaceShopKind(shop.Kind)
+	}
+	if d.ShopKind == marketplaceKindAffiliate {
+		links, err := f.repo.ListLinks(ctx, p.ID, uid)
+		if err != nil {
+			return nil, fmt.Errorf("list links: %w", err)
+		}
+		d.Links = marketplaceLinksDTO(links)
 	}
 	if len(p.AISuggestion) > 0 {
 		var s dto.MarketplaceSuggestionDTO
@@ -530,10 +611,19 @@ func (f *MarketplaceFacade) CreateProduct(ctx context.Context, shopID, userID st
 	if err != nil {
 		return nil, err
 	}
-	if _, err := f.repo.FindShop(ctx, sid, uid); err != nil {
+	shop, err := f.repo.FindShop(ctx, sid, uid)
+	if err != nil {
 		return nil, libraryRepoErr("find shop", err)
 	}
-	fields, err := f.productFields(ctx, userID, in, nil)
+	kind := marketplaceShopKind(shop.Kind)
+	firstLink := ""
+	if kind == marketplaceKindAffiliate {
+		// An affiliate product starts with the user's link for it; more can be added later.
+		if firstLink, err = marketplaceURL(in.AffiliateURL); err != nil || firstLink == "" {
+			return nil, ErrValidation
+		}
+	}
+	fields, err := f.productFields(ctx, userID, in, nil, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -548,9 +638,18 @@ func (f *MarketplaceFacade) CreateProduct(ctx context.Context, shopID, userID st
 		UserID: uid, ShopID: sid, Name: fields.Name, Description: fields.Description, SellingPoints: fields.SellingPoints,
 		Category: fields.Category, SKU: fields.SKU, PriceMinor: fields.PriceMinor, Stock: fields.Stock, Status: fields.Status,
 		Images: fields.Images, TiktokShopURL: fields.TiktokShopURL, ShopeeURL: fields.ShopeeURL, LazadaURL: fields.LazadaURL,
+		SourceType: "manual_import", AffiliatePlatform: fields.AffiliatePlatform, ProductURL: fields.ProductURL, SourceShop: fields.SourceShop,
+		CommissionBps: fields.CommissionBps, PriceCheckedAt: fields.PriceCheckedAt, TermsNote: fields.TermsNote,
 	}
 	if err := f.repo.CreateProduct(ctx, p); err != nil {
 		return nil, fmt.Errorf("create product: %w", err)
+	}
+	if firstLink != "" {
+		link := &models.MarketplaceAffiliateLink{UserID: uid, ProductID: p.ID, Platform: fields.AffiliatePlatform, AffiliateURL: firstLink,
+			Label: marketplaceClip(strings.TrimSpace(in.AffiliateLinkLabel), 60), Status: "active"}
+		if err := f.repo.CreateLink(ctx, link); err != nil {
+			return nil, fmt.Errorf("create first link: %w", err)
+		}
 	}
 	return f.GetProduct(ctx, p.ID.String(), userID)
 }
@@ -560,7 +659,11 @@ func (f *MarketplaceFacade) UpdateProduct(ctx context.Context, id, userID string
 	if err != nil {
 		return nil, err
 	}
-	fields, err := f.productFields(ctx, userID, in, marketplaceImages(p.Images))
+	shop, err := f.repo.FindShop(ctx, p.ShopID, uid)
+	if err != nil {
+		return nil, libraryRepoErr("find shop", err)
+	}
+	fields, err := f.productFields(ctx, userID, in, p, marketplaceShopKind(shop.Kind))
 	if err != nil {
 		return nil, err
 	}
@@ -664,6 +767,10 @@ func marketplacePublishDTO(p models.MarketplacePublish) dto.MarketplacePublishDT
 		id := p.ContentID.String()
 		d.ContentID = &id
 	}
+	if p.LinkID != nil {
+		id := p.LinkID.String()
+		d.LinkID = &id
+	}
 	return d
 }
 
@@ -713,6 +820,20 @@ func (f *MarketplaceFacade) CreatePublish(ctx context.Context, productID, userID
 			return nil, fmt.Errorf("find content: %w", err)
 		}
 		row.ContentID = &cid
+	}
+	if in.LinkID != nil && *in.LinkID != "" {
+		lid, err := uuid.Parse(*in.LinkID)
+		if err != nil {
+			return nil, ErrValidation
+		}
+		l, err := f.repo.FindLink(ctx, lid, uid)
+		if errors.Is(err, repositories.ErrNotFound) || (err == nil && l.ProductID != p.ID) {
+			return nil, ErrValidation
+		}
+		if err != nil {
+			return nil, fmt.Errorf("find link: %w", err)
+		}
+		row.LinkID = &lid
 	}
 	existing, err := f.repo.ListPublishes(ctx, p.ID, uid)
 	if err != nil {

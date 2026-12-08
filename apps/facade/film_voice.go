@@ -15,6 +15,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -133,6 +134,67 @@ func filmPlanVoiceGuide() string {
 	}
 	return strings.TrimSuffix(b.String(), ", ")
 }
+
+// filmPlanCurrentVoice tells the planner which voice a character has now.
+func filmPlanCurrentVoice(el *models.FilmElement) string {
+	v := filmBoundVoice(el)
+	if v == nil {
+		return ""
+	}
+	if v.Kind == "preset" {
+		if p, ok := findVoicePreset(v.VoiceID); ok {
+			return fmt.Sprintf("preset %s (%s)", p.ID, p.Prompt)
+		}
+	}
+	return "the user's own voice \"" + v.VoiceName + "\" (no preset matches it: keep it)"
+}
+
+// filmPresetGender is "หญิง" or "ชาย" for a preset voice, "" when unknown.
+func filmPresetGender(id string) string {
+	p, ok := findVoicePreset(id)
+	if !ok {
+		return ""
+	}
+	g, _, _ := strings.Cut(p.Description, " ")
+	if g == "หญิง" || g == "ชาย" {
+		return g
+	}
+	return ""
+}
+
+var filmGenderWords = regexp.MustCompile(`(?i)ผู้หญิง|ผู้ชาย|หญิง|ชาย|เพศ|\b(?:female|male|woman|man|girl|boy|gender)\b`)
+
+// filmVoiceSwapProblem returns a question to ask when a voice op would quietly change who the
+// character sounds like: another gender, or the user's own voice replaced, without the request saying so.
+func filmVoiceSwapProblem(prompt string, el *models.FilmElement, next *models.CharacterVoice) string {
+	old := filmBoundVoice(el)
+	if old == nil || next == nil {
+		return ""
+	}
+	if old.Kind != "preset" && !filmVoiceSwapWords.MatchString(prompt) {
+		return fmt.Sprintf("จะเปลี่ยน @%s จากเสียงของคุณ (%s) เป็นเสียงสำเร็จรูป %s ใช่ไหม? "+filmVoiceSwapHint+" ลองพิมพ์ว่า “ให้บทพูดของ @%s จริงจังขึ้น”", el.Name, old.VoiceName, next.VoiceName, el.Name)
+	}
+	from, to := filmPresetGender(old.VoiceID), filmPresetGender(next.VoiceID)
+	if old.Kind == "preset" && from != "" && to != "" && from != to && !filmGenderWords.MatchString(prompt) {
+		return fmt.Sprintf("เสียงที่ผู้ช่วยเลือก (%s) เป็นเสียง%s แต่ @%s ตอนนี้เป็นเสียง%s ต้องการเปลี่ยนเพศเสียงด้วยใช่ไหม? "+filmVoiceSwapHint+" ลองพิมพ์ว่า “ให้บทพูดของ @%s จริงจังขึ้น”", next.VoiceName, to, el.Name, from, el.Name)
+	}
+	return ""
+}
+
+// filmVoiceSwapAsked is true when the assistant's last message was that question, so the user's
+// answer ("ใช่") confirms the swap instead of being asked again.
+func filmVoiceSwapAsked(history []filmMessage) bool {
+	for i := len(history) - 1; i >= 0 && i >= len(history)-3; i-- {
+		if history[i].Role == "assistant" {
+			return strings.Contains(history[i].Text, filmVoiceSwapHint)
+		}
+	}
+	return false
+}
+
+const filmVoiceSwapHint = "ถ้าแค่อยากปรับน้ำเสียง"
+
+var filmVoiceSwapWords = regexp.MustCompile(`(?i)เปลี่ยนเสียง|เสียงใหม่|ใช้เสียง|เสียงอื่น|preset|\bvoice\b`)
 
 // filmPlanVoice turns the planner's preset pick into a stored voice; nil for an unknown id.
 func filmPlanVoice(id string) []byte {

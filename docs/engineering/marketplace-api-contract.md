@@ -72,6 +72,7 @@ Notes:
   `voice-particle` (ค่ะ with a male voice, ครับ with a female one) and `voice-speaker` (`speaker: actor`
   with an `actorDescription` of the other gender) are must hits; the prompt names the speaker's gender.
   `promo-check` takes `speaker`, `actor`, `actorDescription` too and returns `voiceGender`.
+- The voice sample is measured after it is spoken (ffprobe). A line longer than `durationSeconds - 0.8` s fails with 422 `VOICE_TOO_LONG` (`details: { seconds, limit }`, voice points refunded). Otherwise the prompt names the last words, the speech end time and a voice-free tail, and forbids extra words, so the model does not ad-lib to fill the clip.
 - Real use: `actor` `human|animal` (omit for product only) plus `actorDescription` (≤ 200) asks for at
   least one shot of the target buyer using the product (shoes on feet, a pet using a pet product). The
   promo script suggests both.
@@ -80,3 +81,32 @@ Notes:
   Trends come from the model's general knowledge, not live marketplace data.
 - Limits: 50 shops per user, 500 products per shop, 6 images per product, 100 contents and
   200 publishes per product (`409 MARKETPLACE_LIMIT_REACHED`).
+
+## Affiliate mode (migration 053)
+
+Follows the affiliate-creator knowledge doc's manual-import phase: the creator is the publisher, the
+merchant is the seller, and every value here is typed in by the user (`sourceType: manual_import`),
+so the UI marks it as unverified. No affiliate or social API is called; nothing is appended to links.
+
+- A shop has `kind`: `seller` (default, the user's own store) or `affiliate` (an affiliate channel).
+  `kind` is read on create only and never changes.
+- Products of an affiliate shop require `affiliatePlatform` (`tiktok_shop|shopee|lazada`, where the
+  merchant sells it) and, on create, `affiliateUrl` (+ optional `affiliateLinkLabel`), which becomes
+  the first affiliate link. They take `productUrl`, `sourceShop` (≤ 120, the merchant),
+  `commissionRate` (0–100 % as the user was told; `null` = unknown, stored as basis points) and
+  `termsNote` (≤ 1000, the program's promotion terms; AI scripts and captions must follow it).
+  `stock`/`sku` are always 0/''. `priceCheckedAt` moves whenever the price changes. Products of a
+  seller shop never keep these fields. The product read returns `shopKind`, `sourceType` and, for
+  affiliate products, `links`.
+- Affiliate links are their own records: `GET|POST /products/:id/links` (`{ platform, url, label? }`,
+  up to 20 per product), `DELETE /links/:id`. Seller products have none (`422`).
+- A publish takes `linkId` (a link of the same product) so results trace back to the link.
+- `POST /products/:id/post-caption` `{ platform, contentId? }` →
+  `{ platform, caption, hashtags[], disclosure, full, checklist[], hits[], ai }`. `full` is what to
+  paste: caption, hashtags and the disclosure lines, which the server always adds (affiliate-link
+  disclosure for affiliate shops, an AI-made clip tag for every caption) and never cuts.
+  `checklist` is what to switch on while posting; it never claims a post is shoppable. Charges one
+  text suggestion when a text model is configured; without one it returns a template (`ai: false`,
+  free). AI limiter applies.
+- Affiliate copy that speaks for the store (`ร้านเรา`, `ทักแชท` ...) gets a `warn` hit
+  `affiliate-store-voice` in `post-caption`, `promo-script` and `promo-check`.

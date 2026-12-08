@@ -247,6 +247,8 @@ type filmDocument struct {
 	Pending *filmPendingEdit `json:"pending,omitempty"`
 	// Skills are the film skills chosen for this episode (film_skills.go); every plan applies them.
 	Skills []filmSkill `json:"skills,omitempty"`
+	// Scenes is the scene bible (film_scenes.go): one entry per scene, written with the shots.
+	Scenes []filmScene `json:"scenes,omitempty"`
 }
 
 type filmDraft struct {
@@ -1252,7 +1254,10 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 		if sh.LocationID != "" && location == nil {
 			return nil, &DirectorError{Status: 409, Code: "ELEMENT_NOT_READY", Message: "สถานที่ของช็อตนี้ถูกลบไปแล้ว กรุณาแก้ช็อตก่อน"}
 		}
-		brief := filmBrief{Shot: sh, Cast: cast, Location: location, Props: props, Style: s.Style, Filmed: filmed}
+		brief := filmBrief{Shot: sh, Cast: cast, Location: location, Props: props, Style: s.Style, Filmed: filmed, Scene: filmSceneAt(&d, i)}
+		if sh.Transition == "angle" && i > 0 {
+			brief.After = filmShotTail(d.Shots[i-1].Action)
+		}
 		dub := f.filmDubLines(sh, byID)
 		for _, l := range dub {
 			if brief.Dubbed == nil {

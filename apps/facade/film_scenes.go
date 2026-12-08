@@ -1,0 +1,125 @@
+package facade
+
+// Scene bible (story continuity). Every shot is its own generated clip, and an "angle" cut is made
+// from reference images alone, so nothing visual ties it to the shot before it: light, time of day
+// and the moment drifted between cuts and a scene read as unrelated clips. The planner now writes
+// one entry per scene (its story goal, light, opening situation and ending) before the shots; the
+// episode keeps it, later plans and edits read it, and every clip of a scene is prompted with the
+// same scene light plus the moment the previous shot ended on.
+
+import (
+	"fmt"
+	"strings"
+	"unicode/utf8"
+)
+
+const (
+	filmSceneTitleMax = 80
+	filmSceneGoalMax  = 300
+	filmSceneTextMax  = 400
+	// filmCutTailMax bounds the previous shot's ending quoted in an angle cut's prompt.
+	filmCutTailMax = 320
+)
+
+type filmScene struct {
+	Title string `json:"title"`
+	// Goal (Thai) is what the scene changes in the story and why it follows the previous scene.
+	Goal string `json:"goal"`
+	// Time (English): time of day, weather and the key light; every shot of the scene keeps it.
+	Time string `json:"time"`
+	// State (English): who is present, where, wearing and holding what at the scene's start.
+	State string `json:"state"`
+	// Ends (English): the situation the scene ends on, which the next scene picks up.
+	Ends string `json:"ends"`
+}
+
+const filmSceneRules = `
+- Scene bible ("scenes", one entry per scene number, in story order, written BEFORE the shots; derive the shots from it): "title" (Thai), "goal" (Thai: what this scene changes in the story and why it follows the previous scene), "time" (English: time of day, weather and the one key light source with its direction and color; every shot of the scene keeps exactly this light), "state" (English: who is present, where each one stands or sits, what they wear and hold when the scene starts), "ends" (English: the situation the scene ends on).
+- Cause and effect: each scene starts from where the previous one ended or makes the jump obvious (a new place, a time cut shown by the light or a line). Inside a scene every shot opens on what the previous shot left (same positions, same props in the same hands, same light) and its "action" begins by picking that moment up, then ends on a state the next shot continues; nothing happens without a visible cause, and the scene's goal is visibly reached by its last shot. A scene stays in one location.`
+
+// filmCleanScenes clips the planner's scenes to their limits and drops empty entries.
+func filmCleanScenes(in []filmScene) []filmScene {
+	out := []filmScene{}
+	for _, s := range in {
+		c := filmScene{
+			Title: directorClipRunes(strings.TrimSpace(s.Title), filmSceneTitleMax),
+			Goal:  directorClipRunes(strings.TrimSpace(s.Goal), filmSceneGoalMax),
+			Time:  directorClipRunes(strings.TrimSpace(s.Time), filmSceneTextMax),
+			State: directorClipRunes(strings.TrimSpace(s.State), filmSceneTextMax),
+			Ends:  directorClipRunes(strings.TrimSpace(s.Ends), filmSceneTextMax),
+		}
+		if c.Title == "" && c.Goal == "" && c.Time == "" && c.State == "" && c.Ends == "" {
+			continue
+		}
+		if len(out) == filmMaxShots {
+			break
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// filmNextScenes is the scene bible after a plan or edit with count scenes: the answer's scenes
+// when they cover every scene (extra ones belong to shots that did not fit and are dropped),
+// otherwise the current bible. A bible that no longer matches the scene count is kept but unused
+// (filmAlignedScenes) until a later answer rewrites it.
+func filmNextScenes(cur, answer []filmScene, count int) []filmScene {
+	next := filmCleanScenes(answer)
+	if count > 0 && len(next) >= count {
+		return next[:count]
+	}
+	return cur
+}
+
+// filmAlignedScenes is the bible when it has exactly one entry per scene of the current shots.
+func filmAlignedScenes(d *filmDocument) []filmScene {
+	if len(d.Scenes) == 0 || len(d.Scenes) != len(filmScenes(d.Shots)) {
+		return nil
+	}
+	return d.Scenes
+}
+
+// filmSceneAt is the bible entry of the scene holding shot index, or nil.
+func filmSceneAt(d *filmDocument, index int) *filmScene {
+	scenes := filmAlignedScenes(d)
+	if scenes == nil {
+		return nil
+	}
+	for n, idx := range filmScenes(d.Shots) {
+		for _, i := range idx {
+			if i == index {
+				return &scenes[n]
+			}
+		}
+	}
+	return nil
+}
+
+// filmShotTail is the end of a shot's action, cut at a sentence start, for the next cut's prompt.
+func filmShotTail(action string) string {
+	action = strings.TrimSpace(action)
+	if utf8.RuneCountInString(action) <= filmCutTailMax {
+		return action
+	}
+	r := []rune(action)
+	tail := string(r[len(r)-filmCutTailMax:])
+	if i := strings.Index(tail, ". "); i >= 0 && i < len(tail)-2 {
+		tail = tail[i+2:]
+	}
+	return strings.TrimSpace(tail)
+}
+
+// filmSceneLines writes the scene light and, for an angle cut, the moment the previous shot ended
+// on, so every clip of a scene is the same place, light and moment seen from another camera.
+func filmSceneLines(b *filmBrief) string {
+	var w strings.Builder
+	if b.Scene != nil {
+		if t := filmText(b, b.Scene.Time); t != "" {
+			fmt.Fprintf(&w, "[Scene light] Every shot of this scene has the same time of day, weather and light: %s. Keep this light direction and color exactly.\n", t)
+		}
+	}
+	if after := filmText(b, b.After); after != "" {
+		fmt.Fprintf(&w, "[Previous shot] The previous shot of this scene ended with: %s\nThis shot is a cut to a new camera angle of the very next moment: pick the action up exactly where it ended (match on action), in the same place and light, with everyone where they were and holding what they held; no reset, no time jump, no new establishing of the scene.\n", after)
+	}
+	return w.String()
+}

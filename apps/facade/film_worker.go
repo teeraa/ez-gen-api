@@ -14,6 +14,7 @@ import (
 	"github.com/ez-gen/ez-gen-api/apps/models"
 	repo "github.com/ez-gen/ez-gen-api/apps/repositories"
 	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
+	"github.com/ez-gen/ez-gen-api/apps/services/promptcompiler"
 	"github.com/ez-gen/ez-gen-api/apps/services/videoprocessing"
 )
 
@@ -385,6 +386,20 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 	referencePrompt, continuePrompt := in.ReferencePrompt, in.ContinuePrompt
 	if !audioRef && in.PlainReferencePrompt != "" {
 		referencePrompt, continuePrompt = in.PlainReferencePrompt, in.PlainContinuePrompt
+	}
+	if audioRef && in.Native && len(task.OwnedLines) > 0 {
+		// The lines exist now: say when they are over, so the model does not fill the rest of the
+		// shot with words of its own. Skipped when it would push a prompt past the provider limit.
+		last := task.OwnedLines[len(task.OwnedLines)-1]
+		timing := promptcompiler.SpeechEnd(last.At+last.Seconds, in.Seconds, "everyone is silent, mouths closed")
+		if p := referencePrompt + "\n" + timing; promptcompiler.ValidateVideoPrompt(p) == nil {
+			referencePrompt = p
+		}
+		if continuePrompt != "" {
+			if p := continuePrompt + "\n" + timing; promptcompiler.ValidateVideoPrompt(p) == nil {
+				continuePrompt = p
+			}
+		}
 	}
 	// Dialogue shots ask for no provider audio explicitly (the provider speaks lines otherwise).
 	request := modelark.CreateTaskRequest{Model: in.ProviderModel, Ratio: in.Ratio, DurationSeconds: int64(in.Seconds), Resolution: in.Resolution, GenerateAudio: in.Audio, NoAudio: !in.Audio && len(in.Voices) > 0, ReturnLastFrame: true}

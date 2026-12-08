@@ -99,6 +99,10 @@ type CreateJobInput struct {
 	// sample (studio pipeline native speech): sent as reference audio 1, the model speaks the
 	// line itself in that voice. Unexported so only the pipeline can set it.
 	voiceSampleKey string
+	// voiceSampleSeconds and voiceSampleGender are measured from the voice sample: they time the end
+	// of the speech and name the speaker's gender in the prompt (0 / "" when unknown).
+	voiceSampleSeconds float64
+	voiceSampleGender  string
 	// editVideoKey is the storage key of a finished pipeline clip to edit (edit mode): it is sent
 	// as reference video 1 and the prompt becomes the edit of editInstruction. Unexported so only
 	// the pipeline can set them.
@@ -837,6 +841,9 @@ func (f *jobFacade) buildCompilerInputs(ctx context.Context, userID string, in C
 		Dialogue:                 in.Dialogue,
 		DialogueAudio:            in.dialogueAudioKey != "",
 		VoiceSample:              in.voiceSampleKey != "",
+		SpeechSeconds:            in.voiceSampleSeconds,
+		ClipSeconds:              in.DurationSeconds,
+		VoiceGender:              in.voiceSampleGender,
 		ModelID:                  in.ModelID,
 		Quality:                  in.Quality,
 	}

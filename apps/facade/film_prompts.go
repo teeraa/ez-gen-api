@@ -39,6 +39,10 @@ type filmBrief struct {
 	// Native (with AudioRef): each speaker's audio is only a voice sample; the provider speaks the
 	// lines itself and its audio is kept.
 	Native bool
+	// Scene is the bible entry of the shot's scene (nil when the episode has none).
+	Scene *filmScene
+	// After is how the previous shot of the scene ended, for an angle cut.
+	After string
 }
 
 // filmNativeSpeakers lists dubbed speakers in order of their first line: speaker n uses audio n.
@@ -308,6 +312,7 @@ func filmReferencePrompt(b *filmBrief) string {
 	var w strings.Builder
 	w.WriteString(filmShotLead(b))
 	w.WriteString(filmBlockingLines(b))
+	w.WriteString(filmSceneLines(b))
 	w.WriteString(filmStyleLine(b) + "\n")
 	n := 0
 	w.WriteString("Reference images (each one is bound to one subject below; use from it only what its line says):\n")
@@ -348,6 +353,7 @@ func filmContinuePrompt(b *filmBrief) string {
 	}
 	w.WriteString(filmShotLead(b))
 	w.WriteString(filmBlockingLines(b))
+	w.WriteString(filmSceneLines(b))
 	w.WriteString(filmStyleLine(b) + "\n")
 	for _, el := range b.Cast {
 		if !filmHumanCharacter(el) {

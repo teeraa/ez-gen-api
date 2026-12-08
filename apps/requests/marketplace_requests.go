@@ -22,6 +22,8 @@ type MarketplaceShopRequest struct {
 	ShopeeURL      string  `json:"shopeeUrl"      validate:"max=500"`
 	LazadaURL      string  `json:"lazadaUrl"      validate:"max=500"`
 	Status         string  `json:"status"         validate:"omitempty,oneof=active inactive"`
+	// Kind is read on create only ('seller' by default); a shop's kind never changes.
+	Kind string `json:"kind" validate:"omitempty,oneof=seller affiliate"`
 }
 
 // MarketplaceProductRequest is used for both create and full-replace update.
@@ -39,6 +41,23 @@ type MarketplaceProductRequest struct {
 	TiktokShopURL  string   `json:"tiktokShopUrl"  validate:"max=500"`
 	ShopeeURL      string   `json:"shopeeUrl"      validate:"max=500"`
 	LazadaURL      string   `json:"lazadaUrl"      validate:"max=500"`
+	// Affiliate shops only: where the merchant sells it, its page, the merchant, the commission the
+	// user was told (%, null = unknown) and promotion terms. affiliateUrl (+ label) is read on create
+	// only and becomes the first affiliate link.
+	AffiliatePlatform  string   `json:"affiliatePlatform"  validate:"omitempty,oneof=tiktok_shop shopee lazada"`
+	ProductURL         string   `json:"productUrl"         validate:"max=500"`
+	SourceShop         string   `json:"sourceShop"         validate:"max=120"`
+	CommissionRate     *float64 `json:"commissionRate"     validate:"omitempty,gte=0,lte=100"`
+	TermsNote          string   `json:"termsNote"          validate:"max=1000"`
+	AffiliateURL       string   `json:"affiliateUrl"       validate:"max=500"`
+	AffiliateLinkLabel string   `json:"affiliateLinkLabel" validate:"max=60"`
+}
+
+// MarketplaceLinkRequest adds an affiliate link to a product of an affiliate shop.
+type MarketplaceLinkRequest struct {
+	Platform string `json:"platform" validate:"required,oneof=tiktok_shop shopee lazada"`
+	URL      string `json:"url"      validate:"required,max=500"`
+	Label    string `json:"label"    validate:"max=60"`
 }
 
 type MarketplaceContentRequest struct {
@@ -47,6 +66,12 @@ type MarketplaceContentRequest struct {
 	Brief   string  `json:"brief"   validate:"max=4000"`
 	RefType string  `json:"refType" validate:"omitempty,oneof=director_series film_series"`
 	RefID   *string `json:"refId"   validate:"omitempty,uuid"`
+}
+
+// MarketplacePostCaptionRequest asks for a caption to post a product's clip on one platform.
+type MarketplacePostCaptionRequest struct {
+	Platform  string  `json:"platform"  validate:"required,oneof=tiktok_shop shopee lazada"`
+	ContentID *string `json:"contentId" validate:"omitempty,uuid"`
 }
 
 // MarketplacePromoScriptRequest asks for a drafted promo clip script.
@@ -94,6 +119,8 @@ type MarketplacePublishRequest struct {
 	Caption   string  `json:"caption"   validate:"max=2200"`
 	PostURL   string  `json:"postUrl"   validate:"max=500"`
 	PostedOn  string  `json:"postedOn"  validate:"required,len=10"`
+	// LinkID is the affiliate link the post used (affiliate products).
+	LinkID *string `json:"linkId" validate:"omitempty,uuid"`
 }
 
 type MarketplaceSaleRow struct {

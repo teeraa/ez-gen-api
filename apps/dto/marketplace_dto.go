@@ -18,6 +18,7 @@ type MarketplaceShopDTO struct {
 	ShopeeURL      string  `json:"shopeeUrl"`
 	LazadaURL      string  `json:"lazadaUrl"`
 	Status         string  `json:"status"`
+	Kind           string  `json:"kind"`
 	ProductCount   int64   `json:"productCount"`
 	// Trends is filled on the single-shop read only.
 	Trends    *MarketplaceTrendsDTO `json:"trends"`
@@ -53,6 +54,20 @@ type MarketplaceProductDTO struct {
 	TiktokShopURL string                `json:"tiktokShopUrl"`
 	ShopeeURL     string                `json:"shopeeUrl"`
 	LazadaURL     string                `json:"lazadaUrl"`
+	// SourceType is where the data comes from ("manual_import": typed in by the user, unverified).
+	SourceType string `json:"sourceType"`
+	// Affiliate products only: the platform the merchant sells on, its page, the merchant, the
+	// commission the user was told (%, null = unknown), when the price was last checked and the
+	// program's promotion terms. Links are filled on the single-product read.
+	AffiliatePlatform string                        `json:"affiliatePlatform"`
+	ProductURL        string                        `json:"productUrl"`
+	SourceShop        string                        `json:"sourceShop"`
+	CommissionRate    *float64                      `json:"commissionRate"`
+	PriceCheckedAt    *string                       `json:"priceCheckedAt"`
+	TermsNote         string                        `json:"termsNote"`
+	Links             []MarketplaceAffiliateLinkDTO `json:"links,omitempty"`
+	// ShopKind is the kind of the product's shop ('seller' or 'affiliate'); single-product read.
+	ShopKind string `json:"shopKind,omitempty"`
 	// Sales over the last 30 days and the number of linked contents; list reads only.
 	RecentUnits   int64   `json:"recentUnits"`
 	RecentRevenue float64 `json:"recentRevenue"`
@@ -173,6 +188,7 @@ type MarketplacePublishDTO struct {
 	Caption   string  `json:"caption"`
 	PostURL   string  `json:"postUrl"`
 	PostedOn  string  `json:"postedOn"`
+	LinkID    *string `json:"linkId"`
 	CreatedAt string  `json:"createdAt"`
 }
 
@@ -208,6 +224,31 @@ type MarketplaceAdAngleDTO struct {
 	Why     string   `json:"why"`
 	Hook    string   `json:"hook"`
 	Outline []string `json:"outline"`
+}
+
+// MarketplaceAffiliateLinkDTO is one of a creator's tracking links for a product.
+type MarketplaceAffiliateLinkDTO struct {
+	ID        string `json:"id"`
+	ProductID string `json:"productId"`
+	Platform  string `json:"platform"`
+	URL       string `json:"url"`
+	Label     string `json:"label"`
+	Status    string `json:"status"`
+	CreatedAt string `json:"createdAt"`
+}
+
+// MarketplacePostCaptionDTO is a caption for posting a clip on one platform. Full is what to paste:
+// caption, hashtags and the disclosure lines (always added by the server). Checklist is what to
+// switch on while posting. AI is false for the no-model template.
+type MarketplacePostCaptionDTO struct {
+	Platform   string                  `json:"platform"`
+	Caption    string                  `json:"caption"`
+	Hashtags   []string                `json:"hashtags"`
+	Disclosure string                  `json:"disclosure"`
+	Full       string                  `json:"full"`
+	Checklist  []string                `json:"checklist"`
+	Hits       []MarketplaceRuleHitDTO `json:"hits"`
+	AI         bool                    `json:"ai"`
 }
 
 type MarketplaceCaptionDTO struct {

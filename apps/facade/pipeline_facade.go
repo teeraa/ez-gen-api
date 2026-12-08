@@ -740,7 +740,7 @@ func (f *PipelineFacade) advance(c context.Context, p *models.StudioPipeline, fr
 			} else if pipelineWantsVoice(frozen.Voice) {
 				switch {
 				case voice.Native && voice.LineKey != "":
-					input.voiceSampleKey = voice.LineKey
+					input.voiceSampleKey, input.voiceSampleSeconds, input.voiceSampleGender = voice.LineKey, voice.Seconds, voice.Gender
 				case voice.dubbed():
 					input.dialogueAudioKey = voice.TrackKey
 				default:

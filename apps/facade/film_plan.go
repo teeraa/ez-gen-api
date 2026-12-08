@@ -99,6 +99,8 @@ type filmPlanElement struct {
 	Subject string `json:"subject,omitempty"`
 	// Voice is a preset voice id the planner picks for a new character.
 	Voice string `json:"voice,omitempty"`
+	// CurrentVoice (input only) is the voice the character already has, so an edit keeps its gender.
+	CurrentVoice string `json:"currentVoice,omitempty"`
 }
 type filmPlanOutput struct {
 	Reply    string            `json:"reply"`
@@ -109,6 +111,8 @@ type filmPlanOutput struct {
 	Elements []filmPlanElement `json:"elements"`
 	Shots    []filmPlanShot    `json:"shots"`
 	Shot     *filmPlanShot     `json:"shot"`
+	// Scenes is the scene bible, one entry per scene number (film_scenes.go).
+	Scenes []filmScene `json:"scenes"`
 	// Operations mode: a question instead of an edit, or the edit as operations.
 	Question string       `json:"question"`
 	Ops      []filmPlanOp `json:"ops"`
@@ -138,6 +142,8 @@ type filmPlanJob struct {
 	Skills []filmPlanSkill `json:"skills,omitempty"`
 	// Outline (mode "plan" of an empty episode): the approved outline the shots follow.
 	Outline string `json:"outline,omitempty"`
+	// Scenes is the episode's scene bible when it matches the current shots.
+	Scenes []filmScene `json:"scenes,omitempty"`
 }
 
 // filmPlanModeOutline: the first request of an empty episode is answered with a story outline.
@@ -351,9 +357,9 @@ func (f *FilmFacade) RequestPlan(c context.Context, projectID, user string, in r
 		if target == 0 {
 			target = filmTargetDefault
 		}
-		snap := filmPlanJob{Prompt: prompt, ShotID: in.ShotID, ShotIndex: index, TargetSeconds: target, Style: s.Style, Filmed: filmFilmed(s.Style), Ratio: s.AspectRatio, Model: f.options.AnalysisModel, Story: d.Story, Skills: filmPlanSkills(&d), Elements: []filmPlanElement{}, Shots: []filmPlanShot{}}
+		snap := filmPlanJob{Prompt: prompt, ShotID: in.ShotID, ShotIndex: index, TargetSeconds: target, Style: s.Style, Filmed: filmFilmed(s.Style), Ratio: s.AspectRatio, Model: f.options.AnalysisModel, Story: d.Story, Scenes: filmAlignedScenes(&d), Skills: filmPlanSkills(&d), Elements: []filmPlanElement{}, Shots: []filmPlanShot{}}
 		for i := range elements {
-			snap.Elements = append(snap.Elements, filmPlanElement{Kind: elements[i].Kind, Name: elements[i].Name, Spec: elements[i].Spec, Subject: filmSubjectOf(&elements[i])})
+			snap.Elements = append(snap.Elements, filmPlanElement{Kind: elements[i].Kind, Name: elements[i].Name, Spec: elements[i].Spec, Subject: filmSubjectOf(&elements[i]), CurrentVoice: filmPlanCurrentVoice(&elements[i])})
 		}
 		scene := 0
 		for i := range d.Shots {
@@ -475,6 +481,7 @@ func filmPlanRulesText(filmed ...bool) string {
 		labels = append(labels, e.Label)
 	}
 	rules := strings.NewReplacer("%VOICES%", filmPlanVoiceGuide(), "%EMOTIONS%", strings.Join(labels, ", ")).Replace(filmPlanRules)
+	rules += filmSceneRules
 	if len(filmed) > 0 && filmed[0] {
 		rules += filmCinemaRules
 	}
@@ -484,10 +491,11 @@ func filmPlanRulesText(filmed ...bool) string {
 func filmPlanPrompt(in *filmPlanJob) string {
 	ctx, _ := json.Marshal(struct {
 		Story    *filmStory        `json:"story,omitempty"`
+		Scenes   []filmScene       `json:"scenes,omitempty"`
 		Elements []filmPlanElement `json:"elements"`
 		Shots    []filmPlanShot    `json:"shots"`
 		History  []filmMessage     `json:"conversation"`
-	}{in.Story, in.Elements, in.Shots, in.History})
+	}{in.Story, in.Scenes, in.Elements, in.Shots, in.History})
 	style := directorStyleTerms[in.Style]
 	if style == "" {
 		style = in.Style
@@ -504,14 +512,14 @@ func filmPlanPrompt(in *filmPlanJob) string {
 		}
 		fmt.Fprintf(&b, "The episode is currently %d seconds long in %d shots.\n", total, len(in.Shots))
 		b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
-		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences telling the user what you changed","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"shots":[{"keep":1,"scene":1},` + shotJSON + `]}` + "\n")
+		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences telling the user what you changed","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","goal":"Thai","time":"English","state":"English","ends":"English"}],"shots":[{"keep":1,"scene":1},` + shotJSON + `]}` + "\n")
 	} else if in.ShotID == "" {
 		if in.Outline != "" {
 			fmt.Fprintf(&b, "The user approved this outline (JSON). Follow it exactly: the same title, characters with these looks, world, visual tone and scenes in this order with these seconds; break every scene beat into its shots and keep the key images. Outline: %s\n", in.Outline)
 		}
 		fmt.Fprintf(&b, "Task: plan the whole episode from the user's request. Total length must be exactly %d seconds (the sum of all shot seconds), so plan about %d shots of 4-8 seconds each (more, shorter shots for a trailer, a fight or a montage), grouped into scenes of 2-5 shots from different camera angles; never pad with long static shots.\n", in.TargetSeconds, filmPlanShotCount(in.TargetSeconds))
 		b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
-		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences telling the user what you made","title":"Thai","logline":"Thai","synopsis":"Thai, <=800 chars","theme":"Thai","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"shots":[` + shotJSON + `]}` + "\n")
+		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences telling the user what you made","title":"Thai","logline":"Thai","synopsis":"Thai, <=800 chars","theme":"Thai","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","goal":"Thai","time":"English","state":"English","ends":"English"}],"shots":[` + shotJSON + `]}` + "\n")
 	} else {
 		fmt.Fprintf(&b, "Task: rewrite only shot number %d (1-based) following the user's instruction. Keep its seconds unless asked. Use only existing elements, plus new ones in \"elements\" if the instruction needs them. Keep continuity with the neighboring shots.\n", in.ShotIndex+1)
 		b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
@@ -812,6 +820,9 @@ func (f *FilmFacade) planJob(c context.Context, j *models.FilmJob) error {
 			return nil, e
 		}
 		d.Shots = valid
+		if in.ShotID == "" {
+			d.Scenes = filmNextScenes(d.Scenes, out.Scenes, len(filmScenes(d.Shots)))
+		}
 		// An edit may leave the story fields empty; keep the current story then.
 		if in.ShotID == "" && (strings.TrimSpace(out.Title) != "" || strings.TrimSpace(out.Synopsis) != "" || d.Story == nil) {
 			next := filmStory{Title: directorClipRunes(out.Title, 120), Logline: directorClipRunes(out.Logline, 600), Synopsis: directorClipRunes(out.Synopsis, 1200), Theme: directorClipRunes(out.Theme, 400)}
@@ -971,9 +982,9 @@ func (f *FilmFacade) queueOpsPlan(d *filmDocument, ep *models.FilmEpisode, s *mo
 		}
 	}
 	byID := filmElementMap(elements)
-	snap := filmPlanJob{Mode: filmPlanModeOps, Target: label, Prompt: prompt, ShotIndex: -1, TargetSeconds: d.TargetSeconds, Style: s.Style, Filmed: filmFilmed(s.Style), Ratio: s.AspectRatio, Model: f.options.AnalysisModel, Story: d.Story, Skills: filmPlanSkills(d), Elements: []filmPlanElement{}, Shots: []filmPlanShot{}}
+	snap := filmPlanJob{Mode: filmPlanModeOps, Target: label, Prompt: prompt, ShotIndex: -1, TargetSeconds: d.TargetSeconds, Style: s.Style, Filmed: filmFilmed(s.Style), Ratio: s.AspectRatio, Model: f.options.AnalysisModel, Story: d.Story, Outline: d.Outline, Scenes: filmAlignedScenes(d), Skills: filmPlanSkills(d), Elements: []filmPlanElement{}, Shots: []filmPlanShot{}}
 	for i := range elements {
-		snap.Elements = append(snap.Elements, filmPlanElement{Kind: elements[i].Kind, Name: elements[i].Name, Spec: elements[i].Spec, Subject: filmSubjectOf(&elements[i])})
+		snap.Elements = append(snap.Elements, filmPlanElement{Kind: elements[i].Kind, Name: elements[i].Name, Spec: elements[i].Spec, Subject: filmSubjectOf(&elements[i]), CurrentVoice: filmPlanCurrentVoice(&elements[i])})
 	}
 	for i := range d.Shots {
 		p := filmPlanShotOf(&d.Shots[i], byID)

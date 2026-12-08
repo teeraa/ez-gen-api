@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/ez-gen/ez-gen-api/apps/dto"
@@ -51,9 +52,13 @@ func (h *MarketplaceHandler) RegisterRoutes(r fiber.Router) {
 	g.Post("/products/:id/contents", h.CreateContent)
 	g.Get("/promo-options", h.PromoOptions)
 	g.Post("/products/:id/promo-script", ai, h.PromoScript)
+	g.Post("/products/:id/post-caption", ai, h.PostCaption)
 	g.Post("/products/:id/promo-clips", h.CreatePromoClip)
 	g.Post("/products/:id/promo-check", h.PromoCheck)
 	g.Post("/contents/:id/finalize", h.FinalizePromoClip)
+	g.Get("/products/:id/links", h.ListLinks)
+	g.Post("/products/:id/links", h.CreateLink)
+	g.Delete("/links/:id", h.DeleteLink)
 	g.Get("/products/:id/publishes", h.ListPublishes)
 	g.Post("/products/:id/publishes", h.CreatePublish)
 	g.Get("/products/:id/sales", h.GetSales)
@@ -71,6 +76,11 @@ func marketplaceError(c *fiber.Ctx, err error) error {
 	var rule *facade.MarketplaceRuleError
 	if errors.As(err, &rule) {
 		return utils.Error(c, fiber.StatusUnprocessableEntity, "RULE_MUST", "บทมีคำที่เสี่ยงผิดกฎโฆษณา กรุณาแก้ตามที่ระบบแนะนำก่อนสร้างคลิป", rule.Hits)
+	}
+	var long *facade.MarketplaceVoiceLengthError
+	if errors.As(err, &long) {
+		msg := fmt.Sprintf("บทพากย์พูดจริงยาว %.1f วินาที แต่คลิป %d วินาทีพูดได้ไม่เกิน %.1f วินาที ตัดบทให้สั้นลงหรือเพิ่มความยาวคลิป (คืนพอยต์เสียงแล้ว)", long.Seconds, long.Clip, long.Limit)
+		return utils.Error(c, fiber.StatusUnprocessableEntity, "VOICE_TOO_LONG", msg, fiber.Map{"seconds": long.Seconds, "limit": long.Limit})
 	}
 	switch {
 	case errors.Is(err, facade.ErrMarketplaceLimit):
@@ -146,6 +156,7 @@ func shopInput(req requests.MarketplaceShopRequest) facade.MarketplaceShopInput 
 		Phone: req.Phone, Email: req.Email, LineID: req.LineID, Website: req.Website, Address: req.Address,
 		BrandTone: req.BrandTone, TargetAudience: req.TargetAudience,
 		TiktokShopURL: req.TiktokShopURL, ShopeeURL: req.ShopeeURL, LazadaURL: req.LazadaURL, Status: req.Status,
+		Kind: req.Kind,
 	}
 }
 
@@ -215,6 +226,8 @@ func productInput(req requests.MarketplaceProductRequest) facade.MarketplaceProd
 		Name: req.Name, Description: req.Description, SellingPoints: req.SellingPoints, Category: req.Category, SKU: req.SKU,
 		Price: req.Price, Stock: req.Stock, Status: req.Status, ImageUploadIDs: req.ImageUploadIDs,
 		TiktokShopURL: req.TiktokShopURL, ShopeeURL: req.ShopeeURL, LazadaURL: req.LazadaURL,
+		AffiliatePlatform: req.AffiliatePlatform, ProductURL: req.ProductURL, SourceShop: req.SourceShop, TermsNote: req.TermsNote,
+		CommissionRate: req.CommissionRate, AffiliateURL: req.AffiliateURL, AffiliateLinkLabel: req.AffiliateLinkLabel,
 	}
 }
 
@@ -305,6 +318,45 @@ func (h *MarketplaceHandler) PromoScript(c *fiber.Ctx) error {
 	return utils.Success(c, fiber.StatusOK, out)
 }
 
+func (h *MarketplaceHandler) ListLinks(c *fiber.Ctx) error {
+	items, err := h.facade.ListLinks(c.Context(), c.Params("id"), userIDOf(c))
+	if err != nil {
+		return marketplaceError(c, err)
+	}
+	return utils.Success(c, fiber.StatusOK, fiber.Map{"items": items})
+}
+
+func (h *MarketplaceHandler) CreateLink(c *fiber.Ctx) error {
+	var req requests.MarketplaceLinkRequest
+	if ok, sent := marketplaceBody(c, &req); !ok {
+		return sent
+	}
+	out, err := h.facade.CreateLink(c.Context(), c.Params("id"), userIDOf(c), facade.MarketplaceLinkInput{Platform: req.Platform, URL: req.URL, Label: req.Label})
+	if err != nil {
+		return marketplaceError(c, err)
+	}
+	return utils.Success(c, fiber.StatusCreated, out)
+}
+
+func (h *MarketplaceHandler) DeleteLink(c *fiber.Ctx) error {
+	if err := h.facade.DeleteLink(c.Context(), c.Params("id"), userIDOf(c)); err != nil {
+		return marketplaceError(c, err)
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (h *MarketplaceHandler) PostCaption(c *fiber.Ctx) error {
+	var req requests.MarketplacePostCaptionRequest
+	if ok, sent := marketplaceBody(c, &req); !ok {
+		return sent
+	}
+	out, err := h.facade.PostCaption(c.Context(), c.Params("id"), userIDOf(c), facade.MarketplaceCaptionInput{Platform: req.Platform, ContentID: req.ContentID})
+	if err != nil {
+		return marketplaceError(c, err)
+	}
+	return utils.Success(c, fiber.StatusOK, out)
+}
+
 func (h *MarketplaceHandler) PromoCheck(c *fiber.Ctx) error {
 	var req requests.MarketplacePromoCheckRequest
 	if ok, sent := marketplaceBody(c, &req); !ok {
@@ -368,7 +420,7 @@ func (h *MarketplaceHandler) CreatePublish(c *fiber.Ctx) error {
 		return sent
 	}
 	dto, err := h.facade.CreatePublish(c.Context(), c.Params("id"), userIDOf(c), facade.MarketplacePublishInput{
-		ContentID: req.ContentID, Platform: req.Platform, Caption: req.Caption, PostURL: req.PostURL, PostedOn: req.PostedOn,
+		ContentID: req.ContentID, Platform: req.Platform, Caption: req.Caption, PostURL: req.PostURL, PostedOn: req.PostedOn, LinkID: req.LinkID,
 	})
 	if err != nil {
 		return marketplaceError(c, err)

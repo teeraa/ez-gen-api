@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ez-gen/ez-gen-api/apps/dto"
+	"github.com/ez-gen/ez-gen-api/apps/models"
 	"github.com/ez-gen/ez-gen-api/apps/repositories"
 )
 
@@ -57,6 +58,14 @@ func (f *showcaseFacade) List(ctx context.Context) ([]dto.ShowcaseItemDTO, error
 	}
 	items := make([]dto.ShowcaseItemDTO, 0, len(rows))
 	for _, row := range rows {
+		if row.FilmShotID != nil {
+			key, seconds, ok := showcaseFilmClip(row.FilmDocument, *row.FilmShotID)
+			if !ok {
+				log.Printf("[showcase] film item=%s shot=%s has no finished clip", row.ID, *row.FilmShotID)
+				continue
+			}
+			row.OutputMediaKey, row.DurationSeconds, row.OutputThumbKey, row.OutputMediaType = key, seconds, nil, nil
+		}
 		// Provider URLs expire within a day and would leak BytePlus links.
 		if isProviderURL(row.OutputMediaKey) {
 			continue
@@ -89,4 +98,25 @@ func (f *showcaseFacade) List(ctx context.Context) ([]dto.ShowcaseItemDTO, error
 		f.cacheTTL = showcaseEmptyCacheTTL
 	}
 	return items, nil
+}
+
+// showcaseFilmClip finds a film-menu shot's finished clip in its episode document.
+func showcaseFilmClip(document []byte, shotID string) (key string, seconds int, ok bool) {
+	d, err := filmDecode(&models.FilmEpisode{Document: document})
+	if err != nil {
+		return "", 0, false
+	}
+	for _, sh := range d.Shots {
+		if sh.ID != shotID {
+			continue
+		}
+		if v := sh.Video; v != nil && v.Status == "succeeded" && v.ClipKey != "" {
+			if v.Seconds > 0 {
+				return v.ClipKey, v.Seconds, true
+			}
+			return v.ClipKey, sh.Seconds, true
+		}
+		return "", 0, false
+	}
+	return "", 0, false
 }

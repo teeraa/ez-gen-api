@@ -80,6 +80,8 @@ type pipelineVoiceState struct {
 	DubbedKey string `json:"dubbedKey,omitempty"`
 	// Native: LineKey is only a voice sample and the video model speaks the line (no track, no dub).
 	Native bool `json:"native,omitempty"`
+	// Gender is the gender heard in the voice sample (pitch), named in the video prompt.
+	Gender string `json:"gender,omitempty"`
 }
 
 // dubbed reports whether the pipeline mixes its line over the clip (pipelines from before native speech).
@@ -128,7 +130,7 @@ func (f *PipelineFacade) speakVoice(c context.Context, p *models.StudioPipeline,
 	// Same line in the same voice as an earlier video: reuse its voice sample instead of speaking
 	// (and charging) it again.
 	if prev := f.reusableVoice(c, p, frozen); prev != nil {
-		st.LineKey, st.Seconds, st.Native = prev.LineKey, prev.Seconds, true
+		st.LineKey, st.Seconds, st.Native, st.Gender = prev.LineKey, prev.Seconds, true, prev.Gender
 		pipelineVoiceWrite(p, st)
 		log.Printf("pipeline: id=%s reuses the voice sample of an earlier video", p.ID)
 		p.Stage = "video"
@@ -151,7 +153,7 @@ func (f *PipelineFacade) speakVoice(c context.Context, p *models.StudioPipeline,
 		return fail("VOICE_FAILED", "สร้างเสียงพากย์ไม่สำเร็จ กรุณาลองใหม่", e)
 	}
 	defer os.RemoveAll(dir)
-	path, seconds, e := f.speakSample(c, user, *frozen.Voice, in.Dialogue, pipelineVoiceNote(in.ScenePrompt), dir)
+	path, seconds, gender, e := f.speakSample(c, user, *frozen.Voice, in.Dialogue, pipelineVoiceNote(in.ScenePrompt), dir)
 	switch {
 	case errors.Is(e, ErrValidation):
 		return fail("VOICE_NOT_FOUND", "ไม่พบเสียงที่เลือก (อาจถูกลบไปแล้ว) กรุณาเลือกเสียงใหม่แล้วสร้างคำขอใหม่", e)
@@ -170,7 +172,11 @@ func (f *PipelineFacade) speakVoice(c context.Context, p *models.StudioPipeline,
 	if e = f.storage.Upload(c, key, line, "audio/mpeg"); e != nil {
 		return fail("VOICE_FAILED", "บันทึกเสียงพากย์ไม่สำเร็จ กรุณาลองใหม่", e)
 	}
-	st.LineKey, st.Seconds, st.At, st.TrackKey, st.Native = key, seconds, 0, "", true
+	st.LineKey, st.Seconds, st.At, st.TrackKey, st.Native, st.Gender = key, seconds, 0, "", true, gender
+	if in.DurationSeconds > 0 && seconds > float64(in.DurationSeconds)-0.5 {
+		// The model speaks at its own (usually quicker) pace, so the clip is still made; the line may be rushed or cut.
+		log.Printf("pipeline: id=%s voice sample %.1fs is about as long as the %ds clip", p.ID, seconds, in.DurationSeconds)
+	}
 	pipelineVoiceWrite(p, st)
 	p.Stage = "video"
 	return nil
@@ -178,14 +184,16 @@ func (f *PipelineFacade) speakVoice(c context.Context, p *models.StudioPipeline,
 
 // speakSample speaks the line once with the production-sound treatment, at its own pace: it is only
 // a sample of the voice (the video model speaks the line), so it is never sped up to fit the clip.
-func (f *PipelineFacade) speakSample(c context.Context, user string, v models.CharacterVoice, text, note, dir string) (string, float64, error) {
+// Its length times the end of the speech and its pitch gives the speaker's gender for the prompt
+// (0 and "" when ffmpeg cannot tell).
+func (f *PipelineFacade) speakSample(c context.Context, user string, v models.CharacterVoice, text, note, dir string) (string, float64, string, error) {
 	audio, e := f.voice.Voices.SpeakLine(c, user, v, text, note)
 	if e != nil {
-		return "", 0, e
+		return "", 0, "", e
 	}
 	raw := filepath.Join(dir, "line-raw.mp3")
 	if e = os.WriteFile(raw, audio, 0o600); e != nil {
-		return "", 0, e
+		return "", 0, "", e
 	}
 	out := filepath.Join(dir, "line.mp3")
 	if e = videoprocessing.TreatDialogueFile(c, raw, out, 1); e != nil {
@@ -199,8 +207,17 @@ func (f *PipelineFacade) speakSample(c context.Context, user string, v models.Ch
 		log.Printf("pipeline: voice sample length unknown: %v", e)
 		d = 0
 	}
-	return out, math.Round(d*1000) / 1000, nil
+	gender := ""
+	if hz, e := pipelineSamplePitch(c, out); e == nil {
+		gender = videoprocessing.PitchGender(hz)
+	} else {
+		log.Printf("pipeline: voice sample pitch unknown: %v", e)
+	}
+	return out, math.Round(d*1000) / 1000, gender, nil
 }
+
+// pipelineSamplePitch measures a voice sample's median pitch; a variable so tests need no ffmpeg.
+var pipelineSamplePitch = videoprocessing.MedianPitch
 
 // pipelineVoiceLookback is how many of the user's latest pipelines are searched for a line to reuse.
 const pipelineVoiceLookback = 30

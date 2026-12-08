@@ -19,6 +19,43 @@ type fakeMarketplaceRepo struct {
 	contents  map[uuid.UUID]*models.MarketplaceContent
 	publishes map[uuid.UUID]*models.MarketplacePublish
 	sales     map[string]*models.MarketplaceSale
+	links     []*models.MarketplaceAffiliateLink
+}
+
+func (r *fakeMarketplaceRepo) ListLinks(_ context.Context, pid, uid uuid.UUID) ([]models.MarketplaceAffiliateLink, error) {
+	out := []models.MarketplaceAffiliateLink{}
+	for _, l := range r.links {
+		if l.ProductID == pid && l.UserID == uid {
+			out = append(out, *l)
+		}
+	}
+	return out, nil
+}
+
+func (r *fakeMarketplaceRepo) FindLink(_ context.Context, id, uid uuid.UUID) (*models.MarketplaceAffiliateLink, error) {
+	for _, l := range r.links {
+		if l.ID == id && l.UserID == uid {
+			c := *l
+			return &c, nil
+		}
+	}
+	return nil, repositories.ErrNotFound
+}
+
+func (r *fakeMarketplaceRepo) CreateLink(_ context.Context, l *models.MarketplaceAffiliateLink) error {
+	l.ID = uuid.New()
+	r.links = append(r.links, l)
+	return nil
+}
+
+func (r *fakeMarketplaceRepo) DeleteLink(_ context.Context, id, uid uuid.UUID) error {
+	for i, l := range r.links {
+		if l.ID == id && l.UserID == uid {
+			r.links = append(r.links[:i], r.links[i+1:]...)
+			return nil
+		}
+	}
+	return repositories.ErrNotFound
 }
 
 func newFakeMarketplaceRepo() *fakeMarketplaceRepo {
@@ -125,7 +162,8 @@ func (r *fakeMarketplaceRepo) UpdateProduct(_ context.Context, id, uid uuid.UUID
 	if !ok || p.UserID != uid {
 		return repositories.ErrNotFound
 	}
-	p.Name, p.PriceMinor, p.Images = f.Name, f.PriceMinor, f.Images
+	p.Name, p.PriceMinor, p.Images, p.Stock, p.SKU = f.Name, f.PriceMinor, f.Images, f.Stock, f.SKU
+	p.AffiliatePlatform, p.ProductURL, p.SourceShop, p.CommissionBps, p.PriceCheckedAt, p.TermsNote = f.AffiliatePlatform, f.ProductURL, f.SourceShop, f.CommissionBps, f.PriceCheckedAt, f.TermsNote
 	return nil
 }
 

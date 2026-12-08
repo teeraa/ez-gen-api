@@ -25,8 +25,11 @@ type MarketplaceShop struct {
 	ShopeeURL      string     `gorm:"column:shopee_url;not null;default:''"`
 	LazadaURL      string     `gorm:"column:lazada_url;not null;default:''"`
 	Status         string     `gorm:"not null;default:'active'"`
-	AITrends       []byte     `gorm:"column:ai_trends;type:jsonb"`
-	AITrendsAt     *time.Time `gorm:"column:ai_trends_at"`
+	// Kind is 'seller' (the user's own store) or 'affiliate' (other stores' products for a
+	// commission); fixed at creation.
+	Kind       string     `gorm:"not null;default:'seller'"`
+	AITrends   []byte     `gorm:"column:ai_trends;type:jsonb"`
+	AITrendsAt *time.Time `gorm:"column:ai_trends_at"`
 }
 
 func (MarketplaceShop) TableName() string { return "marketplace_shops" }
@@ -50,6 +53,17 @@ type MarketplaceProduct struct {
 	LazadaURL     string     `gorm:"column:lazada_url;not null;default:''"`
 	AISuggestion  []byte     `gorm:"column:ai_suggestion;type:jsonb"`
 	AISuggestedAt *time.Time `gorm:"column:ai_suggested_at"`
+	// SourceType is where the data comes from; every product so far is typed in by the user.
+	SourceType string `gorm:"column:source_type;not null;default:'manual_import'"`
+	// Affiliate products only: the platform the merchant sells on, the product page, the merchant,
+	// the commission the user was told (basis points, 1250 = 12.5 %; nil = unknown), when the price
+	// was last checked and the program's promotion terms. Links are MarketplaceAffiliateLink rows.
+	AffiliatePlatform string     `gorm:"column:affiliate_platform;not null;default:''"`
+	ProductURL        string     `gorm:"column:product_url;not null;default:''"`
+	SourceShop        string     `gorm:"column:source_shop;not null;default:''"`
+	CommissionBps     *int       `gorm:"column:commission_bps"`
+	PriceCheckedAt    *time.Time `gorm:"column:price_checked_at"`
+	TermsNote         string     `gorm:"column:terms_note;not null;default:''"`
 }
 
 func (MarketplaceProduct) TableName() string { return "marketplace_products" }
@@ -69,15 +83,31 @@ type MarketplaceContent struct {
 
 func (MarketplaceContent) TableName() string { return "marketplace_contents" }
 
+// MarketplaceAffiliateLink is a creator's tracking link for a product, stored exactly as the
+// affiliate program gave it. One product can have several (per platform, per campaign).
+type MarketplaceAffiliateLink struct {
+	Base
+	UserID       uuid.UUID `gorm:"type:uuid;not null"`
+	ProductID    uuid.UUID `gorm:"type:uuid;not null"`
+	Platform     string    `gorm:"not null"`
+	AffiliateURL string    `gorm:"column:affiliate_url;not null"`
+	Label        string    `gorm:"not null;default:''"`
+	Status       string    `gorm:"not null;default:'active'"`
+}
+
+func (MarketplaceAffiliateLink) TableName() string { return "marketplace_affiliate_links" }
+
 type MarketplacePublish struct {
 	Base
 	UserID    uuid.UUID  `gorm:"type:uuid;not null;index"`
 	ProductID uuid.UUID  `gorm:"type:uuid;not null;index"`
 	ContentID *uuid.UUID `gorm:"column:content_id;type:uuid"`
-	Platform  string     `gorm:"not null"`
-	Caption   string     `gorm:"not null;default:''"`
-	PostURL   string     `gorm:"column:post_url;not null;default:''"`
-	PostedOn  time.Time  `gorm:"column:posted_on;type:date;not null"`
+	// LinkID is the affiliate link the post used, if any.
+	LinkID   *uuid.UUID `gorm:"column:link_id;type:uuid"`
+	Platform string     `gorm:"not null"`
+	Caption  string     `gorm:"not null;default:''"`
+	PostURL  string     `gorm:"column:post_url;not null;default:''"`
+	PostedOn time.Time  `gorm:"column:posted_on;type:date;not null"`
 }
 
 func (MarketplacePublish) TableName() string { return "marketplace_publishes" }

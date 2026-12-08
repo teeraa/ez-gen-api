@@ -30,6 +30,13 @@ type Inputs struct {
 	// films do): the video model speaks the line itself in that timbre, so lips and words come
 	// from one model. Takes precedence over DialogueAudio.
 	VoiceSample bool
+	// SpeechSeconds is the measured length of the voice sample (0 = unknown) and ClipSeconds the
+	// clip length: together they say when the speech must be over, so the model does not fill the
+	// rest of the clip with words of its own.
+	SpeechSeconds float64
+	ClipSeconds   int
+	// VoiceGender is the gender heard in the voice sample ("male"/"female"/"" unknown).
+	VoiceGender string
 	// Characters featured in the scene, in billing order (at most 3).
 	Characters []CharacterInputs
 	// Style profile to draw visual/tone tokens from.
