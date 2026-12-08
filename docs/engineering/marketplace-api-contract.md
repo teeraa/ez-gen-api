@@ -110,3 +110,38 @@ so the UI marks it as unverified. No affiliate or social API is called; nothing 
   free). AI limiter applies.
 - Affiliate copy that speaks for the store (`ร้านเรา`, `ทักแชท` ...) gets a `warn` hit
   `affiliate-store-voice` in `post-caption`, `promo-script` and `promo-check`.
+
+## Send to TikTok (Content Posting API, inbox drafts)
+
+Off unless `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` and `TIKTOK_REDIRECT_URL` are set (the
+redirect must be registered on the TikTok app). Scopes requested: `user.info.basic`, `video.upload`.
+Tokens are stored AES-GCM encrypted in `tiktok_accounts` (key derived from `JWT_SECRET`;
+rotating `JWT_SECRET` means users reconnect). Migration `055_tiktok_accounts.sql`.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/marketplace/tiktok/account` | `{configured, connected, displayName, avatarUrl, scopes, canDraft, needsReconnect}` |
+| POST | `/marketplace/tiktok/connect` | `{url}`: TikTok authorization page; state is signed, bound to the user, 10 min |
+| POST | `/marketplace/tiktok/callback` | body `{code, state}` from the redirect page; returns the account |
+| DELETE | `/marketplace/tiktok/account` | revokes (best effort) and deletes tokens; 204 |
+| POST | `/marketplace/contents/:id/tiktok` | 202 `TikTokPost`; sends a finished promo clip to the creator's inbox in the background |
+| GET | `/marketplace/contents/:id/tiktok` | latest 5 sends of the clip, newest first (the newest is refreshed from TikTok) |
+| GET | `/marketplace/tiktok/posts/:id` | one send; refreshed from TikTok while `state` is `sending` |
+
+`TikTokPost.state`: `sending` → `inbox` (waiting in the TikTok app inbox; the creator edits the
+caption, adds the product link and posts) → `posted`, or `failed` with `failReason`.
+Errors: `TIKTOK_UNAVAILABLE` 503, `TIKTOK_NOT_CONNECTED` / `TIKTOK_RECONNECT` / `TIKTOK_SCOPE_MISSING` /
+`CLIP_NOT_READY` / `TIKTOK_BUSY` 409, `TIKTOK_STATE_INVALID` 400, `TIKTOK_FAILED` 502.
+
+### Direct Post (scope `video.publish`, migration `056_tiktok_direct_post.sql`)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/marketplace/tiktok/creator` | fresh creator_info: `{nickname, username, avatarUrl, privacyLevelOptions, commentDisabled, duetDisabled, stitchDisabled, maxVideoSeconds}` |
+| POST | `/marketplace/contents/:id/tiktok` | body `{mode:"direct", title, privacyLevel, allowComment, allowDuet, allowStitch, brandOrganic, brandContent}`; no body or `mode:"inbox"` sends a draft |
+
+The API re-reads creator_info before posting and refuses a privacy level TikTok did not offer, branded
+content set to SELF_ONLY, or a clip longer than `maxVideoSeconds`. Interactions are off unless allowed
+and not disabled by the creator. `is_aigc` is always true. Unaudited apps: SELF_ONLY only, private
+accounts only, at most 5 posting users per 24 h. Errors: `TIKTOK_PUBLISH_SCOPE_MISSING` / `TIKTOK_POST_LIMIT` 409,
+`TIKTOK_PRIVACY_INVALID` / `TIKTOK_BRANDED_PRIVATE` / `TIKTOK_VIDEO_TOO_LONG` / `TIKTOK_TITLE_TOO_LONG` 422.

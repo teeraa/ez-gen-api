@@ -21,6 +21,7 @@ import (
 	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
 	"github.com/ez-gen/ez-gen-api/apps/services/seedaudio"
 	"github.com/ez-gen/ez-gen-api/apps/services/storage"
+	"github.com/ez-gen/ez-gen-api/apps/services/tiktok"
 	"github.com/ez-gen/ez-gen-api/apps/services/videoprocessing"
 	"github.com/ez-gen/ez-gen-api/apps/utils"
 	"github.com/ez-gen/ez-gen-api/middlewares"
@@ -137,6 +138,12 @@ func main() {
 		BodyLimit:                    55 << 20, // Existing upload contract allows 50 MiB audio plus multipart overhead.
 		ReadTimeout:                  60 * time.Second,
 		WriteTimeout:                 150 * time.Second,
+		// c.IP() (and every per-IP limiter) uses the visitor address the web server forwards,
+		// accepted only from TRUSTED_PROXIES; other callers are keyed by their own address.
+		ProxyHeader:             "X-Client-IP",
+		EnableTrustedProxyCheck: true,
+		TrustedProxies:          cfg.TrustedProxies,
+		EnableIPValidation:      true,
 		// Never forward framework error details to the client.
 		ErrorHandler: func(c *fiber.Ctx, err error) error {
 			var fe *fiber.Error
@@ -281,7 +288,16 @@ func main() {
 	// Promo voice-overs are spoken like สร้างวิดีโอ dialogue: a Voice-menu voice (seed-audio) sample.
 	marketplaceOptions.Voice = facade.MarketplaceVoiceOptions{Voices: voiceFacade, Storage: storageClient}
 	marketplaceOptions.Media = storageClient
-	handler.NewMarketplaceHandler(facade.NewMarketplaceFacade(repositories.NewMarketplaceRepository(database), uploadRepo, storageClient, marketplaceOptions), 6).RegisterRoutes(apiV1)
+	marketplaceRepo := repositories.NewMarketplaceRepository(database)
+	handler.NewMarketplaceHandler(facade.NewMarketplaceFacade(marketplaceRepo, uploadRepo, storageClient, marketplaceOptions), 6).RegisterRoutes(apiV1)
+
+	// Send to TikTok (/api/v1/marketplace/tiktok, /contents/:id/tiktok): Login Kit + Content Posting
+	// API. Clips go to the creator's TikTok inbox as drafts. Off when TIKTOK_* is not set.
+	tiktokClient := tiktok.New(tiktok.Config{ClientKey: cfg.TikTokClientKey, ClientSecret: cfg.TikTokClientSecret, RedirectURL: cfg.TikTokRedirectURL})
+	if !tiktokClient.Configured() {
+		log.Println("[tiktok] posting disabled: TIKTOK_CLIENT_KEY, TIKTOK_CLIENT_SECRET or TIKTOK_REDIRECT_URL is empty")
+	}
+	handler.NewTikTokHandler(facade.NewTikTokFacade(tiktokClient, repositories.NewTikTokRepository(database), marketplaceRepo, marketplaceOptions.Jobs, cfg.JWTSecret)).RegisterRoutes(apiV1)
 
 	// Dashboard and cross-menu work library (/api/v1/overview): read-only counts and finished work.
 	handler.NewOverviewHandler(facade.NewOverviewFacade(repositories.NewOverviewRepository(database), storageClient)).RegisterRoutes(apiV1)

@@ -46,7 +46,7 @@ Write `docs/engineering/tasks/<task-id>.md` at workspace root when available, ot
 | `database-reviewer` | Schema, migration, or query change |
 | `modelark-specialist` | Provider behavior or client change |
 | `video-prompt-specialist` | Director realistic/cinematic prompt, synthetic prepass, provider rejection diagnosis |
-| `security-reviewer` | Auth, input, upload, external call, or disclosure change |
+| `security-reviewer` | Auth, input, upload, external call, or disclosure change; AI planner/agent prompts built from user text; paid provider spend or points; share tokens, storage keys, exports or deletes. Uses the vendored `security-audit` skill (`.claude/skills/security-audit/`) |
 | `verification-engineer` | Run acceptance gates; record evidence |
 | `independent-auditor` | Final audit before acceptance; must be fresh agent |
 

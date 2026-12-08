@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	f "github.com/ez-gen/ez-gen-api/apps/facade"
 	req "github.com/ez-gen/ez-gen-api/apps/requests"
@@ -25,11 +26,29 @@ func NewStudioHandler(facade *f.StudioFacade, jobsPerMinute int) *StudioHandler 
 	return &StudioHandler{facade: facade, jobsPerMinute: jobsPerMinute}
 }
 func (h *StudioHandler) RegisterAuth(r fiber.Router) {
-	rate := limiter.New(limiter.Config{Max: 10, Expiration: time.Minute, LimitReached: func(c *fiber.Ctx) error {
+	perIP, perEmail := authLimiters()
+	r.Post("/auth/register", perIP, h.register)
+	r.Post("/auth/login", perIP, perEmail, h.login)
+}
+
+// authLimiters returns a per-visitor-IP limit for sign-in and sign-up, and a per-email
+// limit on failed sign-ins so password guessing is bounded even across many IPs.
+func authLimiters() (perIP, perEmail fiber.Handler) {
+	perIP = limiter.New(limiter.Config{Max: 10, Expiration: time.Minute, LimitReached: func(c *fiber.Ctx) error {
 		return utils.Error(c, 429, "RATE_LIMITED", "เข้าสู่ระบบบ่อยเกินไป กรุณารอสักครู่แล้วลองอีกครั้ง", nil)
 	}})
-	r.Post("/auth/register", rate, h.register)
-	r.Post("/auth/login", rate, h.login)
+	perEmail = limiter.New(limiter.Config{Max: 10, Expiration: 15 * time.Minute, KeyGenerator: authEmailKey, SkipSuccessfulRequests: true, LimitReached: func(c *fiber.Ctx) error {
+		return utils.Error(c, 429, "RATE_LIMITED", "ใส่รหัสผ่านผิดหลายครั้ง กรุณารอ 15 นาทีแล้วลองอีกครั้ง", nil)
+	}})
+	return perIP, perEmail
+}
+
+func authEmailKey(c *fiber.Ctx) string {
+	var body struct {
+		Email string `json:"email"`
+	}
+	_ = json.Unmarshal(c.Body(), &body)
+	return "login:" + strings.ToLower(strings.TrimSpace(body.Email))
 }
 func (h *StudioHandler) RegisterRoutes(r fiber.Router) {
 	r.Get("/auth/me", h.me)

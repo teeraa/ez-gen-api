@@ -113,9 +113,19 @@ type Config struct {
 	PublicWebBaseURL string
 	// PublicRateLimitPerMinute caps unauthenticated requests per client IP.
 	PublicRateLimitPerMinute int
+	// TrustedProxies lists the web servers (IPs or CIDRs) allowed to name the visitor's
+	// address in X-Client-IP. Every visitor reaches this API through the web server, so
+	// without it all per-IP limits share one bucket.
+	TrustedProxies []string
 
 	RateLimitJobsPerMinute   int
 	MaxConcurrentJobsPerUser int
+
+	// TikTok for Developers app (Login Kit + Content Posting API). All three empty turns the
+	// "send to TikTok" feature off. The redirect URL must match one registered on the app.
+	TikTokClientKey    string
+	TikTokClientSecret string
+	TikTokRedirectURL  string
 
 	// DevUserID is injected by DevAuth middleware when auth is disabled.
 	// Set to any UUID in .env for local development.
@@ -214,7 +224,11 @@ func Load() *Config {
 		CORSAllowedOrigins: getEnv("CORS_ALLOWED_ORIGINS", "http://localhost:3000"),
 
 		PublicWebBaseURL:         getEnv("PUBLIC_WEB_BASE_URL", "http://localhost:3000"),
+		TikTokClientKey:          strings.TrimSpace(os.Getenv("TIKTOK_CLIENT_KEY")),
+		TikTokClientSecret:       strings.TrimSpace(os.Getenv("TIKTOK_CLIENT_SECRET")),
+		TikTokRedirectURL:        strings.TrimSpace(os.Getenv("TIKTOK_REDIRECT_URL")),
 		PublicRateLimitPerMinute: getEnvInt("PUBLIC_RATE_LIMIT_PER_MINUTE", 120),
+		TrustedProxies:           getEnvList("TRUSTED_PROXIES", "127.0.0.1,::1"),
 
 		RateLimitJobsPerMinute:   getEnvInt("RATE_LIMIT_JOBS_PER_MINUTE", 10),
 		MaxConcurrentJobsPerUser: getEnvInt("MAX_CONCURRENT_JOBS_PER_USER", 3),
@@ -228,6 +242,16 @@ func getEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func getEnvList(key, fallback string) []string {
+	out := []string{}
+	for _, v := range strings.Split(getEnv(key, fallback), ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func getEnvInt(key string, fallback int) int {
