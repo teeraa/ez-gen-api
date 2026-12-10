@@ -259,6 +259,20 @@ type FilmOutlineCard struct {
 	Characters []FilmOutlineCharacter `json:"characters"`
 	Scenes     []FilmOutlineScene     `json:"scenes"`
 	KeyImages  []string               `json:"keyImages"`
+	// Story engine: what drives the film, and what the ending pays off.
+	Want         string             `json:"want,omitempty"`
+	Obstacle     string             `json:"obstacle,omitempty"`
+	Stakes       string             `json:"stakes,omitempty"`
+	Turn         string             `json:"turn,omitempty"`
+	Ending       string             `json:"ending,omitempty"`
+	OpeningImage string             `json:"openingImage,omitempty"`
+	ClosingImage string             `json:"closingImage,omitempty"`
+	Setups       []FilmOutlineSetup `json:"setups,omitempty"`
+}
+
+type FilmOutlineSetup struct {
+	Plant  string `json:"plant"`
+	Payoff string `json:"payoff"`
 }
 
 type FilmOutlineCharacter struct {
@@ -278,4 +292,6 @@ type FilmPlan struct {
 	ShotID         string  `json:"shotId"`
 	Target         string  `json:"target"`
 	FailureMessage *string `json:"failureMessage"`
+	// Phase is the director's current stage while it plans a whole episode ("" otherwise).
+	Phase string `json:"phase,omitempty"`
 }

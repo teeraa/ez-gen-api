@@ -328,7 +328,7 @@ func (f *VideoEditorAIChatFacade) Send(ctx context.Context, project, user string
 	if proposal := s.proposal(final); proposal != nil {
 		meta.Proposal = proposal
 	}
-	if failure != nil && final == "" && meta.Proposal == nil && s.jobID == "" {
+	if aiChatRefundable(failure, final, meta, s.jobID) {
 		// The model gave nothing the user can use; the message is not charged.
 		refundPoints(ctx, user, pointFeatureChat, pointRef)
 	}
@@ -517,6 +517,16 @@ func AIChatTimeout() time.Duration { return aiChatTimeout }
 
 // runAIChatLoop alternates model calls and tool runs until the model answers in text,
 // a step budget is spent or a call fails. Tool effects accumulate in s.
+// aiChatRefundable decides whether a message's flat charge is given back. A reply with nothing
+// usable is refunded, except when the client left after the model had already answered: the
+// stream handler cancels on disconnect, and refunding then would make every step free.
+func aiChatRefundable(failure error, final string, meta aiChatMeta, jobID string) bool {
+	if failure == nil || final != "" || meta.Proposal != nil || jobID != "" {
+		return false
+	}
+	return meta.Steps == 0 || !errors.Is(failure, context.Canceled)
+}
+
 func runAIChatLoop(ctx context.Context, caller editorai.ToolCaller, charge func() error, turns []editorai.ChatTurn, s *aiChatSession, emit func(dto.VideoEditorAIChatEventDTO)) (aiChatMeta, string, error) {
 	meta := aiChatMeta{Tools: []dto.VideoEditorAIChatToolDTO{}, Provider: caller.Name(), Model: caller.Model()}
 	final := ""

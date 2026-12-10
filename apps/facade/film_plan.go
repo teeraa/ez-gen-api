@@ -55,6 +55,8 @@ type filmPlanState struct {
 	ShotID         string  `json:"shotId,omitempty"`
 	Target         string  `json:"target,omitempty"`
 	FailureMessage *string `json:"failureMessage,omitempty"`
+	// Phase is the director's current stage (film_director.go), shown while it plans.
+	Phase string `json:"phase,omitempty"`
 }
 
 // LLM schema.
@@ -167,6 +169,21 @@ type filmOutline struct {
 		Beat    string `json:"beat"`
 	} `json:"scenes"`
 	KeyImages []string `json:"keyImages"`
+	// Story engine (film_director.go): what drives the film, so its scenes read as one story.
+	Want         string             `json:"want,omitempty"`
+	Obstacle     string             `json:"obstacle,omitempty"`
+	Stakes       string             `json:"stakes,omitempty"`
+	Turn         string             `json:"turn,omitempty"`
+	Ending       string             `json:"ending,omitempty"`
+	OpeningImage string             `json:"openingImage,omitempty"`
+	ClosingImage string             `json:"closingImage,omitempty"`
+	Setups       []filmOutlineSetup `json:"setups,omitempty"`
+}
+
+// filmOutlineSetup is something planted early that the ending pays off.
+type filmOutlineSetup struct {
+	Plant  string `json:"plant"`
+	Payoff string `json:"payoff"`
 }
 
 // text is the outline as the chat shows it.
@@ -177,6 +194,14 @@ func (o *filmOutline) text() string {
 	}
 	if o.Logline != "" {
 		fmt.Fprintf(&b, "%s\n", o.Logline)
+	}
+	if o.Want != "" || o.Obstacle != "" || o.Stakes != "" {
+		b.WriteString("\nแกนเรื่อง\n")
+		for _, l := range [][2]string{{"ต้องการ", o.Want}, {"อุปสรรค", o.Obstacle}, {"เดิมพัน", o.Stakes}, {"จุดหักมุม", o.Turn}, {"ตอนจบ", o.Ending}} {
+			if l[1] != "" {
+				fmt.Fprintf(&b, "• %s: %s\n", l[0], l[1])
+			}
+		}
 	}
 	if len(o.Characters) > 0 {
 		b.WriteString("\nตัวละคร\n")
@@ -194,6 +219,15 @@ func (o *filmOutline) text() string {
 		b.WriteString("\nลำดับฉาก\n")
 		for i, sc := range o.Scenes {
 			fmt.Fprintf(&b, "%d. %s (%d วิ) — %s\n", i+1, sc.Title, sc.Seconds, sc.Beat)
+		}
+	}
+	if o.OpeningImage != "" || o.ClosingImage != "" {
+		fmt.Fprintf(&b, "\nภาพเปิด: %s\nภาพปิด: %s\n", o.OpeningImage, o.ClosingImage)
+	}
+	if len(o.Setups) > 0 {
+		b.WriteString("\nปูไว้ → เก็บตอนจบ\n")
+		for _, st := range o.Setups {
+			fmt.Fprintf(&b, "• %s → %s\n", st.Plant, st.Payoff)
 		}
 	}
 	if len(o.KeyImages) > 0 {
@@ -245,9 +279,10 @@ func filmOutlinePrompt(in *filmPlanJob) string {
 	fmt.Fprintf(&b, "Visual style: %s. Aspect ratio %s. Total length: exactly %d seconds.\n", style, in.Ratio, in.TargetSeconds)
 	b.WriteString(`Task: turn the user's idea into a detailed, concrete outline. The idea may be one short line: treat it as a seed, not a limit. Invent specific, vivid details the user did not give: who the characters are (names that fit the world, age, face, build, costume with colors and materials, one distinctive mark, what they want), the era and place with their textures, the visual tone (light, color, weather), the conflict and a turn, and the 2-3 images the audience will remember. Never fall back on generic settings or stock characters. Keep everything the user did say, exactly. If there is a currentOutline and the user asks for changes, return the whole revised outline with only those changes.
 Scenes: split the film into scenes whose seconds add up to exactly the total; each scene is one moment in one place, 4-20 seconds for a short film, with one beat that moves the story (what happens, what changes).
+` + filmStoryCraft + `
 Only if the idea is too unclear to outline at all (for example a single unrelated word), return "question" (Thai, one short question offering 2-3 concrete directions) and leave the rest empty.
 ` + filmSkillsText(in.Skills))
-	b.WriteString(`Write everything in Thai. Return exactly JSON: {"reply":"Thai, one short sentence","question":"","title":"","logline":"one or two sentences","world":"era, place and their textures","look":"light, color, weather, camera feel","characters":[{"name":"","look":"face, build, costume with colors, distinctive mark, what they want"}],"scenes":[{"title":"","seconds":10,"beat":"what happens and what changes"}],"keyImages":["",""]}` + "\n")
+	b.WriteString(`Write everything in Thai. Return exactly JSON: {"reply":"Thai, one short sentence","question":"","title":"","logline":"one or two sentences","world":"era, place and their textures","look":"light, color, weather, camera feel","characters":[{"name":"","look":"face, build, costume with colors, distinctive mark, what they want"}],"want":"what the protagonist wants and pursues on screen","obstacle":"who or what blocks it","stakes":"what is lost if they fail","turn":"the choice or discovery that changes the pressure","ending":"how the ending answers the opening pressure","openingImage":"","closingImage":"echoes or reverses the opening image","setups":[{"plant":"a prop, line or gesture shown early","payoff":"how the ending uses it"}],"scenes":[{"title":"","seconds":10,"beat":"who wants what, what resists, what changes"}],"keyImages":["",""]}` + "\n")
 	fmt.Fprintf(&b, "Context: %s\n", ctx)
 	fmt.Fprintf(&b, "User request: %s\n", in.Prompt)
 	return b.String()
@@ -446,7 +481,6 @@ const filmCinemaRules = `
 - Close-ups are filmed, not posed: never a centred, frontal head-and-shoulders portrait in front of a scenic backdrop. The face sits on a third in three-quarter or profile, the eyes are on someone or something off-frame, a soft foreground (a shoulder, rain, smoke, a branch, a door edge) crosses the frame, the background is mostly out of focus, and the scene's own light falls on the face from the side. Prefer catching the character in the middle of a small action (wiping rain, tightening a grip, breathing out) over a still stare or a smirk at the lens.
 - Camera angle: never square-on. Place the camera 30-60 degrees off the subject's face line (three-quarter or profile), as if standing beside the other person or object they face; a person looking at a screen is seen from beside or behind the screen's edge, not from inside it. Vary height a little (slightly above or below eye level). Two people at once: one in three-quarter profile, the other in profile or over the shoulder, never both facing the lens. No frontal, centered, eye-level "portrait" framing.
 - Faces stay the same actor: every human character spec opens with nationality/ethnicity that fits the story's place (an ancient Chinese wuxia story: Chinese; a story in Thailand: Thai; never default to Thai), apparent age, then a precise face (face shape, eyes, eyebrows, nose, lips, skin tone, hair cut and colour, facial hair) and one distinctive mark (a mole, scar, ear piercing, glasses). Write age-appropriate detail so a 30-year-old never reads as a teenager.
-- Dialogue must fit its shot: Thai is spoken at about 8 characters a second, so all lines of a shot together hold at most (seconds - 1) x 8 Thai characters (a 6 s shot: 40 characters). Leave out "..." pauses in short shots; give a long speech its own longer shot. "delivery" never asks for slow speech or long pauses in a shot under 8 seconds.
 - Dialogue on screen like a real film: a line is most convincing when the speaker's mouth is not the subject. Prefer the listener's reaction, the speaker seen from behind or in profile, an over-the-shoulder shot from behind the speaker, or the speaker small in frame; keep at most one line per shot in a close, frontal view of the speaker's mouth.
 - Speakers are set before they speak: the dub starts about half a second into the shot, so a speaking character is already in frame and in position at the start of the shot. Never write an entrance, a walk-in, a turn toward camera, eating, drinking, laughing or kissing for a character while their line plays; put such business after the line or in another shot. A speaker who is the out-of-focus foreground shoulder or seen from behind keeps their back to camera for the whole shot (say so in "action"). "delivery" stays conversational (low or medium volume) unless the moment truly needs a shout.
 - An over-the-shoulder shot needs the foreground person: list that character in "characters" and say whose shoulder fills the foreground.
@@ -481,7 +515,7 @@ func filmPlanRulesText(filmed ...bool) string {
 		labels = append(labels, e.Label)
 	}
 	rules := strings.NewReplacer("%VOICES%", filmPlanVoiceGuide(), "%EMOTIONS%", strings.Join(labels, ", ")).Replace(filmPlanRules)
-	rules += filmSceneRules
+	rules += filmSceneRules + filmDialogueRule
 	if len(filmed) > 0 && filmed[0] {
 		rules += filmCinemaRules
 	}
@@ -503,7 +537,7 @@ func filmPlanPrompt(in *filmPlanJob) string {
 	var b strings.Builder
 	b.WriteString("You are a film director and screenwriter. The episode is generated shot by shot by a reference-to-video AI model that receives each element's reference image, so every shot must be self-contained and consistent.\n")
 	fmt.Fprintf(&b, "Visual style: %s. Aspect ratio %s.\n", style, in.Ratio)
-	shotJSON := `{"scene":1,"transition":"angle","seconds":5,"characters":["names"],"location":"name","props":["names"],"action":"English","blocking":"English","camera":"English","cuts":[{"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
+	shotJSON := filmShotJSON
 	if in.ShotID == "" && len(in.Shots) > 0 {
 		b.WriteString("Task: edit the existing episode following the user's request (add, remove, reorder, split or change shots or scenes). Return the complete new ordered shot list. For every existing shot that stays exactly as it is, return only {\"keep\": its no, \"scene\": n} so its finished video is kept; write a full shot only for new or changed shots. Change only what the request needs. Keep shot seconds unless asked; the total length may change. Only if the user clearly asks to start over, return all new shots. If the user names a total length, the sum of all shot seconds (kept shots included) must equal it exactly: add the seconds up before answering.\n")
 		total := 0
@@ -512,14 +546,14 @@ func filmPlanPrompt(in *filmPlanJob) string {
 		}
 		fmt.Fprintf(&b, "The episode is currently %d seconds long in %d shots.\n", total, len(in.Shots))
 		b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
-		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences telling the user what you changed","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","goal":"Thai","time":"English","state":"English","ends":"English"}],"shots":[{"keep":1,"scene":1},` + shotJSON + `]}` + "\n")
+		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences telling the user what you changed","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","goal":"Thai","time":"English","state":"English","ends":"English","want":"Thai","obstacle":"Thai","turn":"Thai"}],"shots":[{"keep":1,"scene":1},` + shotJSON + `]}` + "\n")
 	} else if in.ShotID == "" {
 		if in.Outline != "" {
 			fmt.Fprintf(&b, "The user approved this outline (JSON). Follow it exactly: the same title, characters with these looks, world, visual tone and scenes in this order with these seconds; break every scene beat into its shots and keep the key images. Outline: %s\n", in.Outline)
 		}
 		fmt.Fprintf(&b, "Task: plan the whole episode from the user's request. Total length must be exactly %d seconds (the sum of all shot seconds), so plan about %d shots of 4-8 seconds each (more, shorter shots for a trailer, a fight or a montage), grouped into scenes of 2-5 shots from different camera angles; never pad with long static shots.\n", in.TargetSeconds, filmPlanShotCount(in.TargetSeconds))
 		b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
-		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences telling the user what you made","title":"Thai","logline":"Thai","synopsis":"Thai, <=800 chars","theme":"Thai","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","goal":"Thai","time":"English","state":"English","ends":"English"}],"shots":[` + shotJSON + `]}` + "\n")
+		b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences telling the user what you made","title":"Thai","logline":"Thai","synopsis":"Thai, <=800 chars","theme":"Thai","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","goal":"Thai","time":"English","state":"English","ends":"English","want":"Thai","obstacle":"Thai","turn":"Thai"}],"shots":[` + shotJSON + `]}` + "\n")
 	} else {
 		fmt.Fprintf(&b, "Task: rewrite only shot number %d (1-based) following the user's instruction. Keep its seconds unless asked. Use only existing elements, plus new ones in \"elements\" if the instruction needs them. Keep continuity with the neighboring shots.\n", in.ShotIndex+1)
 		b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
@@ -691,6 +725,7 @@ func filmPlanShots(plan []filmPlanShot, ids []string, d *filmDocument, resolve f
 func (f *FilmFacade) planFail(c context.Context, j *models.FilmJob, message string, cause error) error {
 	if cause != nil {
 		log.Printf("film: plan job=%s failed: %v", j.ID, cause)
+		message = filmPlanBusyMessage(message, cause)
 	}
 	return f.store.CompleteEpisode(c, j, "failed", true, func(ep *models.FilmEpisode) error {
 		d, e := filmDecode(ep)
@@ -729,6 +764,13 @@ func (f *FilmFacade) planJob(c context.Context, j *models.FilmJob) error {
 	if in.Mode == filmPlanModeOutline {
 		return f.outlineJob(c, j, &in)
 	}
+	if f.directorPlanEnabled(&in) {
+		out, e := f.directorPlan(c, j, &in)
+		if e != nil {
+			return f.planFail(c, j, "ผู้กำกับวางเรื่องไม่สำเร็จ กรุณาลองใหม่", e)
+		}
+		return f.planApply(c, j, &in, out)
+	}
 	prompt := filmPlanPrompt(&in)
 	if in.Mode == filmPlanModeOps {
 		prompt = filmOpsPrompt(&in)
@@ -753,10 +795,43 @@ func (f *FilmFacade) planJob(c context.Context, j *models.FilmJob) error {
 	if in.Mode == filmPlanModeOps {
 		return f.planOpsJob(c, j, &in, &out)
 	}
+	f.planRepairDialogue(c, j, &in, prompt, &out)
+	return f.planApply(c, j, &in, out)
+}
+
+// planRepairDialogue asks the planner once more when its plan or rewritten shot breaks the dialogue
+// rule (film_dialogue.go). The repaired answer replaces the plan only when it is readable and has
+// shots; otherwise the plan stays and the reply names the shots that are still too long.
+func (f *FilmFacade) planRepairDialogue(c context.Context, j *models.FilmJob, in *filmPlanJob, prompt string, out *filmPlanOutput) {
+	shots := out.Shots
+	if in.ShotID != "" {
+		if out.Shot == nil {
+			return
+		}
+		shots = []filmPlanShot{*out.Shot}
+	}
+	issues := filmPlanDialogueIssues(shots)
+	if len(issues) == 0 {
+		return
+	}
+	log.Printf("film: plan job=%s dialogue repair: %s", j.ID, strings.Join(issues, "; "))
+	var fixed filmPlanOutput
+	if e := f.filmAnalyzeJSON(c, j, in.Model, prompt+filmDialogueRepair(issues), &fixed); e != nil {
+		log.Printf("film: plan job=%s dialogue repair failed: %v", j.ID, e)
+		return
+	}
+	if in.ShotID == "" && len(fixed.Shots) > 0 || in.ShotID != "" && fixed.Shot != nil {
+		*out = fixed
+	}
+}
+
+// planApply stores a whole-episode plan or a one-shot rewrite: new elements, shots, scene bible,
+// story and the assistant's reply.
+func (f *FilmFacade) planApply(c context.Context, j *models.FilmJob, in *filmPlanJob, out filmPlanOutput) error {
 	if in.ShotID == "" && len(out.Shots) == 0 || in.ShotID != "" && out.Shot == nil {
 		return f.planFail(c, j, "ผู้ช่วยไม่ได้ส่งช็อตกลับมา กรุณาลองใหม่หรือเล่ารายละเอียดเพิ่ม", nil)
 	}
-	e = f.store.CompletePlan(c, j, func(ep *models.FilmEpisode, elements []models.FilmElement, s *models.DirectorSeries) ([]models.FilmElement, error) {
+	e := f.store.CompletePlan(c, j, func(ep *models.FilmEpisode, elements []models.FilmElement, s *models.DirectorSeries) ([]models.FilmElement, error) {
 		d, e := filmDecode(ep)
 		if e != nil {
 			return nil, e
@@ -846,7 +921,7 @@ func (f *FilmFacade) planJob(c context.Context, j *models.FilmJob) error {
 		if reply == "" {
 			reply = "เรียบร้อยแล้ว"
 		}
-		reply += summary
+		reply += summary + filmDialogueWarnings(d.Shots)
 		if len(created) > 0 {
 			reply += fmt.Sprintf(" · เพิ่มองค์ประกอบใหม่ %d รายการ กดสร้างภาพในแท็บองค์ประกอบก่อนสร้างวิดีโอ", len(created))
 		}
@@ -858,6 +933,23 @@ func (f *FilmFacade) planJob(c context.Context, j *models.FilmJob) error {
 		return f.planFail(c, j, "จัดช็อตจากคำตอบของผู้ช่วยไม่สำเร็จ กรุณาลองใหม่", e)
 	}
 	return nil
+}
+
+// filmPlanBusyMessage tells the user when the planner provider refused for load (rate limit or
+// overload) rather than for the request, so they wait before retrying instead of retrying at once.
+func filmPlanBusyMessage(message string, cause error) string {
+	text := cause.Error()
+	switch {
+	case strings.Contains(text, "credit balance"):
+		return "เครดิตของบัญชี AI วางเรื่องหมด (Anthropic API) กรุณาแจ้งผู้ดูแลระบบให้เติมเครดิต"
+	case strings.Contains(text, "http 401"), strings.Contains(text, "http 403"):
+		return "ระบบ AI วางเรื่องปฏิเสธคีย์ที่ตั้งไว้ กรุณาแจ้งผู้ดูแลระบบให้ตรวจ API key"
+	case strings.Contains(text, "http 429"):
+		return "ระบบ AI วางเรื่องถูกจำกัดจำนวนคำขอต่อนาที (rate limit) กรุณารอประมาณ 1 นาทีแล้วลองใหม่"
+	case strings.Contains(text, "http 529"), strings.Contains(text, "overloaded"):
+		return "ระบบ AI วางเรื่องมีผู้ใช้งานหนาแน่นชั่วคราว กรุณารอสักครู่แล้วลองใหม่"
+	}
+	return message
 }
 
 // outlineJob answers the first request of an empty episode with a story outline to approve.

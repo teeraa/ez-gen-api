@@ -250,7 +250,9 @@ func (f *StoryFlowFacade) storyStep(c context.Context, p *models.StoryFlowProjec
 	}
 	text, e := f.analyzer.Analyze(c, s.AnalysisModel, s.AnalysisPrompt)
 	if e != nil {
-		refundPoints(c, p.UserID.String(), pointFeatureStoryAnalysis, pointRef)
+		if !storyAnalysisBilled(e) {
+			refundPoints(c, p.UserID.String(), pointFeatureStoryAnalysis, pointRef)
+		}
 		storyAnalysisFailure(s, e)
 		return nil
 	}
@@ -261,7 +263,8 @@ func (f *StoryFlowFacade) storyStep(c context.Context, p *models.StoryFlowProjec
 		e = storyValidateScenes(s, out.Scenes)
 	}
 	if e != nil {
-		refundPoints(c, p.UserID.String(), pointFeatureStoryAnalysis, pointRef)
+		// The model answered (tokens were spent): the charge stays, so a story written to
+		// force unusable output cannot run analysis for free.
 		s.AnalysisStatuses[s.Stage] = "failed"
 		storyFailure(s, "ANALYSIS_INVALID_OUTPUT", "โมเดลส่งเนื้อเรื่องไม่ครบหรือรูปแบบไม่ถูกต้อง ยังไม่ได้บันทึกเป็นผลสำเร็จ กรุณาลองใหม่", true)
 		return nil
@@ -303,7 +306,9 @@ func (f *StoryFlowFacade) shotsStep(c context.Context, p *models.StoryFlowProjec
 	}
 	text, e := f.analyzer.Analyze(c, s.AnalysisModel, s.AnalysisPrompt)
 	if e != nil {
-		refundPoints(c, p.UserID.String(), pointFeatureStoryAnalysis, pointRef)
+		if !storyAnalysisBilled(e) {
+			refundPoints(c, p.UserID.String(), pointFeatureStoryAnalysis, pointRef)
+		}
 		storyAnalysisFailure(s, e)
 		return nil
 	}
@@ -312,7 +317,8 @@ func (f *StoryFlowFacade) shotsStep(c context.Context, p *models.StoryFlowProjec
 		e = storyValidateShots(s, &out)
 	}
 	if e != nil {
-		refundPoints(c, p.UserID.String(), pointFeatureStoryAnalysis, pointRef)
+		// The model answered (tokens were spent): the charge stays, so a story written to
+		// force unusable output cannot run analysis for free.
 		s.AnalysisStatuses[s.Stage] = "failed"
 		storyFailure(s, "ANALYSIS_INVALID_OUTPUT", "จำนวนหรือข้อมูล Shot ไม่ตรงกับที่กำหนด ยังไม่ได้สร้างภาพ กรุณาลองใหม่", true)
 		return nil
@@ -666,6 +672,13 @@ func storyImageExtension(data []byte) string {
 		return "jpg"
 	}
 	return "png"
+}
+
+// storyAnalysisBilled reports a model reply that came back but was unusable (cut off, empty
+// or not JSON): the provider billed it, so the points are not refunded.
+func storyAnalysisBilled(err error) bool {
+	var known *modelark.StoryAnalysisError
+	return errors.As(err, &known) && known.Code == "ANALYSIS_INVALID_OUTPUT"
 }
 
 // storyVideoPointRef names the charge for a shot's attempt-th provider task.

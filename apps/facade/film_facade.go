@@ -93,6 +93,11 @@ type FilmOptions struct {
 	Analyzer      modelark.StoryFlowAnalyzer
 	AnalysisModel string
 	PlanPoints    int
+	// DirectorAgent plans whole episodes in stages (story, shots per scene, story audit) instead
+	// of one call (film_director.go).
+	DirectorAgent bool
+	// DirectorAudit adds the director's story audit after the shots (one more call).
+	DirectorAudit bool
 	// VideoFetch downloads stored clips for export.
 	VideoFetch func(context.Context, string) ([]byte, string, error)
 	// VoiceFirst generates dubbed lines before the video and sends them as reference audio so lips
@@ -800,7 +805,7 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 		out.Messages = append(out.Messages, msg)
 	}
 	if d.Plan != nil {
-		out.Plan = &dto.FilmPlan{Status: d.Plan.Status, ShotID: d.Plan.ShotID, Target: d.Plan.Target, FailureMessage: d.Plan.FailureMessage}
+		out.Plan = &dto.FilmPlan{Status: d.Plan.Status, ShotID: d.Plan.ShotID, Target: d.Plan.Target, FailureMessage: d.Plan.FailureMessage, Phase: d.Plan.Phase}
 	}
 	out.Pending = filmPendingDTO(d.Pending)
 	out.Skills = filmSkillsDTO(&d)
@@ -1180,6 +1185,12 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 		if sh.Seconds < model.MinDuration || sh.Seconds > model.MaxDuration {
 			return nil, directorInvalid("seconds")
 		}
+		// A finalize keeps its draft's speech; a new clip must have dialogue that fits (film_dialogue.go).
+		if !in.Finalize {
+			if e := filmDialogueCheck(sh); e != nil {
+				return nil, e
+			}
+		}
 		filmed := filmFilmed(s.Style)
 		byID := filmElementMap(elements)
 		if in.Draft && !filmDraftAllowed(s.Resolution) {
@@ -1254,7 +1265,7 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 		if sh.LocationID != "" && location == nil {
 			return nil, &DirectorError{Status: 409, Code: "ELEMENT_NOT_READY", Message: "สถานที่ของช็อตนี้ถูกลบไปแล้ว กรุณาแก้ช็อตก่อน"}
 		}
-		brief := filmBrief{Shot: sh, Cast: cast, Location: location, Props: props, Style: s.Style, Filmed: filmed, Scene: filmSceneAt(&d, i)}
+		brief := filmBrief{Shot: sh, Cast: cast, Location: location, Props: props, Style: s.Style, Filmed: filmed, Scene: filmSceneAt(&d, i), Provider: model.ProviderModelID}
 		if sh.Transition == "angle" && i > 0 {
 			brief.After = filmShotTail(d.Shots[i-1].Action)
 		}

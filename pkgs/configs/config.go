@@ -15,22 +15,26 @@ type Config struct {
 	AIVideoDraftPoints  int
 	// Edit mode of สร้างวิดีโอ sends the clip back as input video, which BytePlus bills as
 	// (input + output) seconds at its with-video token rate: about 1.2x a new clip of that length.
-	AIVideoEditPoints       int
-	AIVideoEditDraftPoints  int
-	AIImagePoints           int
-	AIStoryAnalysisPoints   int
-	AIEditorAnalysisPoints  int
-	AIEditorEditPoints      int
-	AIVoicePoints           int
-	AITextSuggestionPoints  int
-	DirectorStoryPoints     int
-	DirectorImagePoints     int
-	DirectorVideoPoints     int
-	DirectorDraftPoints     int
-	DirectorImageRefs       int
-	DirectorFaceMode        string
-	DirectorSampleBaseURL   string
-	DirectorStoryProvider   string
+	AIVideoEditPoints      int
+	AIVideoEditDraftPoints int
+	AIImagePoints          int
+	AIStoryAnalysisPoints  int
+	AIEditorAnalysisPoints int
+	AIEditorEditPoints     int
+	AIVoicePoints          int
+	AITextSuggestionPoints int
+	DirectorStoryPoints    int
+	DirectorImagePoints    int
+	DirectorVideoPoints    int
+	DirectorDraftPoints    int
+	DirectorImageRefs      int
+	DirectorFaceMode       string
+	DirectorSampleBaseURL  string
+	DirectorStoryProvider  string
+	// FilmDirectorAgent: the film chat plans whole episodes in stages (FILM_DIRECTOR_AGENT, on unless "off").
+	FilmDirectorAgent bool
+	// FilmDirectorAudit: the director reviews its plan before saving it (FILM_DIRECTOR_AUDIT, on unless "off").
+	FilmDirectorAudit       bool
 	DirectorWorkers         int
 	DirectorProjectParallel int
 
@@ -197,6 +201,8 @@ func Load() *Config {
 		DirectorFaceMode:            strings.TrimSpace(os.Getenv("DIRECTOR_VIDEO_HUMAN_FACE_MODE")),
 		DirectorSampleBaseURL:       strings.TrimRight(strings.TrimSpace(os.Getenv("DIRECTOR_SAMPLE_BASE_URL")), "/"),
 		DirectorStoryProvider:       strings.ToLower(strings.TrimSpace(os.Getenv("DIRECTOR_STORY_PROVIDER"))),
+		FilmDirectorAgent:           !strings.EqualFold(strings.TrimSpace(os.Getenv("FILM_DIRECTOR_AGENT")), "off"),
+		FilmDirectorAudit:           !strings.EqualFold(strings.TrimSpace(os.Getenv("FILM_DIRECTOR_AUDIT")), "off"),
 		DirectorWorkers:             getEnvInt("DIRECTOR_WORKERS", 10),
 		DirectorProjectParallel:     getEnvInt("DIRECTOR_MAX_PARALLEL_PER_PROJECT", 6),
 		ArkStoryAnalysisModel:       strings.TrimSpace(os.Getenv("ARK_STORY_ANALYSIS_MODEL")),

@@ -268,6 +268,10 @@ type filmVideoTask struct {
 	// exist before submission, and DialogueKey is the whole dialogue track sent as audio 1.
 	OwnedLines  []filmDubLine `json:"ownedLines,omitempty"`
 	DialogueKey string        `json:"dialogueKey,omitempty"`
+	// SampleKeys (native speech) are the voice samples sent as audio 1..n, one per speaker in order
+	// of their first line: all of that speaker's lines in this shot, at least filmVoiceSampleMin
+	// long (film_voice.go). Tasks from before them send each speaker's first line instead.
+	SampleKeys []string `json:"sampleKeys,omitempty"`
 	// AudioRef: the submitted task carries voice audio. NoAudioRef is only set by jobs queued before
 	// silent fallbacks were removed (they dub after the video).
 	AudioRef   bool `json:"audioRef,omitempty"`
@@ -404,6 +408,8 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 	// Dialogue shots ask for no provider audio explicitly (the provider speaks lines otherwise).
 	request := modelark.CreateTaskRequest{Model: in.ProviderModel, Ratio: in.Ratio, DurationSeconds: int64(in.Seconds), Resolution: in.Resolution, GenerateAudio: in.Audio, NoAudio: !in.Audio && len(in.Voices) > 0, ReturnLastFrame: true}
 	task.Mode = "reference"
+	// voiceContinue: a continued shot with voice audio, sent in reference mode (see below).
+	voiceContinue := false
 	if in.DraftTaskID != "" {
 		// Refining a draft: the provider inherits prompt, frames, ratio and duration and rejects resubmission.
 		task.Mode = "finalize"
@@ -449,10 +455,37 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 			return f.videoFail(c, j, in, true, "REFERENCE_UNAVAILABLE", "เปิดเฟรมสุดท้ายของช็อตก่อนหน้าไม่ได้ กรุณาลองใหม่", e)
 		}
 		task.FirstFrameKey = prev.FrameKey
-		request.Content = []modelark.ContentItem{{Type: modelark.ContentTypeText, Text: continuePrompt}, {Type: modelark.ContentTypeImageURL, URL: u, Role: modelark.RoleFirstFrame}}
-		// Seedance 2.5 locks first-frame tasks to the frame's own ratio (same rule as Director).
-		if in.ProviderModel == "dreamina-seedance-2-5-260628" {
-			request.Ratio = "adaptive"
+		if audioRef {
+			// Voice audio is only accepted next to reference images, never with a first frame (the
+			// provider refused every continued shot with dialogue). So a continued dialogue shot is
+			// sent in reference mode: the shot's references plus the previous clip's last frame as the
+			// final reference image, which the prompt says to start from.
+			voiceContinue = true
+			frameNo := len(in.Refs) + 1
+			prompt := referencePrompt
+			if p := prompt + "\n" + filmVoiceContinueLine(frameNo); promptcompiler.ValidateVideoPrompt(p) == nil {
+				prompt = p
+			}
+			request.Content = []modelark.ContentItem{{Type: modelark.ContentTypeText, Text: prompt}}
+			for _, ref := range in.Refs {
+				ru, _, e := f.storage.SignedURL(c, ref.Key, time.Hour)
+				if e == nil && f.options.ReferenceCheck != nil {
+					e = f.options.ReferenceCheck(c, ru)
+				}
+				if e != nil {
+					return f.videoFail(c, j, in, true, "REFERENCE_UNAVAILABLE", "เปิดภาพอ้างอิงของ "+ref.Label+" ไม่ได้ กรุณาลองใหม่", e)
+				}
+				request.Content = append(request.Content, modelark.ContentItem{Type: modelark.ContentTypeImageURL, URL: ru, Role: modelark.RoleReferenceImage})
+			}
+			if frameNo <= filmMaxReferences {
+				request.Content = append(request.Content, modelark.ContentItem{Type: modelark.ContentTypeImageURL, URL: u, Role: modelark.RoleReferenceImage})
+			}
+		} else {
+			request.Content = []modelark.ContentItem{{Type: modelark.ContentTypeText, Text: continuePrompt}, {Type: modelark.ContentTypeImageURL, URL: u, Role: modelark.RoleFirstFrame}}
+			// Seedance 2.5 locks first-frame tasks to the frame's own ratio (same rule as Director).
+			if in.ProviderModel == "dreamina-seedance-2-5-260628" {
+				request.Ratio = "adaptive"
+			}
 		}
 	} else {
 		request.Content = []modelark.ContentItem{{Type: modelark.ContentTypeText, Text: referencePrompt}}
@@ -475,8 +508,17 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 		if e != nil {
 			return f.wait(c, j, task, filmVideoRetry)
 		}
-		if in.Native {
-			// Native speech: one voice sample per speaker (their first generated line), numbered as in the prompt.
+		if in.Native && len(task.SampleKeys) > 0 {
+			// Native speech: one voice sample per speaker (all their lines here), numbered as in the prompt.
+			for _, key := range task.SampleKeys {
+				su, _, e := f.storage.SignedURL(c, key, time.Hour)
+				if e != nil {
+					return f.wait(c, j, task, filmVideoRetry)
+				}
+				request.Content = append(request.Content, modelark.ContentItem{Type: modelark.ContentTypeAudioURL, URL: su, Role: modelark.RoleReferenceAudio})
+			}
+		} else if in.Native {
+			// Older tasks: one voice sample per speaker (their first generated line), numbered as in the prompt.
 			seen := map[string]bool{}
 			for _, l := range task.OwnedLines {
 				if seen[l.SpeakerID] {
@@ -535,7 +577,7 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 			// The provider refused the voice audio. Never switch to another speech method silently
 			// (that made lips drift without telling anyone): fail, refunded, and say what to change.
 			msg := "บริการวิดีโอไม่รับเสียงอ้างอิงของตัวละครในช็อตนี้ (ไม่ได้สร้างวิดีโอและคืนแต้มแล้ว) กรุณาลองใหม่"
-			if task.Mode == "continue" {
+			if task.Mode == "continue" && !voiceContinue {
 				msg = "บริการวิดีโอไม่รับเสียงอ้างอิงคู่กับช็อตแบบต่อเนื่อง (ไม่ได้สร้างวิดีโอและคืนแต้มแล้ว) กรุณาเปลี่ยนช็อตนี้เป็น \"เปลี่ยนมุมกล้อง (ฉากเดิม)\" หรือ \"เริ่มฉากใหม่\" แล้วลองใหม่"
 			}
 			return f.videoFail(c, j, in, true, "AUDIO_REFERENCE_REFUSED", msg, fmt.Errorf("film audio reference refused native=%t mode=%s http=%d code=%s param=%s: %w", in.Native, task.Mode, diag.HTTPStatus, diag.ProviderCode, diag.Param, e))
@@ -559,7 +601,7 @@ func (f *FilmFacade) fallback(c context.Context, j *models.FilmJob, in *filmVide
 	if task.Fallback {
 		return f.videoFail(c, j, in, true, "PROVIDER_IMAGE_REJECTED", "บริการปฏิเสธภาพอ้างอิงของช็อตนี้", nil)
 	}
-	next := filmVideoTask{Fallback: true, OwnedLines: task.OwnedLines, DialogueKey: task.DialogueKey, NoAudioRef: task.NoAudioRef}
+	next := filmVideoTask{Fallback: true, OwnedLines: task.OwnedLines, DialogueKey: task.DialogueKey, SampleKeys: task.SampleKeys, NoAudioRef: task.NoAudioRef}
 	return f.wait(c, j, &next, time.Second)
 }
 
@@ -595,7 +637,7 @@ func (f *FilmFacade) pollVideo(c context.Context, j *models.FilmJob, in *filmVid
 			// A task with voice audio is retried once exactly as it was; it never drops the audio and
 			// dubs afterwards on its own (lips would not match). A second failure is reported.
 			log.Printf("film: job=%s shot=%s task with voice audio failed (%s), retrying once unchanged", j.ID, in.ShotID, result.ErrorCode)
-			next := filmVideoTask{NativeRetried: true, OwnedLines: task.OwnedLines, DialogueKey: task.DialogueKey, Fallback: task.Fallback}
+			next := filmVideoTask{NativeRetried: true, OwnedLines: task.OwnedLines, DialogueKey: task.DialogueKey, SampleKeys: task.SampleKeys, Fallback: task.Fallback}
 			return f.wait(c, j, &next, time.Second)
 		}
 		code, message := "VIDEO_GENERATION_FAILED", "บริการสร้างวิดีโอไม่สำเร็จหรือปฏิเสธเนื้อหาของช็อตนี้ กรุณาปรับคำบรรยายหรือภาพแล้วลองใหม่"
@@ -744,4 +786,10 @@ func (f *FilmFacade) storeVideo(c context.Context, j *models.FilmJob, in *filmVi
 		}
 		return filmEncode(ep, &d)
 	})
+}
+
+// filmVoiceContinueLine tells a continued dialogue shot (sent in reference mode) to start from the
+// previous clip's last frame, given as reference image n.
+func filmVoiceContinueLine(n int) string {
+	return fmt.Sprintf("Image %d is not a subject: it is the final frame of the previous shot. This clip starts from exactly that moment, with the same camera framing and angle, the same people in the same places and postures, the same props in the same hands and the same light, and continues it without a jump, reset, cut or new establishing shot. Use Image %d only for where everyone is and how the frame looks; identities and costumes come from the other reference images.", n, n)
 }

@@ -816,7 +816,7 @@ If the request is ambiguous (you cannot tell which position, which element or wh
 `)
 	b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
 	shotJSON := `{"transition":"angle","seconds":5,"characters":["names"],"location":"name","props":["names"],"blocking":"English","action":"English","camera":"English","cuts":[{"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
-	b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences naming every position you changed as ฉาก N · ช็อต M","question":"","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","goal":"Thai","time":"English","state":"English","ends":"English"}],"ops":[{"op":"edit","scene":1,"shot":1,"data":{"camera":"English"}},{"op":"add","scene":1,"shot":2,"data":` + shotJSON + `}]}` + "\n")
+	b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences naming every position you changed as ฉาก N · ช็อต M","question":"","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","goal":"Thai","time":"English","state":"English","ends":"English","want":"Thai","obstacle":"Thai","turn":"Thai"}],"ops":[{"op":"edit","scene":1,"shot":1,"data":{"camera":"English"}},{"op":"add","scene":1,"shot":2,"data":` + shotJSON + `}]}` + "\n")
 	fmt.Fprintf(&b, "Current episode data: %s\n", ctx)
 	fmt.Fprintf(&b, "User request: %s\n", in.Prompt)
 	return b.String()
@@ -941,12 +941,12 @@ func (f *FilmFacade) planOpsJob(c context.Context, j *models.FilmJob, in *filmPl
 		summary := filmOpsSummary(ops) + filmElementNote(changes, byID)
 		if len(pending.Deletes) > 0 || len(pending.Outdated) > 0 || pending.RedubPoints+pending.VideoPoints > 0 {
 			d.Pending = pending
-			filmAddMessage(&d, filmMessage{Role: "assistant", Text: reply + " · " + summary + " · รอยืนยันก่อนแก้", Target: in.Target, At: time.Now().UTC()})
+			filmAddMessage(&d, filmMessage{Role: "assistant", Text: reply + " · " + summary + filmDialogueWarnings(valid) + " · รอยืนยันก่อนแก้", Target: in.Target, At: time.Now().UTC()})
 		} else {
 			d.Shots, d.Story, d.Scenes = valid, story, scenes
 			// Voices and element changes that touch no paid clip are set right after this transaction.
 			direct = append(voices, changes...)
-			filmAddMessage(&d, filmMessage{Role: "assistant", Text: reply + " · " + summary + filmCreatedNote(len(created)), Target: in.Target, At: time.Now().UTC()})
+			filmAddMessage(&d, filmMessage{Role: "assistant", Text: reply + " · " + summary + filmCreatedNote(len(created)) + filmDialogueWarnings(valid), Target: in.Target, At: time.Now().UTC()})
 		}
 		d.Plan = nil
 		return created, filmEncode(ep, &d)

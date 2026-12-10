@@ -1,6 +1,7 @@
 package facade
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -43,6 +44,18 @@ type filmBrief struct {
 	Scene *filmScene
 	// After is how the previous shot of the scene ended, for an angle cut.
 	After string
+	// Provider is the video provider model, for model-specific dialogue syntax (Seedance 2.5 reads
+	// Thai lines as {Thai: "..."}, as the สร้างวิดีโอ menu sends them).
+	Provider string
+}
+
+// filmThaiLine writes a native-speech line the way the provider understands Thai best.
+func filmThaiLine(b *filmBrief, line string) string {
+	if b.Provider == promptcompiler.ThaiDialogueModel && promptcompiler.PredominantlyThai(line) {
+		quoted, _ := json.Marshal(line)
+		return "{Thai: " + string(quoted) + "}"
+	}
+	return "in Thai: \"" + line + "\""
 }
 
 // filmNativeSpeakers lists dubbed speakers in order of their first line: speaker n uses audio n.
@@ -208,7 +221,7 @@ func filmPerformance(b *filmBrief, w *strings.Builder) {
 		for n, id := range filmNativeSpeakers(sh, b.Dubbed) {
 			fmt.Fprintf(w, "- Audio %d is only a voice sample of %s: %s speaks with exactly this voice timbre, age and accent; do not play Audio %d itself.\n", n+1, names[id], names[id], n+1)
 		}
-		w.WriteString("- Generate the dialogue as natural spoken Thai, strictly as written, in this order, with no added, removed or repeated words; each speaker's lips match their own words:\n")
+		w.WriteString("- Generate the dialogue as natural spoken Thai with clear native Thai pronunciation at a natural unhurried pace, strictly as written, in this order, with no added, removed or repeated words; each speaker's lips match their own words:\n")
 		n := 0
 		for _, l := range sh.Dialogue {
 			if !b.Dubbed[l.SpeakerID] {
@@ -216,7 +229,7 @@ func filmPerformance(b *filmBrief, w *strings.Builder) {
 			}
 			n++
 			spoke[l.SpeakerID] = true
-			fmt.Fprintf(w, "  %d. %s says in Thai: \"%s\"\n", n, names[l.SpeakerID], l.Line)
+			fmt.Fprintf(w, "  %d. %s says %s\n", n, names[l.SpeakerID], filmThaiLine(b, l.Line))
 			filmSilentDirection(b, w, "     ", l)
 		}
 		w.WriteString(filmSpokenOnly)

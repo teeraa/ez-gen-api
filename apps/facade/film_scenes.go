@@ -31,10 +31,15 @@ type filmScene struct {
 	State string `json:"state"`
 	// Ends (English): the situation the scene ends on, which the next scene picks up.
 	Ends string `json:"ends"`
+	// Scene transaction (Thai, film_director.go): who wants what in this scene, what resists, and
+	// what is gained, lost or revealed by its end. Optional: older bibles have none.
+	Want     string `json:"want,omitempty"`
+	Obstacle string `json:"obstacle,omitempty"`
+	Turn     string `json:"turn,omitempty"`
 }
 
 const filmSceneRules = `
-- Scene bible ("scenes", one entry per scene number, in story order, written BEFORE the shots; derive the shots from it): "title" (Thai), "goal" (Thai: what this scene changes in the story and why it follows the previous scene), "time" (English: time of day, weather and the one key light source with its direction and color; every shot of the scene keeps exactly this light), "state" (English: who is present, where each one stands or sits, what they wear and hold when the scene starts), "ends" (English: the situation the scene ends on).
+- Scene bible ("scenes", one entry per scene number, in story order, written BEFORE the shots; derive the shots from it): "title" (Thai), "goal" (Thai: what this scene changes in the story and why it follows the previous scene), "time" (English: time of day, weather and the one key light source with its direction and color; every shot of the scene keeps exactly this light), "state" (English: who is present, where each one stands or sits, what they wear and hold when the scene starts), "ends" (English: the situation the scene ends on), "want" (Thai: who wants what right now in this scene), "obstacle" (Thai: who or what resists it), "turn" (Thai: what is gained, lost, revealed or damaged by the end, so the scene ends in a different state than it began).
 - Cause and effect: each scene starts from where the previous one ended or makes the jump obvious (a new place, a time cut shown by the light or a line). Inside a scene every shot opens on what the previous shot left (same positions, same props in the same hands, same light) and its "action" begins by picking that moment up, then ends on a state the next shot continues; nothing happens without a visible cause, and the scene's goal is visibly reached by its last shot. A scene stays in one location.`
 
 // filmCleanScenes clips the planner's scenes to their limits and drops empty entries.
@@ -47,6 +52,10 @@ func filmCleanScenes(in []filmScene) []filmScene {
 			Time:  directorClipRunes(strings.TrimSpace(s.Time), filmSceneTextMax),
 			State: directorClipRunes(strings.TrimSpace(s.State), filmSceneTextMax),
 			Ends:  directorClipRunes(strings.TrimSpace(s.Ends), filmSceneTextMax),
+			// Transaction fields share the goal's limit.
+			Want:     directorClipRunes(strings.TrimSpace(s.Want), filmSceneGoalMax),
+			Obstacle: directorClipRunes(strings.TrimSpace(s.Obstacle), filmSceneGoalMax),
+			Turn:     directorClipRunes(strings.TrimSpace(s.Turn), filmSceneGoalMax),
 		}
 		if c.Title == "" && c.Goal == "" && c.Time == "" && c.State == "" && c.Ends == "" {
 			continue

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -62,6 +63,10 @@ type request struct {
 type response struct {
 	Content    []block `json:"content"`
 	StopReason string  `json:"stop_reason"`
+	Usage      struct {
+		InputTokens  int `json:"input_tokens"`
+		OutputTokens int `json:"output_tokens"`
+	} `json:"usage"`
 }
 
 // failure keeps the user-safe StoryAnalysisError for callers (errors.As) while Error() carries
@@ -160,7 +165,9 @@ func (a *StoryAnalyzer) send(ctx context.Context, in request) (string, error) {
 		return "", invalid()
 	}
 	var data []byte
+	started, attempts := time.Now(), 0
 	for attempt := 0; ; attempt++ {
+		attempts = attempt + 1
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.endpoint+"/messages", bytes.NewReader(body))
 		if err != nil {
 			return "", withDetail(unavailable(), "build request: %v", err)
@@ -193,6 +200,19 @@ func (a *StoryAnalyzer) send(ctx context.Context, in request) (string, error) {
 			}
 			return "", withDetail(unavailable(), "after %d attempts http %d model=%s: %s", attempt+1, status, in.Model, bytes.TrimSpace(raw))
 		}
+		limits := ""
+		if res != nil {
+			for _, h := range []string{"retry-after", "anthropic-ratelimit-requests-remaining", "anthropic-ratelimit-input-tokens-remaining", "anthropic-ratelimit-output-tokens-remaining"} {
+				if v := res.Header.Get(h); v != "" {
+					limits += " " + h + "=" + v
+				}
+			}
+		}
+		detail := bytes.TrimSpace(raw)
+		if len(detail) > 300 {
+			detail = detail[:300]
+		}
+		log.Printf("claude: model=%s retry %d after http %d (%v)%s: %s", in.Model, attempt+1, status, err, limits, detail)
 		select {
 		case <-ctx.Done():
 			return "", withDetail(unavailable(), "context ended after http %d model=%s: %v", status, in.Model, ctx.Err())
@@ -206,6 +226,8 @@ func (a *StoryAnalyzer) send(ctx context.Context, in request) (string, error) {
 	if json.Unmarshal(data, &out) != nil {
 		return "", invalid()
 	}
+	// Timing per call, so slow plans show whether time goes to output length or to retries.
+	log.Printf("claude: model=%s %.1fs attempts=%d in=%d out=%d stop=%s", in.Model, time.Since(started).Seconds(), attempts, out.Usage.InputTokens, out.Usage.OutputTokens, out.StopReason)
 	switch out.StopReason {
 	case "end_turn", "stop_sequence":
 	case "refusal":

@@ -544,7 +544,50 @@ func (f *FilmFacade) prepareDialogue(c context.Context, j *models.FilmJob, in *f
 		return fmt.Errorf("%w: store dialogue track: %v", errFilmDubRetry, e)
 	}
 	task.DialogueKey = key
+	if in.Native {
+		if task.SampleKeys, e = f.filmSpeakerSamples(c, prefix, placed); e != nil {
+			return fmt.Errorf("%w: voice samples: %v", errFilmDubRetry, e)
+		}
+	}
 	return f.recordTask(c, j, task)
+}
+
+// filmVoiceSampleMin is the shortest voice sample sent to the video model. A one- or two-word line
+// spoken alone is about a second of audio, and the provider refused such a sample
+// (AUDIO_REFERENCE_REFUSED, InvalidParameter) where a longer one passed.
+const filmVoiceSampleMin = 3.0
+
+// filmSpeakerSamples makes one voice sample per speaker, in order of their first line: every line
+// that speaker says in the shot, one after another with a short pause, padded with silence to
+// filmVoiceSampleMin. Like the สร้างวิดีโอ menu, whose sample is the very line to speak, the model
+// hears each word it must say in the right voice and pronunciation.
+func (f *FilmFacade) filmSpeakerSamples(c context.Context, prefix string, placed []filmDubbed) ([]string, error) {
+	order := []string{}
+	bySpeaker := map[string][]filmDubbed{}
+	for _, l := range placed {
+		if _, ok := bySpeaker[l.SpeakerID]; !ok {
+			order = append(order, l.SpeakerID)
+		}
+		bySpeaker[l.SpeakerID] = append(bySpeaker[l.SpeakerID], l)
+	}
+	keys := make([]string, 0, len(order))
+	for n, id := range order {
+		tracks, at := []videoprocessing.AudioTrack{}, 0.0
+		for _, l := range bySpeaker[id] {
+			tracks = append(tracks, videoprocessing.AudioTrack{Path: l.Path, TrimEnd: l.Seconds, At: at, Volume: 1})
+			at += l.Seconds + 0.3
+		}
+		sample, e := videoprocessing.MixAudio(c, tracks, math.Min(math.Max(at, filmVoiceSampleMin), 15))
+		if e != nil {
+			return nil, e
+		}
+		key := fmt.Sprintf("%s-sample-%d.wav", prefix, n+1)
+		if e = f.storage.Upload(c, key, sample, "audio/wav"); e != nil {
+			return nil, e
+		}
+		keys = append(keys, key)
+	}
+	return keys, nil
 }
 
 // fetchLines downloads stored lines into dir for mixing.

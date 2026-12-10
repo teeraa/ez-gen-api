@@ -346,12 +346,19 @@ func SpeechEnd(speechEnd float64, clipSeconds int, silent string) string {
 
 func spokenDialogue(dialogue, providerModelID string) string {
 	quoted, _ := json.Marshal(dialogue)
-	if providerModelID == "dreamina-seedance-2-5-260628" && predominantlyThaiDialogue(dialogue) {
+	if providerModelID == ThaiDialogueModel && predominantlyThaiDialogue(dialogue) {
 		// Seedance 2.5 distinguishes dialogue with braces and a language prefix.
 		return "Spoken dialogue, say these exact words with natural lip sync and native audio, not subtitles; clear native Thai pronunciation, natural unhurried pace: {Thai: " + string(quoted) + "}"
 	}
 	return "Spoken dialogue, say these exact words with natural lip sync and native audio, not subtitles: " + string(quoted)
 }
+
+// PredominantlyThai reports whether a line is mostly Thai (the film menu uses the same Seedance 2.5
+// dialogue format as the studio pipeline).
+func PredominantlyThai(text string) bool { return predominantlyThaiDialogue(text) }
+
+// ThaiDialogueModel is the provider model that reads dialogue as {Thai: "..."}.
+const ThaiDialogueModel = "dreamina-seedance-2-5-260628"
 
 // A language hint is conservative: brands or short Thai fragments inside another
 // language must not relabel the whole utterance. Marks and repetition signs do not
