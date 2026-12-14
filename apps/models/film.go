@@ -15,9 +15,13 @@ type FilmElement struct {
 	Name     string
 	Spec     string
 	// Subject (characters only): "human", "animal", "creature", or "" to detect it from name and spec.
-	Subject        string
-	ImageKey       *string
-	SyntheticKey   *string
+	Subject      string
+	ImageKey     *string
+	SyntheticKey *string
+	// FaceLock and OutfitLock (person characters): fixed descriptions of the face and clothing in
+	// the portrait, sent in every shot prompt. "" until read.
+	FaceLock       string
+	OutfitLock     string
 	ImageStatus    string
 	FailureCode    *string
 	FailureMessage *string

@@ -158,6 +158,27 @@ func (a *StoryAnalyzer) DescribeImage(ctx context.Context, model string, image [
 	}}}})
 }
 
+const describeCastingInstruction = "Describe this person's face and outfit so the same actor in the same costume can be cast for every shot of a film. Reply with exactly two lines and nothing else:\n" +
+	"FACE: apparent age as a narrow range in years (for example 'looks 24-27'), gender, skin tone, face shape, eye shape and color, eyebrows, nose, lips, jawline and chin, any moles, scars, freckles, dimples or facial hair, hairstyle, hairline and hair color; comma-separated, at most 60 words.\n" +
+	"OUTFIT: every visible clothing item and accessory with exact colors, patterns and materials, top to bottom; comma-separated, at most 40 words.\n" +
+	"English. No background, pose, expression, lighting or art style."
+
+// DescribeCasting returns two fixed English lines ("FACE: ...", "OUTFIT: ...") describing the
+// person in a character portrait.
+func (a *StoryAnalyzer) DescribeCasting(ctx context.Context, model string, image []byte, mime string) (string, error) {
+	if !a.ready(model) {
+		return "", notConfigured()
+	}
+	mime = strings.ToLower(strings.TrimSpace(strings.SplitN(mime, ";", 2)[0]))
+	if len(image) == 0 || len(image) > 5<<20 || !imageTypes[mime] {
+		return "", withDetail(invalid(), "unsupported portrait image %s (%d bytes)", mime, len(image))
+	}
+	return a.send(ctx, request{Model: model, MaxTokens: 512, Messages: []message{{Role: "user", Content: []block{
+		{Type: "image", Source: &source{Type: "base64", MediaType: mime, Data: base64.StdEncoding.EncodeToString(image)}},
+		{Type: "text", Text: describeCastingInstruction},
+	}}}})
+}
+
 // send posts one Messages request and returns its text.
 func (a *StoryAnalyzer) send(ctx context.Context, in request) (string, error) {
 	body, err := json.Marshal(in)

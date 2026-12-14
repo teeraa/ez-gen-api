@@ -214,8 +214,23 @@ const describeInstruction = "Describe this character so an illustrator can redra
 	"Cover apparent gender and age, face, hairstyle and hair color, body build, and every clothing item with exact colors, patterns, materials and layering, plus accessories and any weapon or prop carried. " +
 	"English, one paragraph, at most 90 words. Do not describe the background, pose, lighting or art style."
 
+const describeCastingInstruction = "Describe this person's face and outfit so the same actor in the same costume can be cast for every shot of a film. Reply with exactly two lines and nothing else:\n" +
+	"FACE: apparent age as a narrow range in years (for example 'looks 24-27'), gender, skin tone, face shape, eye shape and color, eyebrows, nose, lips, jawline and chin, any moles, scars, freckles, dimples or facial hair, hairstyle, hairline and hair color; comma-separated, at most 60 words.\n" +
+	"OUTFIT: every visible clothing item and accessory with exact colors, patterns and materials, top to bottom; comma-separated, at most 40 words.\n" +
+	"English. No background, pose, expression, lighting or art style."
+
 // DescribeImage returns a fixed English appearance description of a character reference image.
 func (a *StoryAnalyzer) DescribeImage(ctx context.Context, model string, image []byte, mime string) (string, error) {
+	return a.describe(ctx, model, image, mime, describeInstruction)
+}
+
+// DescribeCasting returns two fixed English lines ("FACE: ...", "OUTFIT: ...") describing the
+// person in a character portrait.
+func (a *StoryAnalyzer) DescribeCasting(ctx context.Context, model string, image []byte, mime string) (string, error) {
+	return a.describe(ctx, model, image, mime, describeCastingInstruction)
+}
+
+func (a *StoryAnalyzer) describe(ctx context.Context, model string, image []byte, mime, instruction string) (string, error) {
 	if a == nil || a.key == "" || strings.TrimSpace(model) == "" || a.client == nil {
 		return "", &modelark.StoryAnalysisError{Code: "ANALYSIS_NOT_CONFIGURED", Message: "ยังไม่ได้ตั้งค่าโมเดลวิเคราะห์ กรุณาติดต่อผู้ดูแลระบบ", Definitive: true}
 	}
@@ -223,7 +238,7 @@ func (a *StoryAnalyzer) DescribeImage(ctx context.Context, model string, image [
 		return "", withDetail(invalid(), "unsupported reference image %s (%d bytes)", mime, len(image))
 	}
 	body, err := json.Marshal(request{
-		Contents:   []content{{Role: "user", Parts: []part{{Text: describeInstruction}, {InlineData: &inlineData{MIMEType: mime, Data: base64.StdEncoding.EncodeToString(image)}}}}},
+		Contents:   []content{{Role: "user", Parts: []part{{Text: instruction}, {InlineData: &inlineData{MIMEType: mime, Data: base64.StdEncoding.EncodeToString(image)}}}}},
 		Generation: generationConfig{MaxOutputTokens: 2048},
 	})
 	if err != nil {

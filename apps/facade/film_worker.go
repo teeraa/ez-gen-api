@@ -230,10 +230,23 @@ func (f *FilmFacade) elementJob(c context.Context, j *models.FilmJob) error {
 		}
 		ext, kind := filmImageExt(data)
 		key := base + "-casting" + ext
+		if in.Recipe == filmFaceStylized {
+			key = base + filmStylizedCastingSuffix + ext
+		}
 		if e = f.storage.Upload(c, key, data, kind); e != nil {
 			return f.store.Wait(c, j, j.Output, time.Now().Add(filmVideoRetry))
 		}
 		synthetic = key
+	}
+	// The face of a person is read from its portrait once, so every shot describes the same face.
+	// A failure leaves it empty and is logged; the next video request reads it again.
+	faceLock, outfitLock, faceRead := "", "", false
+	if in.Kind == "character" && in.subject() == filmSubjectHuman && source != "" {
+		face, outfit, e := f.describeFace(c, source)
+		if e != nil {
+			log.Printf("film: job=%s element=%s face description failed: %v", j.ID, in.ElementID, e)
+		}
+		faceLock, outfitLock, faceRead = face, outfit, e == nil && face != ""
 	}
 	return f.store.CompleteElement(c, j, in.ElementID, "succeeded", false, func(el *models.FilmElement) error {
 		if in.Mode == "generate" {
@@ -243,6 +256,11 @@ func (f *FilmFacade) elementJob(c context.Context, j *models.FilmJob) error {
 		}
 		if synthetic != "" {
 			el.SyntheticKey = &synthetic
+		}
+		if faceRead {
+			el.FaceLock, el.OutfitLock = faceLock, outfitLock
+		} else if in.Mode == "generate" {
+			el.FaceLock, el.OutfitLock = "", "" // a new portrait: the old look no longer applies
 		}
 		el.ImageStatus, el.FailureCode, el.FailureMessage = "succeeded", nil, nil
 		return nil
@@ -503,6 +521,9 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 	if in.Draft {
 		request.Draft, request.Resolution = true, "480p"
 	}
+	if in.DraftTaskID == "" && in.Filmed {
+		request.HumanFaceMode = f.options.VideoHumanFaceMode
+	}
 	if audioRef {
 		u, _, e := f.storage.SignedURL(c, task.DialogueKey, time.Hour)
 		if e != nil {
@@ -572,6 +593,10 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 				task.Submitting = false
 				return f.wait(c, j, task, filmVideoRetry)
 			}
+		}
+		if code == "PROVIDER_IMAGE_REJECTED" && filmFaceRecipe(f.options.FaceRecipe) == filmFacePortrait && in.Filmed {
+			// The portrait recipe sends real-looking faces; say so instead of blaming the voice audio.
+			return f.videoFail(c, j, in, true, code, "บริการวิดีโอไม่รับภาพหน้าตัวละครในช็อตนี้ (โหมดทดลองส่งภาพหน้าจริง ไม่ได้สร้างวิดีโอและคืนแต้มแล้ว)", fmt.Errorf("film portrait recipe rejected mode=%s http=%d: %w", task.Mode, diag.HTTPStatus, e))
 		}
 		if definitive && audioRef {
 			// The provider refused the voice audio. Never switch to another speech method silently

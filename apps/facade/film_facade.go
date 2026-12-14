@@ -75,6 +75,7 @@ type filmStore interface {
 	ProgressEpisode(context.Context, *models.FilmJob, func(*models.FilmEpisode) error) error
 	CompletePlan(context.Context, *models.FilmJob, func(*models.FilmEpisode, []models.FilmElement, *models.DirectorSeries) ([]models.FilmElement, error)) error
 	MarkElementProcessing(context.Context, *models.FilmJob, string) error
+	SetFaceLock(c context.Context, elementID, user, imageKey, face, outfit string) error
 	Balance(context.Context, string) (int64, error)
 }
 
@@ -89,6 +90,15 @@ type FilmOptions struct {
 	ReferenceCheck func(context.Context, string) error
 	// Processor extracts a clip's last frame when the provider does not return one.
 	Processor videoprocessing.VideoProcessor
+	// FaceDescriber reads the face of a person character's portrait into FaceLock when its
+	// realistic/cinematic reference is prepared (with ImageFetch). Nil leaves FaceLock empty.
+	FaceDescriber DirectorLookDescriber
+	ImageFetch    func(context.Context, string) ([]byte, string, error)
+	// FaceRecipe is the reference sent for person characters in realistic/cinematic films:
+	// "" or "faceless", "stylized" or "portrait" (film_face.go).
+	FaceRecipe string
+	// VideoHumanFaceMode is sent to Seedance as human_face_mode when set ("strict" | "relaxed").
+	VideoHumanFaceMode string
 	// Analyzer plans stories and shots from the chat (Director's configured story planner).
 	Analyzer      modelark.StoryFlowAnalyzer
 	AnalysisModel string
@@ -498,7 +508,7 @@ func (f *FilmFacade) ListElements(c context.Context, seriesID, user string) (dto
 }
 
 func (f *FilmFacade) presentElement(c context.Context, el *models.FilmElement, filmed bool) (dto.FilmElement, error) {
-	out := dto.FilmElement{ID: el.ID.String(), SeriesID: el.SeriesID.String(), Kind: el.Kind, Name: el.Name, Spec: el.Spec, Subject: filmSubjectOf(el), SubjectAuto: el.Kind == "character" && el.Subject == "", Revision: el.Revision, ImageStatus: el.ImageStatus, Prepared: filmPrepared(el, filmed), UpdatedAt: el.UpdatedAt.UTC()}
+	out := dto.FilmElement{ID: el.ID.String(), SeriesID: el.SeriesID.String(), Kind: el.Kind, Name: el.Name, Spec: el.Spec, Subject: filmSubjectOf(el), SubjectAuto: el.Kind == "character" && el.Subject == "", Revision: el.Revision, ImageStatus: el.ImageStatus, Prepared: f.prepared(el, filmed), FaceLock: el.FaceLock, OutfitLock: el.OutfitLock, UpdatedAt: el.UpdatedAt.UTC()}
 	if el.Kind == "character" {
 		out.Voice = characterVoiceView(el.Voice)
 	}
@@ -684,6 +694,8 @@ type filmElementJob struct {
 	Filmed     bool   `json:"filmed"`
 	SourceKey  string `json:"sourceKey,omitempty"`
 	ImageModel string `json:"imageModel"`
+	// Recipe is the face recipe the reference is prepared with ("" = faceless).
+	Recipe string `json:"recipe,omitempty"`
 }
 
 func (f *FilmFacade) RequestElementImage(c context.Context, id, user string, in req.FilmElementImageRequest) (dto.FilmElement, error) {
@@ -713,7 +725,7 @@ func (f *FilmFacade) RequestElementImage(c context.Context, id, user string, in 
 		if el.ImageStatus == "queued" || el.ImageStatus == "processing" {
 			return nil, &DirectorError{Status: 409, Code: "ELEMENT_BUSY", Message: "กำลังสร้างภาพขององค์ประกอบนี้อยู่"}
 		}
-		snap := filmElementJob{ElementID: el.ID.String(), Mode: mode, Kind: el.Kind, Name: el.Name, Spec: el.Spec, Subject: filmSubjectOf(el), Style: s.Style, Ratio: s.AspectRatio, Filmed: filmed, ImageModel: f.options.ImageModel}
+		snap := filmElementJob{ElementID: el.ID.String(), Mode: mode, Kind: el.Kind, Name: el.Name, Spec: el.Spec, Subject: filmSubjectOf(el), Style: s.Style, Ratio: s.AspectRatio, Filmed: filmed, ImageModel: f.options.ImageModel, Recipe: filmFaceRecipe(f.options.FaceRecipe)}
 		calls := 1
 		if mode == "prepare" {
 			if !filmed || !filmHumanCharacter(el) || filmString(el.ImageKey) == "" {
@@ -985,6 +997,13 @@ func filmValidateShots(in []req.FilmShotRequest, current []filmShot, elements ma
 			}
 			dup[id] = true
 		}
+		// Characters the text names as @name get their reference too (a shot being made keeps its
+		// list: changing it would stale the clip in progress).
+		if prev := old[sh.ID]; prev == nil || !filmActive(prev.Video) {
+			for _, id := range filmAttachMentioned(&sh, elements) {
+				dup[id] = true
+			}
+		}
 		for _, id := range sh.PropIDs {
 			if !kind(id, "prop") || dup[id] {
 				return nil, bad("shots.propIds", "มีพร็อพที่ถูกลบไปแล้วหรือเลือกซ้ำ")
@@ -1157,6 +1176,10 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 	if in.Speech != "" && in.Speech != "dub" && in.Speech != "native" {
 		return dto.FilmEpisode{}, directorInvalid("speech")
 	}
+	// Every person in the shot gets a face lock before its prompt is written.
+	if e := f.lockShotFaces(c, projectID, shotID, user); e != nil {
+		return dto.FilmEpisode{}, e
+	}
 	if strings.TrimSpace(in.Edit) != "" {
 		return f.requestEdit(c, projectID, shotID, user, in)
 	}
@@ -1223,6 +1246,8 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 			project := ep.ProjectID
 			return []models.FilmJob{{ID: jobID, SeriesID: s.ID, ProjectID: &project, Kind: "shot_video", TargetID: "shot:" + sh.ID, Snapshot: raw, Cost: cost}}, nil
 		}
+		// Shots saved before mentions were attached get their named characters now (stored too).
+		filmAttachMentioned(sh, byID)
 		cast, location, props := []*models.FilmElement{}, (*models.FilmElement)(nil), []*models.FilmElement{}
 		for _, id := range sh.CharacterIDs {
 			cast = append(cast, byID[id])
@@ -1238,7 +1263,7 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 			if el == nil {
 				continue
 			}
-			if !filmPrepared(el, filmed) {
+			if !f.prepared(el, filmed) {
 				msg := "องค์ประกอบ “" + el.Name + "” ยังไม่มีภาพอ้างอิง กรุณาสร้างภาพก่อน"
 				if filmed && filmHumanCharacter(el) && filmString(el.ImageKey) != "" {
 					msg = "ตัวละคร “" + el.Name + "” ยังไม่ได้เตรียมภาพสำหรับโหมดสมจริง กรุณากดเตรียมภาพก่อน"
@@ -1265,9 +1290,10 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 		if sh.LocationID != "" && location == nil {
 			return nil, &DirectorError{Status: 409, Code: "ELEMENT_NOT_READY", Message: "สถานที่ของช็อตนี้ถูกลบไปแล้ว กรุณาแก้ช็อตก่อน"}
 		}
-		brief := filmBrief{Shot: sh, Cast: cast, Location: location, Props: props, Style: s.Style, Filmed: filmed, Scene: filmSceneAt(&d, i), Provider: model.ProviderModelID}
+		brief := filmBrief{Shot: sh, Cast: cast, Location: location, Props: props, Style: s.Style, Filmed: filmed, Scene: filmSceneAt(&d, i), Provider: model.ProviderModelID, FaceRecipe: filmFaceRecipe(f.options.FaceRecipe)}
 		if sh.Transition == "angle" && i > 0 {
 			brief.After = filmShotTail(d.Shots[i-1].Action)
+			brief.Positions = filmScenePositions(&d, i)
 		}
 		dub := f.filmDubLines(sh, byID)
 		for _, l := range dub {
@@ -1290,6 +1316,11 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 		refs := filmReferences(&brief)
 		if len(refs) > filmMaxReferences {
 			return nil, directorInvalid("shots.references")
+		}
+		if sh.Transition == "continue" && i > 0 && f.options.VoiceFirst && len(dub) > 0 && len(refs) >= filmMaxReferences {
+			// A continued shot with dialogue sends the previous clip's last frame as one more
+			// reference image; without room for it the shot would silently lose its continuity.
+			return nil, &DirectorError{Status: 409, Code: "TOO_MANY_REFERENCES", Message: fmt.Sprintf("ช็อตต่อเนื่องที่มีบทพูดใช้ตัวละคร สถานที่และของรวมกันได้ไม่เกิน %d อย่าง กรุณาลดองค์ประกอบในช็อตนี้ หรือเปลี่ยนเป็น \"เปลี่ยนมุมกล้อง (ฉากเดิม)\"", filmMaxReferences-1)}
 		}
 		// Shots with dubbed lines are made without provider audio: the provider voices dialogue even
 		// when told not to, and its speech would play over the dubbed voices.

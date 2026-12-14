@@ -33,6 +33,12 @@ type Config struct {
 	DirectorStoryProvider  string
 	// FilmDirectorAgent: the film chat plans whole episodes in stages (FILM_DIRECTOR_AGENT, on unless "off").
 	FilmDirectorAgent bool
+	// FilmFaceRecipe (FILM_FACE_RECIPE) chooses the reference sent for person characters in
+	// realistic/cinematic films: "faceless" (default), "stylized" (painted face, real costume) or
+	// "portrait" (the portrait itself, face included). An experiment knob.
+	FilmFaceRecipe string
+	// FilmFaceMode (FILM_VIDEO_HUMAN_FACE_MODE) is sent to Seedance as human_face_mode when set.
+	FilmFaceMode string
 	// FilmDirectorAudit: the director reviews its plan before saving it (FILM_DIRECTOR_AUDIT, on unless "off").
 	FilmDirectorAudit       bool
 	DirectorWorkers         int
@@ -202,6 +208,8 @@ func Load() *Config {
 		DirectorSampleBaseURL:       strings.TrimRight(strings.TrimSpace(os.Getenv("DIRECTOR_SAMPLE_BASE_URL")), "/"),
 		DirectorStoryProvider:       strings.ToLower(strings.TrimSpace(os.Getenv("DIRECTOR_STORY_PROVIDER"))),
 		FilmDirectorAgent:           !strings.EqualFold(strings.TrimSpace(os.Getenv("FILM_DIRECTOR_AGENT")), "off"),
+		FilmFaceRecipe:              strings.ToLower(strings.TrimSpace(os.Getenv("FILM_FACE_RECIPE"))),
+		FilmFaceMode:                strings.TrimSpace(os.Getenv("FILM_VIDEO_HUMAN_FACE_MODE")),
 		FilmDirectorAudit:           !strings.EqualFold(strings.TrimSpace(os.Getenv("FILM_DIRECTOR_AUDIT")), "off"),
 		DirectorWorkers:             getEnvInt("DIRECTOR_WORKERS", 10),
 		DirectorProjectParallel:     getEnvInt("DIRECTOR_MAX_PARALLEL_PER_PROJECT", 6),

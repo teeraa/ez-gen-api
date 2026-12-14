@@ -24,6 +24,10 @@ type FilmElement struct {
 	ImageExpiresAt *time.Time `json:"imageExpiresAt"`
 	// SyntheticURL is the faceless costume reference of a realistic/cinematic character.
 	SyntheticURL *string `json:"syntheticUrl"`
+	// FaceLock is the fixed face description of a realistic/cinematic person character, read
+	// from its portrait; it is repeated in every shot prompt. Read-only.
+	FaceLock   string `json:"faceLock,omitempty"`
+	OutfitLock string `json:"outfitLock,omitempty"`
 	// Prepared is true when the element has the reference a shot video needs (for realistic and
 	// cinematic characters: the faceless costume reference).
 	Prepared bool `json:"prepared"`

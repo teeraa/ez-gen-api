@@ -559,6 +559,13 @@ func (r *FilmRepository) episodeWrite(tx *gorm.DB, j *models.FilmJob, fn func(*m
 }
 
 // MarkElementProcessing moves a queued element to processing when its image job starts.
+// SetFaceLock stores the face and outfit descriptions of an element while it still has the
+// portrait they were read from (a newer image wins). It does not change the element's revision.
+func (r *FilmRepository) SetFaceLock(c context.Context, elementID, user, imageKey, face, outfit string) error {
+	e := r.db.WithContext(c).Model(&models.FilmElement{}).Where("id=? AND user_id=? AND image_key=?", elementID, user, imageKey).Updates(map[string]any{"face_lock": face, "outfit_lock": outfit}).Error
+	return wrapErr("film element face lock", e)
+}
+
 func (r *FilmRepository) MarkElementProcessing(c context.Context, j *models.FilmJob, elementID string) error {
 	e := r.db.WithContext(c).Model(&models.FilmElement{}).Where("id=? AND user_id=? AND image_status=?", elementID, j.UserID, "queued").Updates(map[string]any{"image_status": "processing", "updated_at": time.Now()}).Error
 	return wrapErr("film element processing", e)

@@ -130,5 +130,22 @@ func filmSceneLines(b *filmBrief) string {
 	if after := filmText(b, b.After); after != "" {
 		fmt.Fprintf(&w, "[Previous shot] The previous shot of this scene ended with: %s\nThis shot is a cut to a new camera angle of the very next moment: pick the action up exactly where it ended (match on action), in the same place and light, with everyone where they were and holding what they held; no reset, no time jump, no new establishing of the scene.\n", after)
 	}
+	if pos := filmText(b, b.Positions); pos != "" && len(b.Cast) > 0 {
+		fmt.Fprintf(&w, "[Room positions] Earlier in this scene everyone was placed like this: %s\nEveryone stays in the same place in the room and in the same position relative to each other and to the furniture; only the camera has moved, so frame sides follow the new camera angle. Nobody changes place unless this shot's action moves them, and then they walk there on screen.\n", pos)
+	}
 	return w.String()
+}
+
+// filmScenePositions is the latest non-empty blocking before shot i in the same scene ("" when
+// shot i opens a scene or nothing earlier in the scene has blocking).
+func filmScenePositions(d *filmDocument, i int) string {
+	for j := i - 1; j >= 0; j-- {
+		if b := strings.TrimSpace(d.Shots[j].Blocking); b != "" {
+			return b
+		}
+		if d.Shots[j].Transition == "cut" || j == 0 {
+			break
+		}
+	}
+	return ""
 }

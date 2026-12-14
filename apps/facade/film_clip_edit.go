@@ -132,17 +132,17 @@ func (f *FilmFacade) requestEdit(c context.Context, projectID, shotID, user stri
 		// ready image (or deleted since) are left out rather than blocking the edit.
 		filmed := filmFilmed(s.Style)
 		byID := filmElementMap(elements)
-		brief := filmBrief{Shot: sh, Style: s.Style, Filmed: filmed}
+		brief := filmBrief{Shot: sh, Style: s.Style, Filmed: filmed, FaceRecipe: filmFaceRecipe(f.options.FaceRecipe)}
 		for _, id := range sh.CharacterIDs {
-			if el := byID[id]; el != nil && filmPrepared(el, filmed) {
+			if el := byID[id]; el != nil && f.prepared(el, filmed) {
 				brief.Cast = append(brief.Cast, el)
 			}
 		}
-		if el := byID[sh.LocationID]; sh.LocationID != "" && el != nil && filmPrepared(el, filmed) {
+		if el := byID[sh.LocationID]; sh.LocationID != "" && el != nil && f.prepared(el, filmed) {
 			brief.Location = el
 		}
 		for _, id := range sh.PropIDs {
-			if el := byID[id]; el != nil && filmPrepared(el, filmed) {
+			if el := byID[id]; el != nil && f.prepared(el, filmed) {
 				brief.Props = append(brief.Props, el)
 			}
 		}
@@ -210,7 +210,7 @@ func filmAddMentioned(b *filmBrief, instruction string, elements []models.FilmEl
 	}
 	for i := range elements {
 		el := &elements[i]
-		if have[el.ID] || !filmMentioned(instruction, el) || !filmPrepared(el, filmed) {
+		if have[el.ID] || !filmMentioned(instruction, el) || !filmPrepared(el, filmed) || filmStaleStylized(el, filmed, b.FaceRecipe) {
 			continue
 		}
 		have[el.ID] = true

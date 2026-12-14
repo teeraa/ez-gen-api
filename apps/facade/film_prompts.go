@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	dto "github.com/ez-gen/ez-gen-api/apps/dto"
 	"github.com/ez-gen/ez-gen-api/apps/models"
@@ -16,9 +17,25 @@ import (
 
 const filmFilmedLead = "Live-action feature-film footage, indistinguishable from a real movie shot on a cinema camera with spherical prime lenses: " +
 	"shallow depth of field with natural focus fall-off, motivated light from real sources (window daylight, practical lamps, overcast sky) with soft shadows and dark corners, " +
-	"muted low-saturation color grade with lifted blacks and gentle highlight roll-off, fine 35mm film grain, natural skin texture with pores and blemishes, real lived-in fabrics and sets, restrained naturalistic acting. " +
-	"Reference images of people are costume and body references whose faces are hidden on purpose: render every face, skin and hair photorealistically from the character descriptions; never copy blur, gray or featureless surfaces into the video. " +
-	"Reference images show identity, costume and place only: do not copy their pose, framing, plain backdrop or flat studio lighting."
+	"muted low-saturation color grade with lifted blacks and gentle highlight roll-off, fine 35mm film grain, natural skin texture true to each person's age (young faces keep smooth youthful skin), real lived-in fabrics and sets, restrained naturalistic acting. " +
+	filmFilmedFacelessSentence +
+	filmFilmedRefsSentence
+
+// filmFilmedFacelessSentence is the face sentence of filmFilmedLead (faceless person references).
+const filmFilmedFacelessSentence = "Reference images of people are costume and body references whose faces are hidden on purpose: render every face, skin and hair photorealistically from the character descriptions; never copy blur, gray or featureless surfaces into the video. "
+
+const filmFilmedRefsSentence = "Reference images show identity, costume and place only: do not copy their pose, framing, plain backdrop or flat studio lighting."
+
+// filmPhysics keeps motion and physical interaction coherent in every clip of every style.
+const filmPhysics = "[Physics & Motion Consistency] Maintain coherent physical interactions and visually believable motion throughout the entire clip. " +
+	"Motion: continuous movement, consistent direction, natural acceleration, deceleration and momentum. " +
+	"Object interaction: objects keep consistent spatial relationships; contact, collision and physical reactions are coherent. " +
+	"Gravity and weight: believable weight distribution, gravity, balance and body mechanics unless the scene intentionally overrides them with supernatural forces. " +
+	"Cause and effect: every major action produces visually consistent consequences in the surroundings. " +
+	"Environment: consistent lighting, shadows, reflections, particles and environmental reactions. " +
+	"Temporal consistency: no sudden position changes, object duplication, unintended clipping, morphing or discontinuous movement. " +
+	"Controlled stylization: exaggerated, supernatural or physically impossible events are allowed when the scene requires them, with coherent motion, clear causality and visual continuity. " +
+	"Prioritize visual coherence and seamless motion over strict physical realism, and never unintentionally break the established rules of the scene."
 
 // filmFilmedAvoid lists the looks that give generated live action away; it closes filmed prompts.
 const filmFilmedAvoid = "Avoid: centered symmetrical framing, head-on frontal camera angles, people staring into the lens, glossy HDR or over-sharpened look, plastic or airbrushed skin, saturated teal-and-orange, flat even lighting, deep focus everywhere, CG or video-game look, posed frozen people, slow-motion or floaty fighting, held sword-locks, fighters gliding or sliding toward each other, a pose held before a cut, synthetic or echoing metal clangs, a centred frontal close-up posing in front of a scenic backdrop, a smirk or stare into the lens."
@@ -44,9 +61,14 @@ type filmBrief struct {
 	Scene *filmScene
 	// After is how the previous shot of the scene ended, for an angle cut.
 	After string
+	// Positions is the latest blocking written earlier in the same scene, for an angle cut: where
+	// everyone is in the room before this shot starts.
+	Positions string
 	// Provider is the video provider model, for model-specific dialogue syntax (Seedance 2.5 reads
 	// Thai lines as {Thai: "..."}, as the สร้างวิดีโอ menu sends them).
 	Provider string
+	// FaceRecipe is the face recipe of person references in filmed styles ("" = faceless).
+	FaceRecipe string
 }
 
 // filmThaiLine writes a native-speech line the way the provider understands Thai best.
@@ -81,6 +103,9 @@ func filmText(b *filmBrief, s string) string {
 
 func filmStyleLine(b *filmBrief) string {
 	if b.Filmed {
+		if recipe := filmLeadRecipe(b); recipe != "" {
+			return strings.Replace(filmFilmedLead, filmFilmedFacelessSentence, filmFilmedFaceSentence(recipe), 1)
+		}
 		return filmFilmedLead
 	}
 	line := fmt.Sprintf("Art style (mandatory for the whole clip, overrides the rendering of any reference image): %s.", directorStyle(&dto.DirectorProject{Style: b.Style}))
@@ -100,7 +125,7 @@ func filmCharacterName(el *models.FilmElement) string { return "@" + el.Name }
 func filmReferences(b *filmBrief) []filmRef {
 	refs := []filmRef{}
 	for _, el := range b.Cast {
-		refs = append(refs, filmRef{Key: filmReferenceKey(el, b.Filmed), Label: filmCharacterName(el)})
+		refs = append(refs, filmRef{Key: filmCastReferenceKey(b, el), Label: filmCharacterName(el)})
 	}
 	if b.Location != nil {
 		refs = append(refs, filmRef{Key: filmReferenceKey(b.Location, b.Filmed), Label: "#" + b.Location.Name})
@@ -300,8 +325,9 @@ func filmPerformance(b *filmBrief, w *strings.Builder) {
 		w.WriteString(directorFaceIntegrity + "\n")
 	}
 	if len(b.Cast) > 0 {
-		w.WriteString("[Continuity] Keep every character's identity, face, hairstyle, outfit, relative height, frame side and posture consistent with [Blocking] and the references; no added or missing characters.\n")
+		w.WriteString("[Continuity] Keep every character's identity, face, hairstyle, outfit, relative height, place in the room, frame side and posture consistent with [Blocking] and the references; no added or missing characters, and nobody jumps to another place: a person who changes place walks there on screen.\n")
 	}
+	w.WriteString(filmPhysics + "\n")
 	if b.Filmed {
 		w.WriteString(filmFilmedAvoid + "\n")
 	} else if b.Style == "anime" {
@@ -335,8 +361,13 @@ func filmReferencePrompt(b *filmBrief) string {
 			fmt.Fprintf(&w, "- %s corresponds to Image %d, the %s: %s. Use only its species, body, markings and colors; do not use the image background or its pose. Appears exactly once. %s\n", filmCharacterName(el), n, filmSubjectNoun(filmSubjectOf(el)), directorTruncate(filmText(b, el.Spec), 600), filmNonHumanCastLine(el))
 			continue
 		}
-		fmt.Fprintf(&w, "- %s corresponds to Image %d: %s. Use only the appearance (face, hair, body) and clothing, the same in every frame; do not use the image background or its standing pose. Appears exactly once.\n", filmCharacterName(el), n, directorTruncate(filmText(b, el.Spec), 600))
+		face := filmFaceLine(b, el, n)
+		if face != "" {
+			face += " "
+		}
+		fmt.Fprintf(&w, "- %s corresponds to Image %d: %s%s. Use only the appearance (face, hair, body) and clothing, the same in every frame; do not use the image background or its standing pose. Appears exactly once.\n", filmCharacterName(el), n, face, directorTruncate(filmText(b, el.Spec), filmSpecBudget(face)))
 	}
+	w.WriteString(filmWardrobeLine(b.Cast))
 	if el := b.Location; el != nil {
 		n++
 		fmt.Fprintf(&w, "- The scene #%s corresponds to Image %d: %s. Use only the spatial layout, architecture, materials and lighting; do not use the people in the image. The whole clip takes place here, seen from this shot's camera position and distance (another side, height or a closer part of the place as the camera dictates), not from the picture's viewpoint.\n", el.Name, n, directorTruncate(filmText(b, el.Spec), 500))
@@ -373,11 +404,12 @@ func filmContinuePrompt(b *filmBrief) string {
 			fmt.Fprintf(&w, "Character %s: %s. Keep the species, markings and colors visible in Image 1. %s\n", filmCharacterName(el), directorTruncate(filmText(b, el.Spec), 600), filmNonHumanCastLine(el))
 			continue
 		}
-		fmt.Fprintf(&w, "Character %s: %s. Keep the identity and outfit visible in Image 1.\n", filmCharacterName(el), directorTruncate(filmText(b, el.Spec), 600))
+		fmt.Fprintf(&w, "Character %s: %s. Keep the identity and outfit visible in Image 1.%s\n", filmCharacterName(el), directorTruncate(filmText(b, el.Spec), 600), filmFaceLockLine(b, el))
 	}
 	for _, el := range b.InFrame {
 		fmt.Fprintf(&w, "%s is also in Image 1: %s. Same person, same side of the frame and same posture as before; this character stays in the background or leaves frame and never fights or swaps roles with the listed characters.\n", filmCharacterName(el), directorTruncate(filmText(b, el.Spec), 300))
 	}
+	w.WriteString(filmWardrobeLine(append(append([]*models.FilmElement{}, b.Cast...), b.InFrame...)))
 	if el := b.Location; el != nil {
 		fmt.Fprintf(&w, "Location #%s: %s.\n", el.Name, directorTruncate(filmText(b, el.Spec), 500))
 	}
@@ -418,9 +450,18 @@ func filmElementPrompt(in filmElementJob) string {
 	}
 }
 
+// filmSpecBudget is how much of a spec a cast line keeps next to its face sentence: the fixed
+// face text comes first, so the spec gives way (never below 300 runes) to stay in the prompt limit.
+func filmSpecBudget(face string) int {
+	return max(300, 600-utf8.RuneCountInString(face))
+}
+
 // filmCastingPrompt turns a realistic character portrait into the faceless costume reference that
 // the video provider accepts (Director's faceless casting rule, applied to one element).
 func filmCastingPrompt(in filmElementJob) string {
+	if in.Recipe == filmFaceStylized {
+		return filmStylizedCastingPrompt(in)
+	}
 	b := &filmBrief{Style: in.Style, Filmed: true}
 	return characterdesign.CompileDirectorFacelessCasting(in.Name + ": " + filmText(b, in.Spec))
 }

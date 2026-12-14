@@ -414,3 +414,35 @@ clip being replaced. A failed edit puts that clip back (`status` succeeded) with
 `video.editFailed` set, and refunds. Price: a quarter more than making the clip, rounded up
 (`video.editPoints`; draft clips from the draft price). `video.canEdit` says whether it can be
 edited now.
+
+## Character faces in realistic/cinematic films — 2026-12-14
+
+Faceless references carry no face, so every shot used to invent its own face from the spec.
+
+- **Face lock** (migration 057, `film_elements.face_lock`): every person character, in every
+  style, gets one fixed line describing the face in its portrait (≤320 runes), read by the story
+  planner (Claude/Gemini `DescribeFace`, others `DescribeImage`). It is read when the character's
+  image job finishes, and otherwise (library imports, characters made before locks) before a video
+  or edit request for a shot with that person; a failed read there answers `503 FACE_LOCK_FAILED`
+  and nothing is charged. Prompts put it first in the person's line (`Face (identical in every
+  shot): …`). A new portrait clears it. It is not part of the shot hash (it follows the portrait,
+  which is). `FilmElement.faceLock` exposes it; the web does not show it. Without a describer
+  configured, shots go ahead without one.
+- **Face recipe** (`FILM_FACE_RECIPE`, experiment): `faceless` (default) | `stylized` (the
+  costume reference gets a painted, non-photographic face that keeps the facial structure;
+  stored as `…-casting-stylized`, needs `prepare` again) | `portrait` (the portrait itself is the
+  video reference). A provider rejection fails the shot visibly (`PROVIDER_IMAGE_REJECTED`,
+  refunded); nothing switches recipe silently. The recipe is not part of the shot hash.
+- `FILM_VIDEO_HUMAN_FACE_MODE` (`strict` | `relaxed`) is sent as `human_face_mode` on new
+  realistic/cinematic tasks (not on finalize, which inherits its draft).
+- A `continue` shot with dialogue sends the previous last frame as an extra reference image, so
+  it may use at most 8 elements (`409 TOO_MANY_REFERENCES`) instead of losing the frame.
+- **Outfit lock** (migration 058, `film_elements.outfit_lock`): read with the face lock
+  (`DescribeCasting` returns `FACE:` and `OUTFIT:` lines). Each person's line says
+  `Outfit (only @name wears it …)`, and shots with two or more people add a `[Wardrobe]` line, so
+  look-alike faceless references do not trade clothes. People locked before outfits existed get
+  one on their next video request. Face lines end with an age guard (never older), and the filmed
+  lead asks for skin true to each person's age instead of "pores and blemishes".
+- **@mentions attach characters**: every character a shot's action, camera, blocking, audio or
+  cut text names as `@name` (longest name wins) is added to `characterIds` (up to 4) when shots
+  are saved or planned, and again when a video is requested for shots saved before this.
