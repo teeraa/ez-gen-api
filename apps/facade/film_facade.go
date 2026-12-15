@@ -46,10 +46,13 @@ const (
 	// filmMaxReferences is Seedance 2.0's reference-image limit, the default for models without a
 	// known limit (filmModelMaxReferences).
 	filmMaxReferences = 9
-	filmMaxSeconds    = 15
-	filmMinSeconds    = 4
-	filmTotalMax      = 600
-	filmDefaultModel  = "seedance-2-5"
+	// filmMaxSeconds is the longest shot any model makes (Seedance 2.5: 30 s); each model's own
+	// range is checked when its video is requested. filmPlanMaxSeconds keeps planned shots short.
+	filmMaxSeconds     = 30
+	filmPlanMaxSeconds = 15
+	filmMinSeconds     = 4
+	filmTotalMax       = 600
+	filmDefaultModel   = "seedance-2-5"
 )
 
 var (
@@ -78,6 +81,7 @@ type filmStore interface {
 	CompletePlan(context.Context, *models.FilmJob, func(*models.FilmEpisode, []models.FilmElement, *models.DirectorSeries) ([]models.FilmElement, error)) error
 	MarkElementProcessing(context.Context, *models.FilmJob, string) error
 	SetFaceLock(c context.Context, elementID, user, imageKey, face, outfit string) error
+	SeriesEpisodes(c context.Context, seriesID, user string) ([]repo.FilmSeriesEpisode, error)
 	Balance(context.Context, string) (int64, error)
 }
 

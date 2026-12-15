@@ -201,6 +201,41 @@ func (r *FilmRepository) Episode(c context.Context, projectID, user string) (*mo
 	return &p, s, ep, wrapErr("film episode", e)
 }
 
+// FilmSeriesEpisode is one episode of a series with its film document (nil when never opened).
+type FilmSeriesEpisode struct {
+	Project  models.DirectorProject
+	Document []byte
+}
+
+// SeriesEpisodes lists a series' episodes in episode order, with their film documents, so the
+// film chat can read what earlier episodes told.
+func (r *FilmRepository) SeriesEpisodes(c context.Context, seriesID, user string) ([]FilmSeriesEpisode, error) {
+	db := r.db.WithContext(c)
+	var ps []models.DirectorProject
+	if e := db.Where("series_id=? AND user_id=?", seriesID, user).Order("episode_number ASC NULLS LAST, created_at ASC").Find(&ps).Error; e != nil {
+		return nil, wrapErr("film series episodes", e)
+	}
+	ids := make([]uuid.UUID, 0, len(ps))
+	for _, p := range ps {
+		ids = append(ids, p.ID)
+	}
+	docs := map[uuid.UUID][]byte{}
+	if len(ids) > 0 {
+		var eps []models.FilmEpisode
+		if e := db.Where("project_id IN ? AND user_id=?", ids, user).Find(&eps).Error; e != nil {
+			return nil, wrapErr("film series documents", e)
+		}
+		for _, ep := range eps {
+			docs[ep.ProjectID] = ep.Document
+		}
+	}
+	out := make([]FilmSeriesEpisode, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, FilmSeriesEpisode{Project: p, Document: docs[p.ID]})
+	}
+	return out, nil
+}
+
 func filmEnsureEpisode(tx *gorm.DB, p *models.DirectorProject, lock bool) (*models.FilmEpisode, error) {
 	now := time.Now()
 	seed := models.FilmEpisode{ProjectID: p.ID, UserID: p.UserID, Document: []byte(`{"shots":[]}`), Revision: 1, CreatedAt: now, UpdatedAt: now}

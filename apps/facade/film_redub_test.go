@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ez-gen/ez-gen-api/apps/models"
+	repo "github.com/ez-gen/ez-gen-api/apps/repositories"
 	req "github.com/ez-gen/ez-gen-api/apps/requests"
 	"github.com/ez-gen/ez-gen-api/apps/services/videoprocessing"
 	"github.com/google/uuid"
@@ -94,6 +95,9 @@ type filmFakeStore struct {
 func (s *filmFakeStore) Episode(context.Context, string, string) (*models.DirectorProject, *models.DirectorSeries, *models.FilmEpisode, error) {
 	ep := s.episode
 	return &s.project, &s.series, &ep, nil
+}
+func (s *filmFakeStore) SeriesEpisodes(context.Context, string, string) ([]repo.FilmSeriesEpisode, error) {
+	return nil, nil
 }
 func (s *filmFakeStore) Elements(context.Context, string, string) ([]models.FilmElement, error) {
 	return s.elements, nil

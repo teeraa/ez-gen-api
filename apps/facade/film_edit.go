@@ -811,6 +811,7 @@ func filmOpsPrompt(in *filmPlanJob) string {
 	var b strings.Builder
 	b.WriteString("You are a film director and screenwriter editing an existing episode. The episode is generated shot by shot by a reference-to-video AI model that receives each element's reference image, so every shot must be self-contained and consistent.\n")
 	fmt.Fprintf(&b, "Visual style: %s. Aspect ratio %s.\n", style, in.Ratio)
+	b.WriteString(filmSeriesText(in))
 	b.WriteString("Positions: every shot has \"scene\" (1-based) and \"shot\" (1-based, numbered again inside each scene). The user and you always name a position as \"ฉาก N · ช็อต M\" (or \"ฉาก N\" for a whole scene). Every position in your answer refers to the numbering BEFORE any of your operations.\n")
 	if in.Target != "" {
 		fmt.Fprintf(&b, "The user selected %s in the timeline: change only that unless the request names other positions.\n", in.Target)
@@ -833,7 +834,7 @@ If the request is ambiguous (you cannot tell which position, which element or wh
 `)
 	b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
 	shotJSON := `{"transition":"angle","seconds":5,"characters":["names"],"location":"name","props":["names"],"blocking":"English","action":"English","camera":"English","cuts":[{"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
-	b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences naming every position you changed as ฉาก N · ช็อต M","question":"","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","goal":"Thai","time":"English","state":"English","ends":"English","want":"Thai","obstacle":"Thai","turn":"Thai"}],"ops":[{"op":"edit","scene":1,"shot":1,"data":{"camera":"English"}},{"op":"add","scene":1,"shot":2,"data":` + shotJSON + `}]}` + "\n")
+	b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences naming every position you changed as ฉาก N · ช็อต M","question":"","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","finale":false,"elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","goal":"Thai","time":"English","state":"English","ends":"English","want":"Thai","obstacle":"Thai","turn":"Thai"}],"ops":[{"op":"edit","scene":1,"shot":1,"data":{"camera":"English"}},{"op":"add","scene":1,"shot":2,"data":` + shotJSON + `}]}` + "\n")
 	fmt.Fprintf(&b, "Current episode data: %s\n", ctx)
 	fmt.Fprintf(&b, "User request: %s\n", in.Prompt)
 	return b.String()
@@ -1061,9 +1062,14 @@ func filmOpsSummary(ops []filmEditOp) string {
 // filmNextStory merges the story fields of an answer into the current story (nil: unchanged).
 func filmNextStory(cur *filmStory, out *filmPlanOutput) *filmStory {
 	if strings.TrimSpace(out.Title) == "" && strings.TrimSpace(out.Synopsis) == "" && strings.TrimSpace(out.Logline) == "" && strings.TrimSpace(out.Theme) == "" {
+		if cur != nil && !cur.Finale && filmSeriesFinale(cur, out.Finale) {
+			next := *cur
+			next.Finale = true
+			return &next
+		}
 		return cur
 	}
-	next := filmStory{Title: directorClipRunes(out.Title, 120), Logline: directorClipRunes(out.Logline, 600), Synopsis: directorClipRunes(out.Synopsis, 1200), Theme: directorClipRunes(out.Theme, 400)}
+	next := filmStory{Title: directorClipRunes(out.Title, 120), Logline: directorClipRunes(out.Logline, 600), Synopsis: directorClipRunes(out.Synopsis, 1200), Theme: directorClipRunes(out.Theme, 400), Finale: filmSeriesFinale(cur, out.Finale)}
 	if cur != nil {
 		if next.Title == "" {
 			next.Title = cur.Title

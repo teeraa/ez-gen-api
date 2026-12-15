@@ -74,6 +74,7 @@ type filmDirectorStory struct {
 	Ending   string              `json:"ending"`
 	Elements []filmPlanElement   `json:"elements"`
 	Scenes   []filmDirectorScene `json:"scenes"`
+	Finale   bool                `json:"finale,omitempty"`
 }
 
 // filmDirectorEngine is the story engine as later stages read it.
@@ -167,6 +168,15 @@ func (f *FilmFacade) directorPlan(c context.Context, j *models.FilmJob, in *film
 	if e := f.filmAnalyzeJSON(c, j, in.Model, filmDirectorStoryPrompt(in), &story); e != nil {
 		return filmPlanOutput{}, fmt.Errorf("story stage: %w", e)
 	}
+	if story.Finale {
+		// The later stages read the finale from the story, as an edit of this episode would.
+		st := filmStory{Finale: true}
+		if in.Story != nil {
+			st = *in.Story
+			st.Finale = true
+		}
+		in.Story = &st
+	}
 	scenes := filmDirectorSeconds(story.Scenes, in.TargetSeconds)
 	if len(scenes) == 0 {
 		return filmPlanOutput{}, fmt.Errorf("story stage returned no scenes")
@@ -225,7 +235,7 @@ func (f *FilmFacade) directorPlan(c context.Context, j *models.FilmJob, in *film
 	}
 	lap("shot stage")
 
-	plan := filmPlanOutput{Reply: story.Reply, Title: story.Title, Logline: story.Logline, Synopsis: story.Synopsis, Theme: story.Theme, Elements: story.Elements, Shots: []filmPlanShot{}, Scenes: make([]filmScene, len(scenes))}
+	plan := filmPlanOutput{Reply: story.Reply, Title: story.Title, Logline: story.Logline, Synopsis: story.Synopsis, Theme: story.Theme, Elements: story.Elements, Shots: []filmPlanShot{}, Scenes: make([]filmScene, len(scenes)), Finale: &story.Finale}
 	for i := range scenes {
 		plan.Scenes[i] = scenes[i].filmScene
 		plan.Shots = append(plan.Shots, shots[i]...)
@@ -376,10 +386,10 @@ func filmDirectorStoryPrompt(in *filmPlanJob) string {
 		fmt.Fprintf(&b, "The user approved this outline (JSON). Follow it exactly: the same title, story engine, characters with these looks, world, visual tone, scenes in this order with these seconds, setups and payoffs, opening and closing images, and key images. Outline: %s\n", in.Outline)
 	}
 	fmt.Fprintf(&b, "Task: from the user's request, write the title, logline, synopsis and theme, the story engine, every element (character, location, important prop) any shot will show, and the scene bible: one entry per scene, in story order, with its seconds (all scenes add up to exactly %d; each scene 4-30 seconds, one moment in one location element) and its beat. Do not write shots. Reuse existing elements by their exact names.\n", in.TargetSeconds)
-	b.WriteString(filmStoryCraft + "\n")
+	b.WriteString(filmStoryCraft + "\n" + filmSeriesText(in))
 	b.WriteString("The shot rules below are what the shots will follow later: give every element the spec those shots need, and plan scenes that can be filmed under them.\n")
 	b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
-	b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-2 sentences telling the user what the finished film tells; the shots are written right after this stage, so never say they are missing, pending or a next step","title":"Thai","logline":"Thai: protagonist, want, obstacle, stakes","synopsis":"Thai, <=800 chars","theme":"Thai","want":"Thai","obstacle":"Thai","stakes":"Thai","turn":"Thai","ending":"Thai: how the ending answers the opening pressure and which plant it pays off","elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","seconds":10,"beat":"English: what happens, beat by beat","goal":"Thai","want":"Thai","obstacle":"Thai","turn":"Thai","time":"English","state":"English","ends":"English"}]}` + "\n")
+	b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-2 sentences telling the user what the finished film tells; the shots are written right after this stage, so never say they are missing, pending or a next step","title":"Thai","logline":"Thai: protagonist, want, obstacle, stakes","synopsis":"Thai, <=800 chars","theme":"Thai","want":"Thai","obstacle":"Thai","stakes":"Thai","turn":"Thai","ending":"Thai: how the ending answers the opening pressure and which plant it pays off (in a series episode also the hook into the next episode)","finale":false,"elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","seconds":10,"beat":"English: what happens, beat by beat","goal":"Thai","want":"Thai","obstacle":"Thai","turn":"Thai","time":"English","state":"English","ends":"English"}]}` + "\n")
 	fmt.Fprintf(&b, "Context: %s\n", ctx)
 	fmt.Fprintf(&b, "User request: %s\n", in.Prompt)
 	return b.String()
@@ -405,8 +415,13 @@ func filmDirectorShotsPrompt(in *filmPlanJob, story *filmDirectorStory, scenes [
 	if i+1 < len(scenes) {
 		fmt.Fprintf(&b, "The last shot lands on the scene's \"ends\", because scene %d begins from it: %s. ", i+2, scenes[i+1].State)
 	} else {
-		b.WriteString("This is the last scene: its last shot is the film's closing image and pays off the story's ending. ")
+		if in.Series != nil && (in.Story == nil || !in.Story.Finale) && !story.Finale {
+			b.WriteString("This is the episode's last scene: its last shot settles the episode's pressure and lands the hook into the next episode, never a closing of the whole series. ")
+		} else {
+			b.WriteString("This is the last scene: its last shot is the film's closing image and pays off the story's ending. ")
+		}
 	}
+	b.WriteString(filmSeriesText(in))
 	b.WriteString("Play the scene's want, obstacle and turn as actions the camera can see; its goal is visibly reached by its last shot. Follow the scene's beat, time (light) and location. Use only the listed elements, by their exact names; never invent new ones.\n")
 	b.WriteString(filmStoryCraft + "\n")
 	b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
@@ -439,7 +454,9 @@ func filmDirectorAuditPrompt(in *filmPlanJob, story *filmDirectorStory, scenes [
 4. Continuity between shots: who is where, facing whom, holding what, in which light; characters who die, faint or leave do not return; speakers are listed in their shot.
 5. Dialogue: every line has a tactic; no line states the theme or names a feeling outright; no two lines do the same job; lines fit their shot's seconds.
 6. Clarity: a viewer who sees only these clips understands who wants what and what happened.
+7. Series: the episode follows from earlier episodes without contradicting them, and (unless it is the series' last episode) ends on a hook instead of closing the series.
 `)
+	b.WriteString(filmSeriesText(in))
 	fmt.Fprintf(&b, "Fix only problems of severity high or medium, by rewriting whole shots: return each rewritten shot complete with its \"no\", keeping its scene, seconds and location, using only the listed elements by their exact names and following every rule below. Rewrite at most %d shots, the ones that matter most, and list at most 8 issues; if a scene bible entry is wrong, return the corrected fields with its \"no\". Return empty lists when the plan already works.\n", limit)
 	b.WriteString(filmStoryCraft + "\n")
 	b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
