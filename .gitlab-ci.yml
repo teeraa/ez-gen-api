@@ -1,0 +1,61 @@
+# Story Flow API — build image → push to GitLab Container Registry → deploy to prod VM.
+# Required CI/CD variables (Settings → CI/CD → Variables, masked + protected):
+#   DEPLOY_HOST            prod server hostname/IP
+#   DEPLOY_USER            usually "deploy"
+#   DEPLOY_SSH_KEY         private key (type: File) for DEPLOY_USER
+#   DEPLOY_KNOWN_HOSTS     output of `ssh-keyscan <DEPLOY_HOST>`
+stages: [test, build, deploy]
+
+variables:
+  IMAGE: $CI_REGISTRY_IMAGE
+  DOCKER_BUILDKIT: "1"
+
+test:
+  stage: test
+  image: golang:1.26-bookworm
+  cache:
+    key: go-mod
+    paths: [.go/pkg/mod]
+  variables:
+    GOPATH: $CI_PROJECT_DIR/.go
+  script:
+    - apt-get update -qq && apt-get install -y -qq ffmpeg >/dev/null
+    - go vet ./...
+    - go test ./... -count=1
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+build:
+  stage: build
+  image: docker:27
+  services: [docker:27-dind]
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker buildx create --use
+  script:
+    - >
+      docker buildx build
+      --cache-from type=registry,ref=$IMAGE:buildcache
+      --cache-to type=registry,ref=$IMAGE:buildcache,mode=max
+      -t $IMAGE:$CI_COMMIT_SHORT_SHA
+      -t $IMAGE:latest
+      --push .
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+deploy_prod:
+  stage: deploy
+  image: alpine:3.21
+  environment:
+    name: production
+  before_script:
+    - apk add --no-cache openssh-client
+    - mkdir -p ~/.ssh && chmod 700 ~/.ssh
+    - cp "$DEPLOY_SSH_KEY" ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+    - echo "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+  script:
+    - ssh "$DEPLOY_USER@$DEPLOY_HOST" "/opt/storyflow/scripts/deploy.sh api $CI_COMMIT_SHORT_SHA"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual   # กดปุ่ม deploy เอง; เปลี่ยนเป็น on_success ถ้าอยาก auto
