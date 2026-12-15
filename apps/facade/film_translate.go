@@ -62,21 +62,62 @@ func (t *filmTranslations) put(to, text, out string) {
 
 var filmTranslateCache = &filmTranslations{}
 
+// filmTranslateItem is one text to translate; Max (to "en" only) is the length the stored English
+// field allows, in characters.
+type filmTranslateItem struct {
+	Text string `json:"text"`
+	Max  int    `json:"max,omitempty"`
+}
+
+// filmTranslateCacheTo keys the cache by direction and, for English, by the length limit: the same
+// Thai fits a shorter field only in a shorter English.
+func filmTranslateCacheTo(to string, max int) string {
+	if to == "en" && max > 0 {
+		return fmt.Sprintf("en/%d", max)
+	}
+	return to
+}
+
 // filmTranslatePrompt asks for a same-length JSON list of translations.
-func filmTranslatePrompt(to string, texts []string) string {
-	src, _ := json.Marshal(texts)
+func filmTranslatePrompt(to string, items []filmTranslateItem) string {
+	var src []byte
+	if to == "en" {
+		src, _ = json.Marshal(items)
+	} else {
+		texts := make([]string, len(items))
+		for i, it := range items {
+			texts[i] = it.Text
+		}
+		src, _ = json.Marshal(texts)
+	}
 	var b strings.Builder
 	if to == "th" {
 		b.WriteString("You translate English directions of a film's shots (what happens, camera, character positions, sound, the way a line is said) into natural Thai for Thai filmmakers to read and edit.\n")
 		b.WriteString("Rules: keep the exact meaning and every detail; do not add, drop or explain anything. Keep film terms a Thai crew uses as they are commonly said (close-up, over-the-shoulder, tracking, dolly, pan, tilt, screen-left/screen-right may stay in English inside the Thai sentence) and keep lens sizes, numbers and seconds as written.\n")
 	} else {
 		b.WriteString("You translate Thai directions of a film's shots (what happens, camera, character positions, sound, the way a line is said) into precise English for a text-to-video model.\n")
-		b.WriteString("Rules: keep the exact meaning and every detail; do not add, drop or embellish anything. Use standard English film terms (shot size, lens, angle, movement, screen-left/screen-right, foreground/background). Any part already in English stays as it is.\n")
+		b.WriteString("Rules: keep the exact meaning and every detail; do not add or embellish anything. Use standard English film terms (shot size, lens, angle, movement, screen-left/screen-right, foreground/background). Any part already in English stays as it is.\n")
+		b.WriteString("Each input has \"max\": its translation must be at most that many characters, spaces and punctuation included (English runs longer than Thai). When it would be longer, write it compactly: short clauses, no filler words, concise film terms; keep the concrete details (who, where, what moves, lens, light) and drop only wording.\n")
 	}
 	b.WriteString("Words that start with @ or # are names of characters and places: copy them exactly, character for character, never translated or transliterated. Text inside quotation marks is spoken dialogue: copy it unchanged.\n")
 	b.WriteString(`Return exactly JSON: {"texts":["..."]} with one translation per input, in the same order and the same count.` + "\n")
 	fmt.Fprintf(&b, "Input: %s\n", src)
 	return b.String()
+}
+
+// filmTrimTo cuts an English direction to max characters at the last clause or word boundary.
+func filmTrimTo(s string, max int) string {
+	r := []rune(s)
+	if max <= 0 || len(r) <= max {
+		return s
+	}
+	cut := string(r[:max])
+	for _, sep := range []string{". ", "; ", ", ", " "} {
+		if i := strings.LastIndex(cut, sep); i > len(cut)/2 {
+			return strings.TrimRight(cut[:i], " ,;") + map[bool]string{true: ".", false: ""}[sep == ". "]
+		}
+	}
+	return cut
 }
 
 // Translate renders shot directions in Thai (to "th") for display, or the user's Thai edits in
@@ -87,6 +128,15 @@ func (f *FilmFacade) Translate(c context.Context, projectID, user string, in req
 	}
 	if in.To != "th" && in.To != "en" {
 		return dto.FilmTranslation{}, directorInvalid("to")
+	}
+	if len(in.Max) != 0 && len(in.Max) != len(in.Texts) {
+		return dto.FilmTranslation{}, directorInvalid("max")
+	}
+	maxOf := func(i int) int {
+		if in.To != "en" || i >= len(in.Max) || in.Max[i] < 0 {
+			return 0
+		}
+		return in.Max[i]
 	}
 	if len(in.Texts) > filmTranslateMaxTexts {
 		return dto.FilmTranslation{}, &StoryFlowValidationError{Field: "texts", Message: fmt.Sprintf("แปลได้ครั้งละไม่เกิน %d ข้อความ", filmTranslateMaxTexts)}
@@ -106,20 +156,20 @@ func (f *FilmFacade) Translate(c context.Context, projectID, user string, in req
 		return dto.FilmTranslation{}, e
 	}
 	out := make([]string, len(in.Texts))
-	var todo []string
-	seen := map[string]bool{}
+	var todo []filmTranslateItem
+	seen := map[filmTranslateItem]bool{}
 	for i, t := range in.Texts {
-		s := strings.TrimSpace(t)
-		if s == "" {
+		it := filmTranslateItem{Text: strings.TrimSpace(t), Max: maxOf(i)}
+		if it.Text == "" {
 			continue
 		}
-		if v, ok := filmTranslateCache.get(in.To, s); ok {
+		if v, ok := filmTranslateCache.get(filmTranslateCacheTo(in.To, it.Max), it.Text); ok {
 			out[i] = v
 			continue
 		}
-		if !seen[s] {
-			seen[s] = true
-			todo = append(todo, s)
+		if !seen[it] {
+			seen[it] = true
+			todo = append(todo, it)
 		}
 	}
 	if len(todo) > 0 {
@@ -131,7 +181,7 @@ func (f *FilmFacade) Translate(c context.Context, projectID, user string, in req
 		}
 		for i, t := range in.Texts {
 			if out[i] == "" {
-				out[i], _ = filmTranslateCache.get(in.To, strings.TrimSpace(t))
+				out[i], _ = filmTranslateCache.get(filmTranslateCacheTo(in.To, maxOf(i)), strings.TrimSpace(t))
 			}
 		}
 	}
@@ -148,8 +198,8 @@ func (f *FilmFacade) translateModel() string {
 // translateMissing translates texts in parallel chunks into the cache. A Thai-to-English
 // translation also remembers the user's Thai for the English it produced, so the studio shows the
 // Thai exactly as the user wrote it.
-func (f *FilmFacade) translateMissing(c context.Context, to string, texts []string) error {
-	type chunk struct{ texts []string }
+func (f *FilmFacade) translateMissing(c context.Context, to string, texts []filmTranslateItem) error {
+	type chunk struct{ texts []filmTranslateItem }
 	var chunks []chunk
 	for i := 0; i < len(texts); i += filmTranslateChunk {
 		chunks = append(chunks, chunk{texts[i:min(i+filmTranslateChunk, len(texts))]})
@@ -164,38 +214,38 @@ func (f *FilmFacade) translateMissing(c context.Context, to string, texts []stri
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			src := chunks[k].texts
-			var ans struct {
-				Texts []string `json:"texts"`
-			}
-			prompt := filmTranslatePrompt(to, src)
-			var e error
-			for try := 0; try < 2; try++ {
-				ans.Texts = nil
-				var text string
-				if text, e = f.options.Analyzer.Analyze(c, f.translateModel(), prompt); e != nil {
-					continue
-				}
-				if e = directorDecodeJSON(text, &ans); e != nil {
-					continue
-				}
-				if len(ans.Texts) != len(src) {
-					e = fmt.Errorf("got %d translations for %d texts", len(ans.Texts), len(src))
-					continue
-				}
-				break
-			}
+			got, e := f.translateAsk(c, filmTranslatePrompt(to, src), len(src))
 			if e != nil {
 				errs[k] = e
 				return
 			}
+			// English over its field's limit is condensed once more, then cut at a clause boundary.
+			var long []filmTranslateItem
+			var at []int
 			for i, s := range src {
-				t := strings.TrimSpace(ans.Texts[i])
-				if t == "" {
-					t = s
+				if got[i] = strings.TrimSpace(got[i]); got[i] == "" {
+					got[i] = s.Text
 				}
-				filmTranslateCache.put(to, s, t)
+				if s.Max > 0 && utf8.RuneCountInString(got[i]) > s.Max {
+					long, at = append(long, filmTranslateItem{Text: got[i], Max: s.Max}), append(at, i)
+				}
+			}
+			if len(long) > 0 {
+				if short, e := f.translateAsk(c, filmShortenPrompt(long), len(long)); e == nil {
+					for n, i := range at {
+						if t := strings.TrimSpace(short[n]); t != "" {
+							got[i] = t
+						}
+					}
+				}
+				for _, i := range at {
+					got[i] = filmTrimTo(got[i], src[i].Max)
+				}
+			}
+			for i, s := range src {
+				filmTranslateCache.put(filmTranslateCacheTo(to, s.Max), s.Text, got[i])
 				if to == "en" {
-					filmTranslateCache.put("th", t, s)
+					filmTranslateCache.put("th", got[i], s.Text)
 				}
 			}
 		}(k)
@@ -208,4 +258,35 @@ func (f *FilmFacade) translateMissing(c context.Context, to string, texts []stri
 		}
 	}
 	return nil
+}
+
+// translateAsk runs one translation prompt and returns n texts, asking once more on a bad answer.
+func (f *FilmFacade) translateAsk(c context.Context, prompt string, n int) ([]string, error) {
+	var e error
+	for try := 0; try < 2; try++ {
+		var ans struct {
+			Texts []string `json:"texts"`
+		}
+		var text string
+		if text, e = f.options.Analyzer.Analyze(c, f.translateModel(), prompt); e != nil {
+			continue
+		}
+		if e = directorDecodeJSON(text, &ans); e != nil {
+			continue
+		}
+		if len(ans.Texts) != n {
+			e = fmt.Errorf("got %d translations for %d texts", len(ans.Texts), n)
+			continue
+		}
+		return ans.Texts, nil
+	}
+	return nil, e
+}
+
+// filmShortenPrompt condenses English directions to their fields' limits.
+func filmShortenPrompt(items []filmTranslateItem) string {
+	src, _ := json.Marshal(items)
+	return "You shorten English directions of a film's shots for a text-to-video model. Rewrite each \"text\" in at most \"max\" characters, spaces and punctuation included: compact clauses, concise film terms, no filler; keep who, where, what moves, lens and light. Words that start with @ or # are names: copy them exactly. Text inside quotation marks is spoken dialogue: copy it unchanged.\n" +
+		`Return exactly JSON: {"texts":["..."]} with one result per input, in the same order and the same count.` + "\n" +
+		"Input: " + string(src) + "\n"
 }

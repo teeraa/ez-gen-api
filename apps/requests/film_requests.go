@@ -133,4 +133,6 @@ type FilmSkillsRequest struct {
 type FilmTranslateRequest struct {
 	To    string   `json:"to"`
 	Texts []string `json:"texts"`
+	// Max (to "en"): each text's field limit in characters; the English is kept within it.
+	Max []int `json:"max,omitempty"`
 }
