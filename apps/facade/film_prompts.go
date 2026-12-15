@@ -3,6 +3,7 @@ package facade
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -36,6 +37,26 @@ const filmPhysics = "[Physics & Motion Consistency] Maintain coherent physical i
 	"Temporal consistency: no sudden position changes, object duplication, unintended clipping, morphing or discontinuous movement. " +
 	"Controlled stylization: exaggerated, supernatural or physically impossible events are allowed when the scene requires them, with coherent motion, clear causality and visual continuity. " +
 	"Prioritize visual coherence and seamless motion over strict physical realism, and never unintentionally break the established rules of the scene."
+
+// filmSlowMotion finds a shot written to change playback speed on purpose (slow motion, a speed
+// ramp, time-lapse); only such a shot leaves real time.
+var filmSlowMotion = regexp.MustCompile(`(?i)slow[\s-]*mo(?:tion)?\b|\bslo-?mo\b|speed[\s-]*ramp|over-?crank|high[\s-]*speed (?:camera|shot|footage)|time[\s-]*lapse|fast[\s-]*motion|bullet[\s-]*time|สโลว์|สโลโม|ภาพช้า|ไทม์แลปส์|ไทม์แลป`)
+
+// filmRealTime keeps a clip at real speed: video models drift into slow motion when a shot's
+// beats are shorter than its seconds, and stretch the action instead of filling the time.
+const filmRealTime = "[Speed] Real time, 1x playback for the whole clip: people, animals, vehicles, water, smoke, hair and cloth move at their natural real-world pace; no slow motion, no speed ramp, no time-lapse. Actions are not stretched to fill the seconds: after a beat, people go on at normal pace with small natural business (breathing, shifting weight, glancing).\n"
+
+// filmSpeedLine is the speed instruction of a shot: real time unless its text asks for another speed.
+func filmSpeedLine(sh *filmShot) string {
+	text := sh.Action + " " + sh.Camera
+	for _, c := range sh.Cuts {
+		text += " " + c.Action + " " + c.Camera
+	}
+	if filmSlowMotion.MatchString(text) {
+		return ""
+	}
+	return filmRealTime
+}
 
 // filmFilmedAvoid lists the looks that give generated live action away; it closes filmed prompts.
 const filmFilmedAvoid = "Avoid: centered symmetrical framing, head-on frontal camera angles, people staring into the lens, glossy HDR or over-sharpened look, plastic or airbrushed skin, saturated teal-and-orange, flat even lighting, deep focus everywhere, CG or video-game look, posed frozen people, slow-motion or floaty fighting, held sword-locks, fighters gliding or sliding toward each other, a pose held before a cut, synthetic or echoing metal clangs, a centred frontal close-up posing in front of a scenic backdrop, a smirk or stare into the lens."
@@ -328,6 +349,7 @@ func filmPerformance(b *filmBrief, w *strings.Builder) {
 		w.WriteString("[Continuity] Keep every character's identity, face, hairstyle, outfit, relative height, place in the room, frame side and posture consistent with [Blocking] and the references; no added or missing characters, and nobody jumps to another place: a person who changes place walks there on screen.\n")
 	}
 	w.WriteString(filmPhysics + "\n")
+	w.WriteString(filmSpeedLine(sh))
 	if b.Filmed {
 		w.WriteString(filmFilmedAvoid + "\n")
 	} else if b.Style == "anime" {
