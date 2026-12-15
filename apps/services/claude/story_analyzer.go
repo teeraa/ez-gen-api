@@ -149,6 +149,8 @@ func (a *StoryAnalyzer) DescribeImage(ctx context.Context, model string, image [
 		return "", notConfigured()
 	}
 	mime = strings.ToLower(strings.TrimSpace(strings.SplitN(mime, ";", 2)[0]))
+	// Large portraits (Seedream PNGs) are scaled down instead of refused (image_fit.go).
+	image, mime = fitImage(image, mime)
 	if len(image) == 0 || len(image) > 5<<20 || !imageTypes[mime] {
 		return "", withDetail(invalid(), "unsupported reference image %s (%d bytes)", mime, len(image))
 	}
@@ -170,6 +172,8 @@ func (a *StoryAnalyzer) DescribeCasting(ctx context.Context, model string, image
 		return "", notConfigured()
 	}
 	mime = strings.ToLower(strings.TrimSpace(strings.SplitN(mime, ";", 2)[0]))
+	// Large portraits (Seedream PNGs) are scaled down instead of refused (image_fit.go).
+	image, mime = fitImage(image, mime)
 	if len(image) == 0 || len(image) > 5<<20 || !imageTypes[mime] {
 		return "", withDetail(invalid(), "unsupported portrait image %s (%d bytes)", mime, len(image))
 	}
