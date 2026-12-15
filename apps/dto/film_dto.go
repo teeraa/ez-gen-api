@@ -299,3 +299,9 @@ type FilmPlan struct {
 	// Phase is the director's current stage while it plans a whole episode ("" otherwise).
 	Phase string `json:"phase,omitempty"`
 }
+
+// FilmTranslation is one translation per requested text, in the same order.
+type FilmTranslation struct {
+	To    string   `json:"to"`
+	Texts []string `json:"texts"`
+}

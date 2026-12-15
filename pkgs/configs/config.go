@@ -40,7 +40,9 @@ type Config struct {
 	// FilmFaceMode (FILM_VIDEO_HUMAN_FACE_MODE) is sent to Seedance as human_face_mode when set.
 	FilmFaceMode string
 	// FilmDirectorAudit: the director reviews its plan before saving it (FILM_DIRECTOR_AUDIT, on unless "off").
-	FilmDirectorAudit       bool
+	FilmDirectorAudit bool
+	// FilmTranslateModel: model of the Thai view of shot directions (FILM_TRANSLATE_MODEL; empty = the planner model).
+	FilmTranslateModel      string
 	DirectorWorkers         int
 	DirectorProjectParallel int
 
@@ -211,6 +213,7 @@ func Load() *Config {
 		FilmFaceRecipe:              strings.ToLower(strings.TrimSpace(os.Getenv("FILM_FACE_RECIPE"))),
 		FilmFaceMode:                strings.TrimSpace(os.Getenv("FILM_VIDEO_HUMAN_FACE_MODE")),
 		FilmDirectorAudit:           !strings.EqualFold(strings.TrimSpace(os.Getenv("FILM_DIRECTOR_AUDIT")), "off"),
+		FilmTranslateModel:          strings.TrimSpace(os.Getenv("FILM_TRANSLATE_MODEL")),
 		DirectorWorkers:             getEnvInt("DIRECTOR_WORKERS", 10),
 		DirectorProjectParallel:     getEnvInt("DIRECTOR_MAX_PARALLEL_PER_PROJECT", 6),
 		ArkStoryAnalysisModel:       strings.TrimSpace(os.Getenv("ARK_STORY_ANALYSIS_MODEL")),

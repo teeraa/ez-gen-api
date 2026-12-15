@@ -127,3 +127,10 @@ type FilmSkillsRequest struct {
 	IdempotencyKey string   `json:"idempotencyKey,omitempty"`
 	SkillIDs       []string `json:"skillIds"`
 }
+
+// FilmTranslateRequest asks for shot directions in Thai (to "th", for display) or the user's Thai
+// edits in English (to "en", before saving); the video model always receives English.
+type FilmTranslateRequest struct {
+	To    string   `json:"to"`
+	Texts []string `json:"texts"`
+}

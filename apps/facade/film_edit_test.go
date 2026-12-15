@@ -614,3 +614,18 @@ func TestFilmTooSlowLinesGetAQuickerTake(t *testing.T) {
 		t.Fatalf("a 10 s take must be re-spoken briskly and fit: calls=%d end=%.2f", len(voices.speeds), end)
 	}
 }
+
+func TestFilmElementEditNames(t *testing.T) {
+	names := []string{"คุณกรณ์", "#ห้องประชุม", "ต้น"}
+	for prompt, want := range map[string]bool{
+		"แก้คำอธิบายของกรณ์หน่อย":      true,
+		"ให้กรณ์ใส่แว่น":               true,
+		"ให้คุณกรณ์ใส่แว่น":            true,
+		"เปลี่ยนห้องประชุมเป็นกลางคืน": true,
+		"ให้กล้องซูมเข้า":              false,
+	} {
+		if got := filmElementEdit(prompt, names); got != want {
+			t.Errorf("filmElementEdit(%q) = %v, want %v", prompt, got, want)
+		}
+	}
+}

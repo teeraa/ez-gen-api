@@ -172,18 +172,35 @@ func filmPromptCheck(prompt string, scenes [][]int, target *filmPos, elementName
 }
 
 // filmElementWords name an element in a message ("แก้ตัวละคร...", "change the location").
-var filmElementWords = regexp.MustCompile(`(?i)ตัวละคร|สถานที่|ของสำคัญ|องค์ประกอบ|พร็อพ|\b(?:characters?|locations?|props?|elements?)\b`)
+var filmElementWords = regexp.MustCompile(`(?i)ตัวละคร|สถานที่|ของสำคัญ|องค์ประกอบ|พร็อพ|คำอธิบาย|คำบรรยาย|รูปลักษณ์|\b(?:characters?|locations?|props?|elements?)\b`)
+
+// filmNameTitle is a Thai title in front of a name ("คุณกรณ์", "ลุงชัย"): a message may name the
+// element with or without it.
+var filmNameTitle = regexp.MustCompile(`^(?:คุณ|พี่|น้อง|ลุง|ป้า|นางสาว|นาย|นาง|ครู|หมอ|ท่าน|เจ้า)\s*`)
+
+// filmNameForms is an element name as a message may write it: as is, and without its title.
+func filmNameForms(name string) []string {
+	n := strings.ToLower(strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(name), "@#")))
+	forms := []string{n}
+	if core := filmNameTitle.ReplaceAllString(n, ""); core != n {
+		forms = append(forms, core)
+	}
+	return forms
+}
 
 // filmElementEdit tells whether a message is about an element rather than a position: it says
-// "ตัวละคร" and the like, or names an existing element (with or without @/#).
+// "ตัวละคร", "คำอธิบาย" and the like, or names an existing element (with or without @/#, with or
+// without a title such as คุณ).
 func filmElementEdit(prompt string, names []string) bool {
 	if filmElementWords.MatchString(prompt) {
 		return true
 	}
 	lower := strings.ToLower(prompt)
-	for _, n := range names {
-		if n = strings.ToLower(strings.TrimSpace(n)); utf8.RuneCountInString(n) >= 2 && strings.Contains(lower, n) {
-			return true
+	for _, name := range names {
+		for _, n := range filmNameForms(name) {
+			if utf8.RuneCountInString(n) >= 2 && strings.Contains(lower, n) {
+				return true
+			}
 		}
 	}
 	return false

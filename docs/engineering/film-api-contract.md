@@ -446,3 +446,20 @@ Faceless references carry no face, so every shot used to invent its own face fro
 - **@mentions attach characters**: every character a shot's action, camera, blocking, audio or
   cut text names as `@name` (longest name wins) is added to `characterIds` (up to 4) when shots
   are saved or planned, and again when a video is requested for shots saved before this.
+
+## Thai view of shot directions (2026-12-15, no migration)
+
+Shot directions (`action`, `camera`, `blocking`, `audio`, `cuts[].camera/action`, `dialogue[].delivery`) stay English in storage and in every video prompt. The studio shows them in Thai and translates the user's Thai back to English before saving.
+
+`POST /film/episodes/:id/translate` (free, no points)
+
+```json
+{ "to": "th", "texts": ["@มิว walks to the window, 35 mm"] }
+```
+
+Response `200`: `{ "to": "th", "texts": ["@มิว เดินไปที่หน้าต่าง, 35 mm"] }`, one per input in the same order (empty input → empty output).
+
+- `to`: `"th"` (display) or `"en"` (before `PUT /shots`). `@name`/`#name` and quoted text are copied unchanged.
+- Limits: 400 texts, 2,000 characters each, 80,000 in total (`422 VALIDATION_ERROR`).
+- `503 TRANSLATE_UNAVAILABLE` without a planner; `502 TRANSLATE_FAILED` when the model fails.
+- Model: `FILM_TRANSLATE_MODEL`, else the planner model. Results are cached in the API process by text; a `to:"en"` result also remembers the user's Thai for the English it produced.
