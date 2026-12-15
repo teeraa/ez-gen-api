@@ -59,6 +59,9 @@ type request struct {
 	MaxTokens int       `json:"max_tokens"`
 	System    string    `json:"system,omitempty"`
 	Messages  []message `json:"messages"`
+	// cutOK accepts an answer cut at max_tokens: a description that runs long is still usable
+	// (its first lines carry the face), unlike cut JSON.
+	cutOK bool
 }
 type response struct {
 	Content    []block `json:"content"`
@@ -154,7 +157,7 @@ func (a *StoryAnalyzer) DescribeImage(ctx context.Context, model string, image [
 	if len(image) == 0 || len(image) > 5<<20 || !imageTypes[mime] {
 		return "", withDetail(invalid(), "unsupported reference image %s (%d bytes)", mime, len(image))
 	}
-	return a.send(ctx, request{Model: model, MaxTokens: 1024, Messages: []message{{Role: "user", Content: []block{
+	return a.send(ctx, request{Model: model, MaxTokens: 2048, cutOK: true, Messages: []message{{Role: "user", Content: []block{
 		{Type: "image", Source: &source{Type: "base64", MediaType: mime, Data: base64.StdEncoding.EncodeToString(image)}},
 		{Type: "text", Text: describeInstruction},
 	}}}})
@@ -177,7 +180,7 @@ func (a *StoryAnalyzer) DescribeCasting(ctx context.Context, model string, image
 	if len(image) == 0 || len(image) > 5<<20 || !imageTypes[mime] {
 		return "", withDetail(invalid(), "unsupported portrait image %s (%d bytes)", mime, len(image))
 	}
-	return a.send(ctx, request{Model: model, MaxTokens: 512, Messages: []message{{Role: "user", Content: []block{
+	return a.send(ctx, request{Model: model, MaxTokens: 1536, cutOK: true, Messages: []message{{Role: "user", Content: []block{
 		{Type: "image", Source: &source{Type: "base64", MediaType: mime, Data: base64.StdEncoding.EncodeToString(image)}},
 		{Type: "text", Text: describeCastingInstruction},
 	}}}})
@@ -261,6 +264,10 @@ func (a *StoryAnalyzer) send(ctx context.Context, in request) (string, error) {
 	log.Printf("claude: model=%s %.1fs attempts=%d in=%d out=%d stop=%s", in.Model, time.Since(started).Seconds(), attempts, out.Usage.InputTokens, out.Usage.OutputTokens, out.StopReason)
 	switch out.StopReason {
 	case "end_turn", "stop_sequence":
+	case "max_tokens":
+		if !in.cutOK {
+			return "", withDetail(invalid(), "stop_reason=%s model=%s", out.StopReason, in.Model)
+		}
 	case "refusal":
 		return "", rejected()
 	default: // max_tokens and anything unknown: the answer may be cut
