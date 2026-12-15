@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -604,7 +605,19 @@ func (f *FilmFacade) CreateElement(c context.Context, seriesID, user string, in 
 	if e != nil {
 		return dto.FilmElement{}, e
 	}
-	return f.presentElement(c, el, filmFilmed(s.Style))
+	filmed := filmFilmed(s.Style)
+	if filmed && filmHumanCharacter(el) && filmString(el.ImageKey) != "" && filmString(el.SyntheticKey) == "" {
+		// A person picked from the library already has its picture: its realistic reference is
+		// prepared from it right away (the same paid step as the "prepare" button), so it never
+		// has to be generated again. A refusal (points, busy) leaves the button for later.
+		key := uuid.NewSHA1(uuid.NameSpaceOID, []byte("film-element-prepare:"+in.IdempotencyKey)).String()
+		out, e := f.RequestElementImage(c, el.ID.String(), user, req.FilmElementImageRequest{Mode: "prepare", IdempotencyKey: key})
+		if e == nil {
+			return out, nil
+		}
+		log.Printf("film: element=%s library prepare not started: %v", el.ID, e)
+	}
+	return f.presentElement(c, el, filmed)
 }
 
 func (f *FilmFacade) UpdateElement(c context.Context, id, user string, in req.FilmElementRequest) (dto.FilmElement, error) {
