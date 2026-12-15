@@ -1025,17 +1025,39 @@ func filmValidateShots(in []req.FilmShotRequest, current []filmShot, elements ma
 		if len(sh.CharacterIDs) > filmMaxCharacters || len(sh.PropIDs) > filmMaxProps {
 			return nil, bad("shots.references", fmt.Sprintf("ใส่ตัวละครได้ไม่เกิน %d ตัว และพร็อพไม่เกิน %d ชิ้น", filmMaxCharacters, filmMaxProps))
 		}
+		// A deleted element leaves its id in the shots that used it, where the studio cannot show
+		// or unselect it: such ids are dropped (a character the text still names as @name comes
+		// back below once an element of that name exists again), and repeats are dropped too.
+		gone := func(id string) bool { return elements[id] == nil }
 		dup := map[string]bool{}
+		chars := make([]string, 0, len(sh.CharacterIDs))
 		for _, id := range sh.CharacterIDs {
-			if !kind(id, "character") || dup[id] {
+			if gone(id) || dup[id] {
+				continue
+			}
+			if !kind(id, "character") {
 				return nil, bad("shots.characterIds", "มีตัวละครที่ถูกลบไปแล้วหรือเลือกซ้ำ")
 			}
 			dup[id] = true
+			chars = append(chars, id)
+		}
+		sh.CharacterIDs = chars
+		props := make([]string, 0, len(sh.PropIDs))
+		for _, id := range sh.PropIDs {
+			if !gone(id) {
+				props = append(props, id)
+			}
+		}
+		sh.PropIDs = props
+		if sh.LocationID != "" && gone(sh.LocationID) {
+			sh.LocationID = ""
 		}
 		// Characters the text names as @name get their reference too (a shot being made keeps its
 		// list: changing it would stale the clip in progress).
+		var mentioned []string
 		if prev := old[sh.ID]; prev == nil || !filmActive(prev.Video) {
-			for _, id := range filmAttachMentioned(&sh, elements) {
+			mentioned = filmAttachMentioned(&sh, elements)
+			for _, id := range mentioned {
 				dup[id] = true
 			}
 		}
@@ -1076,6 +1098,15 @@ func filmValidateShots(in []req.FilmShotRequest, current []filmShot, elements ma
 				return nil, bad("shots.dialogue.emotion", lineNo+": อารมณ์ที่เลือกไม่รองรับ")
 			}
 			switch {
+			case gone(line.SpeakerID) && len(mentioned) == 1:
+				// The speaker was deleted and the text's @name brought back one character (the one
+				// made again under that name): the line is theirs.
+				line.SpeakerID = mentioned[0]
+			case gone(line.SpeakerID) && len(sh.CharacterIDs) == 1:
+				// The speaker was deleted and one character is left: the line is theirs.
+				line.SpeakerID = sh.CharacterIDs[0]
+			case gone(line.SpeakerID):
+				return nil, bad("shots.dialogue", lineNo+": ผู้พูดถูกลบไปแล้ว กรุณาเลือกผู้พูดใหม่ในแท็บตัวละครและบทพูด")
 			case !dup[line.SpeakerID] || !kind(line.SpeakerID, "character"):
 				return nil, bad("shots.dialogue", lineNo+": ผู้พูดไม่ได้อยู่ในตัวละครของช็อตนี้")
 			case line.Line == "":
