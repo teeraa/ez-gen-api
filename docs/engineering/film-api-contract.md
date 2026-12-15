@@ -26,7 +26,7 @@ Status: DRAFT (2026-11-12). Code written without a local Go toolchain: `go build
 - **Episode** = a `director_projects` row of a film series; its film document (shots + video
   state) lives in `film_episodes`. `revision` advances on client writes only.
 - **Shot**: `seconds` 4–15, `transition` `cut` (opens a scene) | `angle` (new camera angle in the same scene, its own clip built from the references) | `continue` (starts on the previous clip's last frame); the first shot is always `cut` (`angle` there is stored as `cut`),
-  ≤4 characters, ≤1 location, ≤3 props, `action` ≤2000, `camera` ≤300, `audio` ≤600,
+  ≤10 characters, ≤1 location, ≤3 props (2026-12-15). The reference-image limit is checked when a video is requested, per model: Seedance 2.5 takes 30 images, 2.5 flash 10, the 2.0 series 9 (`409 TOO_MANY_REFERENCES`), `action` ≤2000, `camera` ≤300, `audio` ≤600,
   ≤6 dialogue lines (speaker must be a character of the shot, line ≤300, delivery ≤120),
   ≤40 shots, total ≤600 s.
 
@@ -444,7 +444,7 @@ Faceless references carry no face, so every shot used to invent its own face fro
   one on their next video request. Face lines end with an age guard (never older), and the filmed
   lead asks for skin true to each person's age instead of "pores and blemishes".
 - **@mentions attach characters**: every character a shot's action, camera, blocking, audio or
-  cut text names as `@name` (longest name wins) is added to `characterIds` (up to 4) when shots
+  cut text names as `@name` (longest name wins) is added to `characterIds` (up to 10) when shots
   are saved or planned, and again when a video is requested for shots saved before this.
 
 ## Thai view of shot directions (2026-12-15, no migration)

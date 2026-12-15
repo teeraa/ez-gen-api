@@ -495,7 +495,7 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 				}
 				request.Content = append(request.Content, modelark.ContentItem{Type: modelark.ContentTypeImageURL, URL: ru, Role: modelark.RoleReferenceImage})
 			}
-			if frameNo <= filmMaxReferences {
+			if frameNo <= filmModelMaxReferences(in.ProviderModel) {
 				request.Content = append(request.Content, modelark.ContentItem{Type: modelark.ContentTypeImageURL, URL: u, Role: modelark.RoleReferenceImage})
 			}
 		} else {

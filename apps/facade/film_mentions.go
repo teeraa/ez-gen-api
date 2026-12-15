@@ -61,7 +61,7 @@ func filmMentionedCharacters(text string, elements map[string]*models.FilmElemen
 }
 
 // filmAttachMentioned adds the characters a shot's text names to its CharacterIDs (up to the
-// limit) and returns the ids it added.
+// character limit) and returns the ids it added.
 func filmAttachMentioned(sh *filmShot, elements map[string]*models.FilmElement) []string {
 	have := map[string]bool{}
 	for _, id := range sh.CharacterIDs {

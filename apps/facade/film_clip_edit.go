@@ -148,8 +148,8 @@ func (f *FilmFacade) requestEdit(c context.Context, projectID, shotID, user stri
 		}
 		filmAddMentioned(&brief, instruction, elements, filmed)
 		refs := filmMentionLabels(filmReferences(&brief), instruction)
-		if len(refs) > filmMaxReferences {
-			refs = refs[:filmMaxReferences]
+		if limit := filmModelMaxReferences(model.ProviderModelID); len(refs) > limit {
+			refs = refs[:limit]
 		}
 		prompt := filmEditPrompt(instruction, refs)
 		if filmValidatePrompt(prompt) != nil {

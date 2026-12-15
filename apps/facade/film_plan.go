@@ -456,7 +456,7 @@ const filmPlanRules = `Rules:
 - A short request is a seed, not a limit: invent specific, vivid details the user did not give (names that fit the world, era and place with their textures, costumes with colors and materials, light and weather, a conflict and a turn, a memorable image per scene). Never fall back on generic places, stock characters or vague actions; keep everything the user did say exactly.
 - Write title, logline, synopsis, theme and reply in Thai. Dialogue lines are natural spoken Thai. Everything else (spec, action, camera, audio, delivery) is English.
 - Elements are every recurring character, location and important prop. Each has a short Thai name (used as @name for characters and #name for locations) and a detailed English visual spec: every character has "subject": "human" for a person, "animal" for a real animal (a cat, a dog, a bird...), "creature" for a dragon, robot, monster or other non-human being; a human spec gives age, gender, build, face, hair, outfit with exact colors and materials, and accessories; an animal or creature spec opens with what it is (species and breed, never a person or a costume), then size and build, fur, feather, scale or skin colors and markings, eyes, and any collar or accessory; locations give architecture, layout, time of day, weather and light; props give the exact real-world structure. Never mention an art style or medium in a spec. Reuse existing elements by their exact name; add new ones only when needed. Do not create a prop for anything a character already wears or carries in its spec (such as a character's own sword); create a prop only for an object that is handed over, shown on its own, or shared by several characters.
-- Shots: "action" is beat-by-beat motion in 40-120 English words naming characters by their element names; "camera" states shot size, angle and movement; list every visible character in "characters" (at most 4) and place them clearly; show at most two faces clearly and never stage faces touching; dialogue speakers must be listed in the shot's characters; "audio" lists sound effects, ambience and music mood.
+- Shots: "action" is beat-by-beat motion in 40-120 English words naming characters by their element names; "camera" states shot size, angle and movement; list every visible character in "characters" (at most 10) and place them clearly; show at most two faces clearly and never stage faces touching; dialogue speakers must be listed in the shot's characters; "audio" lists sound effects, ambience and music mood.
 - Think in scenes and shots like a film editor. A scene is one moment in one location, told in 2-5 separate shots; every shot is its own generated clip of 4-8 seconds filmed from ONE camera setup (one shot size and angle: wide establishing, medium, close-up, over-the-shoulder reverse, insert of hands or an object). Give every shot a "scene" number (1, 2, 3...). Every later shot of the same scene has "transition": "angle" (a hard cut to a new camera angle of the same moment, picking the action up where the previous shot left it) or, only when the camera must keep moving through the moment with no cut at all, "transition": "continue" (it starts exactly on the previous shot's last frame with the same camera). Prefer "angle"; never put two shots of the same framing in a row. A new angle really moves the camera: another side of the place (a reverse angle shows the opposite wall), another height or another distance, so the background changes between shots. Characters face each other or the action, three-quarter or in profile, never all lined up facing the lens like a poster. Each shot must add a new story beat; never write two near-identical shots.
 - Cast: every person or group who acts, fights, speaks or is acted upon on screen is listed in "characters"; never describe an off-screen attacker, opponent or crowd. Inside a scene, everyone visible at the end of a shot is still listed in the next shot unless the action shows them leave. A crowd that must be seen (villagers, an army) is its own character element.
 - Dialogue emotion: every dialogue line gets "emotion", one of: %EMOTIONS%. Choose it from this shot's action, the scene's moment and the words themselves, never from the character alone: the same character whispers comfort in one scene and shouts a battle cry in the next. "delivery" adds the detail in English (pace, breath, volume, who they speak to).
@@ -629,7 +629,13 @@ func filmBalanceSeconds(shots []req.FilmShotRequest, target int) []req.FilmShotR
 func filmResolveShot(p filmPlanShot, prevLocation string, first bool, resolve func(kind, name string) string) req.FilmShotRequest {
 	out := req.FilmShotRequest{Seconds: p.Seconds, Transition: "cut", CharacterIDs: []string{}, PropIDs: []string{}, Dialogue: []req.FilmLineRequest{}}
 	seen := map[string]bool{}
-	for _, n := range p.Characters {
+	out.LocationID = resolve("location", p.Location)
+	// Speakers are kept first when a shot lists more characters than the limit.
+	cast := make([]string, 0, len(p.Dialogue)+len(p.Characters))
+	for _, l := range p.Dialogue {
+		cast = append(cast, l.Speaker)
+	}
+	for _, n := range append(cast, p.Characters...) {
 		if id := resolve("character", n); id != "" && !seen[id] && len(out.CharacterIDs) < filmMaxCharacters {
 			out.CharacterIDs, seen[id] = append(out.CharacterIDs, id), true
 		}
@@ -639,7 +645,6 @@ func filmResolveShot(p filmPlanShot, prevLocation string, first bool, resolve fu
 			out.PropIDs, seen[id] = append(out.PropIDs, id), true
 		}
 	}
-	out.LocationID = resolve("location", p.Location)
 	if !first && p.Transition == "continue" && out.LocationID == prevLocation {
 		out.Transition = "continue"
 	} else if !first && (p.Transition == "angle" || p.Transition == "continue") && (prevLocation == "" || out.LocationID == "" || out.LocationID == prevLocation) {

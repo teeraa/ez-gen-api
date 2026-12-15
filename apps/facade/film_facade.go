@@ -41,9 +41,10 @@ const (
 	filmDeliveryMax   = 120
 	filmMaxLines      = 6
 	filmMaxShots      = 40
-	filmMaxCharacters = 4
+	filmMaxCharacters = 10
 	filmMaxProps      = 3
-	// Seedance accepts up to 9 reference images; 4 characters + 1 location + 3 props stay below it.
+	// filmMaxReferences is Seedance 2.0's reference-image limit, the default for models without a
+	// known limit (filmModelMaxReferences).
 	filmMaxReferences = 9
 	filmMaxSeconds    = 15
 	filmMinSeconds    = 4
@@ -958,6 +959,18 @@ func filmNonNil(v []string) []string {
 
 // filmValidateShots turns a full shot list into the stored form, keeping the video state of
 // shots that keep their id. Shots with a running video may not change or disappear.
+// filmModelMaxReferences is how many reference images a video model takes in one request:
+// Seedance 2.5 takes 30, 2.5 flash 10, the 2.0 series 9.
+func filmModelMaxReferences(providerModel string) int {
+	switch {
+	case strings.Contains(providerModel, "seedance-2-5-flash"):
+		return 10
+	case strings.Contains(providerModel, "seedance-2-5"):
+		return 30
+	}
+	return filmMaxReferences
+}
+
 func filmValidateShots(in []req.FilmShotRequest, current []filmShot, elements map[string]*models.FilmElement, style string) ([]filmShot, error) {
 	if len(in) > filmMaxShots {
 		return nil, &StoryFlowValidationError{Field: "shots", Message: fmt.Sprintf("หนึ่งตอนมีได้ไม่เกิน %d ช็อต", filmMaxShots)}
@@ -1330,13 +1343,14 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 			}
 		}
 		refs := filmReferences(&brief)
-		if len(refs) > filmMaxReferences {
-			return nil, directorInvalid("shots.references")
+		limit := filmModelMaxReferences(model.ProviderModelID)
+		if len(refs) > limit {
+			return nil, &DirectorError{Status: 409, Code: "TOO_MANY_REFERENCES", Message: fmt.Sprintf("ช็อตนี้ใช้ภาพอ้างอิง %d ภาพ (ตัวละคร สถานที่และของ) แต่ %s รับได้ %d ภาพ กรุณาเลือก Seedance 2.5 หรือลดองค์ประกอบในช็อต", len(refs), filmModelLabel(modelID), limit)}
 		}
-		if sh.Transition == "continue" && i > 0 && f.options.VoiceFirst && len(dub) > 0 && len(refs) >= filmMaxReferences {
+		if sh.Transition == "continue" && i > 0 && f.options.VoiceFirst && len(dub) > 0 && len(refs) >= limit {
 			// A continued shot with dialogue sends the previous clip's last frame as one more
 			// reference image; without room for it the shot would silently lose its continuity.
-			return nil, &DirectorError{Status: 409, Code: "TOO_MANY_REFERENCES", Message: fmt.Sprintf("ช็อตต่อเนื่องที่มีบทพูดใช้ตัวละคร สถานที่และของรวมกันได้ไม่เกิน %d อย่าง กรุณาลดองค์ประกอบในช็อตนี้ หรือเปลี่ยนเป็น \"เปลี่ยนมุมกล้อง (ฉากเดิม)\"", filmMaxReferences-1)}
+			return nil, &DirectorError{Status: 409, Code: "TOO_MANY_REFERENCES", Message: fmt.Sprintf("ช็อตต่อเนื่องที่มีบทพูดใช้ตัวละคร สถานที่และของรวมกันได้ไม่เกิน %d อย่างกับโมเดลนี้ กรุณาลดองค์ประกอบในช็อตนี้ หรือเปลี่ยนเป็น \"เปลี่ยนมุมกล้อง (ฉากเดิม)\"", limit-1)}
 		}
 		// Shots with dubbed lines are made without provider audio: the provider voices dialogue even
 		// when told not to, and its speech would play over the dubbed voices.
