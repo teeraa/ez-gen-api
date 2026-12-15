@@ -41,9 +41,19 @@ type Config struct {
 	FilmFaceMode string
 	// FilmDirectorAudit: the director reviews its plan before saving it (FILM_DIRECTOR_AUDIT, on unless "off").
 	FilmDirectorAudit bool
-	// FilmTranslateModel: model of the Thai view of shot directions (FILM_TRANSLATE_MODEL; empty = the planner model).
-	FilmTranslateModel      string
-	DirectorWorkers         int
+	// FilmTranslateModel: model of the Thai view of shot directions (FILM_TRANSLATE_MODEL; empty =
+	// the planner model, or GEMINI_MODEL / CLAUDE_MODEL with FILM_TRANSLATE_PROVIDER).
+	FilmTranslateModel string
+	// FilmTranslateProvider (FILM_TRANSLATE_PROVIDER): "gemini" or "claude" translates with that
+	// provider; empty uses the story planner.
+	FilmTranslateProvider string
+	// DirectorStoryModel (DIRECTOR_STORY_MODEL) overrides the planner's model only, so the editor AI
+	// can keep CLAUDE_MODEL / GEMINI_MODEL.
+	DirectorStoryModel string
+	DirectorWorkers    int
+	// FilmWorkers (FILM_WORKERS, default 2) run film jobs; 0 turns this process's film worker off,
+	// for an extra API process that shares the database with the one that should run the jobs.
+	FilmWorkers             int
 	DirectorProjectParallel int
 
 	EditorAIEnabled bool
@@ -214,7 +224,10 @@ func Load() *Config {
 		FilmFaceMode:                strings.TrimSpace(os.Getenv("FILM_VIDEO_HUMAN_FACE_MODE")),
 		FilmDirectorAudit:           !strings.EqualFold(strings.TrimSpace(os.Getenv("FILM_DIRECTOR_AUDIT")), "off"),
 		FilmTranslateModel:          strings.TrimSpace(os.Getenv("FILM_TRANSLATE_MODEL")),
+		FilmTranslateProvider:       strings.ToLower(strings.TrimSpace(os.Getenv("FILM_TRANSLATE_PROVIDER"))),
+		DirectorStoryModel:          strings.TrimSpace(os.Getenv("DIRECTOR_STORY_MODEL")),
 		DirectorWorkers:             getEnvInt("DIRECTOR_WORKERS", 10),
+		FilmWorkers:                 getEnvInt("FILM_WORKERS", 2),
 		DirectorProjectParallel:     getEnvInt("DIRECTOR_MAX_PARALLEL_PER_PROJECT", 6),
 		ArkStoryAnalysisModel:       strings.TrimSpace(os.Getenv("ARK_STORY_ANALYSIS_MODEL")),
 		ArkStoryAnalysisAPIKey:      getEnv("ARK_STORY_ANALYSIS_API_KEY", getEnv("ARK_REFERENCE_ANALYSIS_API_KEY", getEnv("ARK_IMAGE_API_KEY", os.Getenv("ARK_API_KEY")))),

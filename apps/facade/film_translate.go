@@ -20,6 +20,7 @@ import (
 
 	dto "github.com/ez-gen/ez-gen-api/apps/dto"
 	req "github.com/ez-gen/ez-gen-api/apps/requests"
+	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
 )
 
 const (
@@ -173,7 +174,7 @@ func (f *FilmFacade) Translate(c context.Context, projectID, user string, in req
 		}
 	}
 	if len(todo) > 0 {
-		if f.options.Analyzer == nil || f.translateModel() == "" {
+		if f.translator() == nil || f.translateModel() == "" {
 			return dto.FilmTranslation{}, &DirectorError{Status: 503, Code: "TRANSLATE_UNAVAILABLE", Message: "ระบบแปลยังไม่พร้อมใช้งาน"}
 		}
 		if e := f.translateMissing(c, in.To, todo); e != nil {
@@ -186,6 +187,14 @@ func (f *FilmFacade) Translate(c context.Context, projectID, user string, in req
 		}
 	}
 	return dto.FilmTranslation{To: in.To, Texts: out}, nil
+}
+
+// translator is the analyzer that translates: its own provider when one is set, else the planner.
+func (f *FilmFacade) translator() modelark.StoryFlowAnalyzer {
+	if f.options.Translator != nil {
+		return f.options.Translator
+	}
+	return f.options.Analyzer
 }
 
 func (f *FilmFacade) translateModel() string {
@@ -268,7 +277,7 @@ func (f *FilmFacade) translateAsk(c context.Context, prompt string, n int) ([]st
 			Texts []string `json:"texts"`
 		}
 		var text string
-		if text, e = f.options.Analyzer.Analyze(c, f.translateModel(), prompt); e != nil {
+		if text, e = f.translator().Analyze(c, f.translateModel(), prompt); e != nil {
 			continue
 		}
 		if e = directorDecodeJSON(text, &ans); e != nil {

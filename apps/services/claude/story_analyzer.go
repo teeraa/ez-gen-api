@@ -207,6 +207,11 @@ func (a *StoryAnalyzer) send(ctx context.Context, in request) (string, error) {
 		transient := err != nil || status == http.StatusTooManyRequests || status >= 500
 		if !transient {
 			if status >= 400 {
+				detail := bytes.TrimSpace(raw)
+				if len(detail) > 500 {
+					detail = detail[:500]
+				}
+				log.Printf("claude: model=%s rejected http %d after %.1fs: %s", in.Model, status, time.Since(started).Seconds(), detail)
 				return "", withDetail(rejected(), "http %d model=%s: %s", status, in.Model, bytes.TrimSpace(raw))
 			}
 			if status != http.StatusOK {
@@ -245,6 +250,7 @@ func (a *StoryAnalyzer) send(ctx context.Context, in request) (string, error) {
 	}
 	var out response
 	if json.Unmarshal(data, &out) != nil {
+		log.Printf("claude: model=%s unreadable response after %.1fs (%d bytes)", in.Model, time.Since(started).Seconds(), len(data))
 		return "", invalid()
 	}
 	// Timing per call, so slow plans show whether time goes to output length or to retries.

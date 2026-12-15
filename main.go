@@ -244,7 +244,8 @@ func main() {
 	directorFacade := facade.NewDirectorFacade(repositories.NewDirectorRepository(database, cfg.MaxConcurrentJobsPerUser).SetMaxParallel(cfg.DirectorProjectParallel), studioRepo, storageClient, directorAnalyzer, modelark.NewImageClient(cfg.ArkImageAPIKey, cfg.ArkImageBaseURL, cfg.ArkImageModel), modelRegistry, modelark.NewClient(cfg.ArkAPIKey, cfg.ArkBaseURL), mediaFetcher, facade.DirectorOptions{Enabled: imageEnabled && directorStoryReady, AnalysisModel: directorAnalysisModel, ImageModel: imageModel, StoryPoints: cfg.DirectorStoryPoints, ImagePoints: cfg.DirectorImagePoints, VideoPoints: cfg.DirectorVideoPoints, DraftPoints: cfg.DirectorDraftPoints, MaxImageReferences: cfg.DirectorImageRefs, VideoHumanFaceMode: cfg.DirectorFaceMode, SampleBaseURL: cfg.DirectorSampleBaseURL, VideoEnabled: cfg.ArkAPIKey != "", ReferenceCheck: storage.Reachable, LookDescriber: directorLookDescriber(directorAnalyzer), Processor: videoProcessor, VideoFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchVideo(c, u, 300<<20) }, ImageFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchImage(c, u, 7<<20) }})
 	handler.NewDirectorHandler(directorFacade, cfg.RateLimitJobsPerMinute).RegisterRoutes(apiV1)
 	// ภาพยนตร์ (film menu): separate tables, routes and worker; shares the point wallet and prices.
-	filmFacade := facade.NewFilmFacade(repositories.NewFilmRepository(database), storageClient, modelark.NewImageClient(cfg.ArkImageAPIKey, cfg.ArkImageBaseURL, cfg.ArkImageModel), modelark.NewClient(cfg.ArkAPIKey, cfg.ArkBaseURL), mediaFetcher, facade.FilmOptions{Enabled: imageEnabled, ImageModel: imageModel, FaceDescriber: directorLookDescriber(directorAnalyzer), ImageFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchImage(c, u, 7<<20) }, FaceRecipe: cfg.FilmFaceRecipe, VideoHumanFaceMode: cfg.FilmFaceMode, ImagePoints: cfg.DirectorImagePoints, VideoPoints: cfg.DirectorVideoPoints, DraftPoints: cfg.DirectorDraftPoints, VideoEnabled: cfg.ArkAPIKey != "", ReferenceCheck: storage.Reachable, Processor: videoProcessor, Analyzer: directorAnalyzer, AnalysisModel: directorAnalysisModel, PlanPoints: cfg.DirectorStoryPoints, DirectorAgent: cfg.FilmDirectorAgent, DirectorAudit: cfg.FilmDirectorAudit, TranslateModel: cfg.FilmTranslateModel, VoiceFirst: true, Master: videoprocessing.MasterAudio, VideoFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchVideo(c, u, 300<<20) }, MusicFetch: func(c context.Context, u string) ([]byte, string, error) {
+	translator, translateModel := filmTranslator(cfg)
+	filmFacade := facade.NewFilmFacade(repositories.NewFilmRepository(database), storageClient, modelark.NewImageClient(cfg.ArkImageAPIKey, cfg.ArkImageBaseURL, cfg.ArkImageModel), modelark.NewClient(cfg.ArkAPIKey, cfg.ArkBaseURL), mediaFetcher, facade.FilmOptions{Enabled: imageEnabled, ImageModel: imageModel, FaceDescriber: directorLookDescriber(directorAnalyzer), ImageFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchImage(c, u, 7<<20) }, FaceRecipe: cfg.FilmFaceRecipe, VideoHumanFaceMode: cfg.FilmFaceMode, ImagePoints: cfg.DirectorImagePoints, VideoPoints: cfg.DirectorVideoPoints, DraftPoints: cfg.DirectorDraftPoints, VideoEnabled: cfg.ArkAPIKey != "", ReferenceCheck: storage.Reachable, Processor: videoProcessor, Analyzer: directorAnalyzer, AnalysisModel: directorAnalysisModel, PlanPoints: cfg.DirectorStoryPoints, DirectorAgent: cfg.FilmDirectorAgent, DirectorAudit: cfg.FilmDirectorAudit, Translator: translator, TranslateModel: translateModel, VoiceFirst: true, Master: videoprocessing.MasterAudio, VideoFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchVideo(c, u, 300<<20) }, MusicFetch: func(c context.Context, u string) ([]byte, string, error) {
 		return storage.FetchAudio(c, u, facade.FilmMusicMaxBytes)
 	}})
 	filmFacade.WithCharacterVoices(voiceFacade)
@@ -316,7 +317,11 @@ func main() {
 	go crons.NewPipelineWorker(pipelineFacade).Start(ctx)
 	go crons.NewStoryFlowWorker(storyFacade).Start(ctx)
 	go crons.NewDirectorWorker(directorFacade, cfg.DirectorWorkers).Start(ctx)
-	go crons.NewFilmWorker(filmFacade, 2).Start(ctx)
+	if cfg.FilmWorkers > 0 {
+		go crons.NewFilmWorker(filmFacade, cfg.FilmWorkers).Start(ctx)
+	} else {
+		log.Printf("film: worker off (FILM_WORKERS=0); another process runs film jobs")
+	}
 	poller := crons.NewJobPoller(jobRepo, jobFacade, pollInterval, 20)
 	go poller.Start(ctx)
 
@@ -352,6 +357,27 @@ func main() {
 	}
 }
 
+// filmTranslator is the film studio's Thai/English translator: FILM_TRANSLATE_PROVIDER picks Gemini
+// or Claude on its own; empty leaves it to the story planner (nil analyzer).
+func filmTranslator(cfg *configs.Config) (modelark.StoryFlowAnalyzer, string) {
+	model := cfg.FilmTranslateModel
+	switch cfg.FilmTranslateProvider {
+	case "gemini":
+		if model == "" {
+			model = cfg.GeminiModel
+		}
+		log.Printf("film: translate provider=gemini model=%s", model)
+		return gemini.NewStoryAnalyzer(cfg.GeminiAPIKey), model
+	case "claude":
+		if model == "" {
+			model = cfg.ClaudeModel
+		}
+		log.Printf("film: translate provider=claude model=%s", model)
+		return claude.NewStoryAnalyzer(cfg.AnthropicAPIKey), model
+	}
+	return nil, model
+}
+
 // The story planner (Director, Film, Marketplace) is DIRECTOR_STORY_PROVIDER: claude (CLAUDE_MODEL),
 // gemini (GEMINI_MODEL) or modelark. Blank picks gemini when no ModelArk text model is configured
 // but a Gemini key is, so a development environment can plan stories without an Ark text endpoint.
@@ -360,13 +386,21 @@ func directorStoryPlanner(cfg *configs.Config) (modelark.StoryFlowAnalyzer, stri
 	if provider == "" && cfg.ArkStoryAnalysisModel == "" && cfg.GeminiAPIKey != "" {
 		provider = "gemini"
 	}
+	pick := func(model string) string {
+		if cfg.DirectorStoryModel != "" {
+			return cfg.DirectorStoryModel
+		}
+		return model
+	}
 	if provider == "claude" {
-		log.Printf("director: story planner provider=claude model=%s", cfg.ClaudeModel)
-		return claude.NewStoryAnalyzer(cfg.AnthropicAPIKey), cfg.ClaudeModel, cfg.AnthropicAPIKey != "" && cfg.ClaudeModel != ""
+		model := pick(cfg.ClaudeModel)
+		log.Printf("director: story planner provider=claude model=%s", model)
+		return claude.NewStoryAnalyzer(cfg.AnthropicAPIKey), model, cfg.AnthropicAPIKey != "" && model != ""
 	}
 	if provider == "gemini" {
-		log.Printf("director: story planner provider=gemini model=%s", cfg.GeminiModel)
-		return gemini.NewStoryAnalyzer(cfg.GeminiAPIKey), cfg.GeminiModel, cfg.GeminiAPIKey != "" && cfg.GeminiModel != ""
+		model := pick(cfg.GeminiModel)
+		log.Printf("director: story planner provider=gemini model=%s", model)
+		return gemini.NewStoryAnalyzer(cfg.GeminiAPIKey), model, cfg.GeminiAPIKey != "" && model != ""
 	}
 	log.Printf("director: story planner provider=modelark model=%s", cfg.ArkStoryAnalysisModel)
 	return modelark.NewStoryFlowAnalyzer(cfg.ArkStoryAnalysisAPIKey, cfg.ArkStoryAnalysisBaseURL), cfg.ArkStoryAnalysisModel, cfg.ArkStoryAnalysisAPIKey != "" && cfg.ArkStoryAnalysisModel != ""

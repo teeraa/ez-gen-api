@@ -114,8 +114,10 @@ type FilmOptions struct {
 	DirectorAgent bool
 	// DirectorAudit adds the director's story audit after the shots (one more call).
 	DirectorAudit bool
-	// TranslateModel renders shot directions in Thai for the studio and Thai edits back in English
-	// (FILM_TRANSLATE_MODEL); empty uses AnalysisModel.
+	// Translator and TranslateModel render shot directions in Thai for the studio and Thai edits
+	// back in English (FILM_TRANSLATE_PROVIDER / FILM_TRANSLATE_MODEL); nil uses Analyzer, an empty
+	// model AnalysisModel.
+	Translator     modelark.StoryFlowAnalyzer
 	TranslateModel string
 	// VideoFetch downloads stored clips for export.
 	VideoFetch func(context.Context, string) ([]byte, string, error)

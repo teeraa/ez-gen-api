@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -36,12 +37,19 @@ const (
 // Tick runs one film job. It returns repo.ErrNotFound when nothing is runnable. A panic in a job
 // is recovered: the lease is released so the job is tried again soon, and a job that crashed
 // filmMaxAttempts times in a row is stopped and refunded instead of being claimed forever.
+// filmWorkerName names this process in job logs: when several API processes share one database,
+// the log shows which of them ran (or failed) a job.
+var filmWorkerName = func() string {
+	host, _ := os.Hostname()
+	return fmt.Sprintf("%s pid=%d", host, os.Getpid())
+}()
+
 func (f *FilmFacade) Tick(ctx context.Context) (err error) {
 	j, e := f.store.Claim(ctx)
 	if e != nil {
 		return e
 	}
-	log.Printf("film: job=%s kind=%s claimed attempts=%d", j.ID, j.Kind, j.Attempts)
+	log.Printf("film: job=%s kind=%s claimed attempts=%d by %s", j.ID, j.Kind, j.Attempts, filmWorkerName)
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("film: job=%s kind=%s panic: %v\n%s", j.ID, j.Kind, r, debug.Stack())
