@@ -269,25 +269,40 @@ func (f *FilmFacade) translateMissing(c context.Context, to string, texts []film
 	return nil
 }
 
-// translateAsk runs one translation prompt and returns n texts, asking once more on a bad answer.
+// translateAsk runs one translation prompt and returns n texts. A bad answer is asked once more;
+// when the translator's provider fails (a Gemini 503 at peak demand), the story planner translates
+// instead, so a busy provider never blocks the studio or a save.
 func (f *FilmFacade) translateAsk(c context.Context, prompt string, n int) ([]string, error) {
+	type route struct {
+		a     modelark.StoryFlowAnalyzer
+		model string
+	}
+	routes := []route{{f.translator(), f.translateModel()}}
+	if f.options.Translator != nil && f.options.Analyzer != nil && f.options.AnalysisModel != "" {
+		routes = append(routes, route{f.options.Analyzer, f.options.AnalysisModel})
+	}
 	var e error
-	for try := 0; try < 2; try++ {
-		var ans struct {
-			Texts []string `json:"texts"`
+	for i, r := range routes {
+		if i > 0 {
+			log.Printf("film: translate falls back to model=%s after: %v", r.model, e)
 		}
-		var text string
-		if text, e = f.translator().Analyze(c, f.translateModel(), prompt); e != nil {
-			continue
+		for try := 0; try < 2; try++ {
+			var ans struct {
+				Texts []string `json:"texts"`
+			}
+			var text string
+			if text, e = r.a.Analyze(c, r.model, prompt); e != nil {
+				break // the provider failed: retrying it here only adds its own retries again
+			}
+			if e = directorDecodeJSON(text, &ans); e != nil {
+				continue
+			}
+			if len(ans.Texts) != n {
+				e = fmt.Errorf("got %d translations for %d texts", len(ans.Texts), n)
+				continue
+			}
+			return ans.Texts, nil
 		}
-		if e = directorDecodeJSON(text, &ans); e != nil {
-			continue
-		}
-		if len(ans.Texts) != n {
-			e = fmt.Errorf("got %d translations for %d texts", len(ans.Texts), n)
-			continue
-		}
-		return ans.Texts, nil
 	}
 	return nil, e
 }
