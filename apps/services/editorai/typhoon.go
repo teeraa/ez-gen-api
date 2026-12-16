@@ -84,12 +84,14 @@ func (a *TyphoonASR) Transcribe(ctx context.Context, audio []Audio) ([]models.Ed
 }
 
 // Unknown provider names fail closed instead of silently using a different model.
-func SelectTranscriber(provider string, whisper *LocalASR, typhoon *TyphoonASR) Transcriber {
+func SelectTranscriber(provider string, whisper *LocalASR, typhoon *TyphoonASR, gemini *GeminiASR) Transcriber {
 	switch provider {
 	case "", "whisper":
 		return whisper
 	case "typhoon":
 		return typhoon
+	case "gemini":
+		return gemini
 	default:
 		return &TyphoonASR{}
 	}

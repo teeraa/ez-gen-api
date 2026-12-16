@@ -75,6 +75,8 @@ type Config struct {
 	TyphoonRunner       string
 	TyphoonModelPath    string
 	TyphoonModelVersion string
+	ASRGeminiModel      string
+	ASRGeminiVersion    string
 
 	// AI chat editor (experimental). Provider: gemini (default) or claude.
 	EditorAIChatEnabled  bool
@@ -174,8 +176,12 @@ func Load() *Config {
 		TyphoonRunner:       getEnv("TYPHOON_RUNNER", "scripts/typhoon/transcribe.py"),
 		TyphoonModelPath:    os.Getenv("TYPHOON_MODEL_PATH"),
 		TyphoonModelVersion: os.Getenv("TYPHOON_MODEL_VERSION"),
-		Port:                getEnv("PORT", "8080"),
-		Env:                 getEnv("ENV", "development"),
+		// Hosted Gemini ASR (EDITOR_ASR_PROVIDER=gemini). Falls back to the chat/vision
+		// Gemini model/version so one GEMINI_* pin configures all Gemini usage.
+		ASRGeminiModel:   getEnv("GEMINI_ASR_MODEL", getEnv("GEMINI_MODEL", "gemini-3.5-flash-lite")),
+		ASRGeminiVersion: getEnv("GEMINI_ASR_MODEL_VERSION", os.Getenv("GEMINI_MODEL_VERSION")),
+		Port:             getEnv("PORT", "8080"),
+		Env:              getEnv("ENV", "development"),
 
 		EditorAIChatEnabled:  strings.EqualFold(os.Getenv("EDITOR_AI_CHAT_ENABLED"), "true"),
 		EditorAIChatProvider: strings.ToLower(strings.TrimSpace(getEnv("EDITOR_AI_CHAT_PROVIDER", "gemini"))),

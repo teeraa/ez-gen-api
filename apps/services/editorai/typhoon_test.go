@@ -28,10 +28,11 @@ func typhoonFixture(t *testing.T, script string) *TyphoonASR {
 func TestTyphoonSelectionAndCacheIsolation(t *testing.T) {
 	w := &LocalASR{}
 	a := &TyphoonASR{Version: "one", Model: "/model"}
-	if SelectTranscriber("", w, a) != w || SelectTranscriber("whisper", w, a) != w || SelectTranscriber("typhoon", w, a) != a {
+	g := &GeminiASR{}
+	if SelectTranscriber("", w, a, g) != w || SelectTranscriber("whisper", w, a, g) != w || SelectTranscriber("typhoon", w, a, g) != a || SelectTranscriber("gemini", w, a, g) != g {
 		t.Fatal("provider selection changed")
 	}
-	if SelectTranscriber("typo", w, a).Available() {
+	if SelectTranscriber("typo", w, a, g).Available() {
 		t.Fatal("unknown provider silently enabled")
 	}
 	if a.Signature() == w.Signature() || !strings.Contains(a.Signature(), "one") {

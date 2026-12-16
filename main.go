@@ -230,7 +230,7 @@ func main() {
 		FetchAudio: func(c context.Context, u string) ([]byte, string, error) {
 			return storage.FetchAudio(c, u, facade.FilmMusicMaxBytes)
 		}})
-	editorTranscriber := editorai.SelectTranscriber(cfg.EditorASRProvider, &editorai.LocalASR{Python: cfg.WhisperPython, Runner: cfg.WhisperRunner, Model: cfg.WhisperModelPath, Version: cfg.WhisperModelVersion, Device: cfg.WhisperDevice, Compute: cfg.WhisperComputeType, Language: cfg.WhisperLanguage}, &editorai.TyphoonASR{Python: cfg.TyphoonPython, Runner: cfg.TyphoonRunner, Model: cfg.TyphoonModelPath, Version: cfg.TyphoonModelVersion})
+	editorTranscriber := editorai.SelectTranscriber(cfg.EditorASRProvider, &editorai.LocalASR{Python: cfg.WhisperPython, Runner: cfg.WhisperRunner, Model: cfg.WhisperModelPath, Version: cfg.WhisperModelVersion, Device: cfg.WhisperDevice, Compute: cfg.WhisperComputeType, Language: cfg.WhisperLanguage}, &editorai.TyphoonASR{Python: cfg.TyphoonPython, Runner: cfg.TyphoonRunner, Model: cfg.TyphoonModelPath, Version: cfg.TyphoonModelVersion}, editorai.NewGeminiASR(cfg.GeminiAPIKey, cfg.ASRGeminiModel, cfg.ASRGeminiVersion))
 	editorAIFacade := facade.NewVideoEditorAIFacade(repositories.NewVideoEditorAIRepository(database), videoEditorFacade, editorAIProvider(cfg), editorTranscriber, facade.EditorAIOptions{Enabled: cfg.EditorAIEnabled})
 	handler.NewVideoEditorAIHandler(editorAIFacade).RegisterRoutes(apiV1)
 	chatCaller := editorai.SelectToolCaller(cfg.EditorAIChatProvider, editorai.NewGemini(cfg.GeminiAPIKey, cfg.GeminiModel, cfg.GeminiModelVersion), editorai.NewClaude(cfg.AnthropicAPIKey, cfg.ClaudeModel))
