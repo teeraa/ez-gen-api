@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"github.com/ez-gen/ez-gen-api/apps/services/videoprocessing"
+	"io"
 	"log"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,17 +53,48 @@ func jobVoiceOverlay(job *models.VideoGenerationJob) *voiceOverlay {
 	return snap.VoiceOverlay
 }
 
+// voiceOverlayMaxBytes bounds a stored voice-over read back for mixing (a 30 s MP3 is well under 1 MB).
+const voiceOverlayMaxBytes = 20 << 20
+
+var voiceOverlayHTTP = &http.Client{Timeout: 2 * time.Minute}
+
+// readStoredVoice reads a voice-over back from our own storage. The provider fetcher only
+// accepts BytePlus hosts, so it cannot read a Supabase link.
+func readStoredVoice(ctx context.Context, store mediaStorage, key string) ([]byte, error) {
+	u, _, err := store.SignedURL(ctx, key, 10*time.Minute)
+	if err != nil {
+		return nil, fmt.Errorf("sign voice-over: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, fmt.Errorf("voice-over request: %w", err)
+	}
+	res, err := voiceOverlayHTTP.Do(req)
+	if err != nil {
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			err = uerr.Err // the url.Error carries the signed link; keep it out of the logs
+		}
+		return nil, fmt.Errorf("download voice-over: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("download voice-over: status %d", res.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, voiceOverlayMaxBytes+1))
+	if err != nil || len(data) == 0 || len(data) > voiceOverlayMaxBytes {
+		return nil, fmt.Errorf("download voice-over: unusable body (%d bytes): %v", len(data), err)
+	}
+	return data, nil
+}
+
 // overlayJobVoice mixes the job's voice-over into the clip at path and returns the new video.
 // A voice that cannot be downloaded is retried on the next poll; a mix that ffmpeg refuses fails
 // the job (errVoiceOverlayFailed).
 var overlayJobVoice = func(f *jobFacade, ctx context.Context, job *models.VideoGenerationJob, path string, v *voiceOverlay) ([]byte, error) {
-	url, _, err := f.resolveMediaURL(ctx, v.Key)
+	audio, err := readStoredVoice(ctx, f.storage, v.Key)
 	if err != nil {
-		return nil, fmt.Errorf("sign voice-over: %w", err)
-	}
-	audio, _, err := f.fetcher.Fetch(ctx, url)
-	if err != nil {
-		return nil, fmt.Errorf("download voice-over: %w", err)
+		return nil, err
 	}
 	dir, err := os.MkdirTemp("", "violet-voice-overlay-*")
 	if err != nil {
