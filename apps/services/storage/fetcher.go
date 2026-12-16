@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -18,6 +19,42 @@ import (
 var ProviderHostSuffixes = []string{"volces.com", "bytepluses.com", "byteplus.com"}
 
 var ErrHostNotAllowed = errors.New("media host not allowed")
+
+// FetchStatusError is a non-200 answer from the media host. Code is the host's own error code
+// (TOS answers with an XML or JSON body naming it, e.g. "InvalidArgument"), "" when there is none.
+type FetchStatusError struct {
+	Host   string
+	Status int
+	Code   string
+}
+
+func (e *FetchStatusError) Error() string {
+	if e.Code != "" {
+		return fmt.Sprintf("fetch media from %s: status %d (%s)", e.Host, e.Status, e.Code)
+	}
+	return fmt.Sprintf("fetch media from %s: status %d", e.Host, e.Status)
+}
+
+// Permanent reports a refusal that asking again for the same object cannot change (a bad,
+// expired or forbidden link, or an object that is gone); 408 and 429 are worth retrying.
+func (e *FetchStatusError) Permanent() bool {
+	return e.Status >= 400 && e.Status < 500 && e.Status != http.StatusRequestTimeout && e.Status != http.StatusTooManyRequests
+}
+
+var providerCodeRe = regexp.MustCompile(`<Code>([A-Za-z0-9._-]{1,64})</Code>|"(?:Code|code)"\s*:\s*"([A-Za-z0-9._-]{1,64})"`)
+
+// providerErrorCode is the error code in a TOS / S3-style error body; never the message, which
+// can echo the signed request.
+func providerErrorCode(body []byte) string {
+	m := providerCodeRe.FindSubmatch(body)
+	if m == nil {
+		return ""
+	}
+	if len(m[1]) > 0 {
+		return string(m[1])
+	}
+	return string(m[2])
+}
 
 // HTTPFetcher downloads provider output into memory. Outputs are short clips,
 // so buffering keeps uploads simple and gives Supabase a known Content-Length.
@@ -58,7 +95,8 @@ func (f *HTTPFetcher) Fetch(ctx context.Context, rawURL string) ([]byte, string,
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, "", fmt.Errorf("fetch media from %s: status %d", u.Hostname(), resp.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, "", &FetchStatusError{Host: u.Hostname(), Status: resp.StatusCode, Code: providerErrorCode(body)}
 	}
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, f.maxBytes+1))

@@ -17,6 +17,7 @@ import (
 	"github.com/ez-gen/ez-gen-api/apps/services/characterdesign"
 	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
 	"github.com/ez-gen/ez-gen-api/apps/services/promptcompiler"
+	"github.com/ez-gen/ez-gen-api/apps/services/storage"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 )
@@ -804,6 +805,16 @@ func (f *jobFacade) PollAndUpdate(ctx context.Context, job *models.VideoGenerati
 				appStatus = models.JobStatusFailed
 				updates["failure_code"] = "INVALID_OUTPUT"
 				updates["failure_message"] = "ผู้ให้บริการส่งไฟล์วิดีโอที่ไม่สมบูรณ์ โปรดลองสร้างใหม่"
+				break
+			}
+			var refused *storage.FetchStatusError
+			if errors.As(err, &refused) && refused.Permanent() {
+				// The provider's own link is refused (TOS 4xx): every poll gets the same link back, so
+				// retrying until it expires only floods the log. Fail now and refund.
+				log.Printf("[storage] job=%s provider output refused: %v", job.ID, err)
+				appStatus = models.JobStatusFailed
+				updates["failure_code"] = "OUTPUT_UNAVAILABLE"
+				updates["failure_message"] = "ดาวน์โหลดวิดีโอจากผู้ให้บริการไม่ได้ โปรดลองสร้างใหม่"
 				break
 			}
 			if errors.Is(err, errVoiceOverlayFailed) {
