@@ -3,14 +3,15 @@ package facade
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ez-gen/ez-gen-api/apps/models"
 	"github.com/google/uuid"
 )
 
 func filmFaceFixture() (*models.FilmElement, *filmShot) {
-	img, syn := "film/ton.png", "film/ton-casting.png"
-	man := &models.FilmElement{Base: models.Base{ID: uuid.New()}, Kind: "character", Name: "ต้น", Spec: "Thai man, 30, short black hair", ImageKey: &img, SyntheticKey: &syn}
+	img, syn := "film/u/s/elements/ton/job.png", "film/u/s/elements/ton/job-casting.png"
+	man := &models.FilmElement{Base: models.Base{ID: uuid.New(), UpdatedAt: time.Now()}, Kind: "character", Name: "ต้น", Spec: "Thai man, 30, short black hair", ImageKey: &img, SyntheticKey: &syn}
 	sh := &filmShot{ID: "s1", Seconds: 5, Action: "@ต้น walks to the window", Camera: "medium shot", CharacterIDs: []string{man.ID.String()}}
 	return man, sh
 }
@@ -188,5 +189,25 @@ func TestFilmRoomPositionsAndPhysics(t *testing.T) {
 		if !strings.Contains(p, "[Room positions]") || !strings.Contains(p, "[Physics & Motion Consistency]") {
 			t.Errorf("%s prompt misses room positions or physics:\n%s", name, p)
 		}
+	}
+}
+
+// Only portraits this menu generated recently go with their face; library pictures and old
+// portraits are sent faceless, so the provider does not refuse the shot.
+func TestFilmTrustedPortrait(t *testing.T) {
+	man, sh := filmFaceFixture()
+	b := &filmBrief{Shot: sh, Cast: []*models.FilmElement{man}, Style: "cinematic", Filmed: true, FaceRecipe: filmFacePortrait}
+	if filmFaceSource(b, man) != filmFacePortrait {
+		t.Fatal("a fresh generated portrait goes with its face")
+	}
+	lib := "assets/user/character/abc.png"
+	man.ImageKey = &lib
+	if filmFaceSource(b, man) != filmFaceFaceless {
+		t.Fatal("a library picture goes faceless")
+	}
+	gen := "film/u/s/elements/ton/job.png"
+	man.ImageKey, man.UpdatedAt = &gen, time.Now().Add(-40*24*time.Hour)
+	if filmFaceSource(b, man) != filmFaceFaceless {
+		t.Fatal("an old portrait goes faceless")
 	}
 }

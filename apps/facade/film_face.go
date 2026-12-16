@@ -67,13 +67,30 @@ func filmStylizedCastingPrompt(in filmElementJob) string {
 		"\n\nNo text, logos or watermarks."
 }
 
+// filmTrustedPortraitAge keeps a margin under the provider's 30 days of trust for its own outputs.
+const filmTrustedPortraitAge = 25 * 24 * time.Hour
+
+// filmTrustedPortrait reports whether a person's portrait can go to the video model with its face
+// (the "portrait" recipe). Seedance refuses real-looking faces except its platform's own recent
+// outputs: a portrait this menu generated from text (Seedream, stored unchanged under the
+// element's path) within the last 25 days. A library picture, an uploaded image or an older
+// portrait goes faceless instead, with its face lock, so the shot is made rather than rejected.
+// The element's last update stands in for the portrait's age: generating a portrait updates it.
+func filmTrustedPortrait(el *models.FilmElement, now time.Time) bool {
+	key := filmString(el.ImageKey)
+	if !strings.HasPrefix(key, "film/") || !strings.Contains(key, "/elements/") || strings.Contains(key, "-casting") {
+		return false
+	}
+	return !el.UpdatedAt.IsZero() && now.Sub(el.UpdatedAt) < filmTrustedPortraitAge
+}
+
 // filmFaceSource is what the video model gets of a cast member's face: "" when the face is not a
 // concern (not a filmed person), else filmFacePortrait, filmFaceStylized or filmFaceFaceless.
 func filmFaceSource(b *filmBrief, el *models.FilmElement) string {
 	if !b.Filmed || !filmHumanCharacter(el) {
 		return ""
 	}
-	if b.FaceRecipe == filmFacePortrait {
+	if b.FaceRecipe == filmFacePortrait && filmTrustedPortrait(el, time.Now()) {
 		return filmFacePortrait
 	}
 	if strings.Contains(filmString(el.SyntheticKey), filmStylizedCastingSuffix) {
