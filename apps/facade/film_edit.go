@@ -128,7 +128,8 @@ func filmWholeEpisode(prompt string) bool { return filmWholePattern.MatchString(
 func filmPromptCheck(prompt string, scenes [][]int, target *filmPos, elementNames ...string) string {
 	mentions := filmPositionMentions(prompt)
 	if len(mentions) == 0 && target == nil {
-		if filmWholeEpisode(prompt) || filmElementEdit(prompt, elementNames) {
+		// A question ("จำตอนก่อนได้ไหม") goes to the assistant, which answers it (free, filmChatRule).
+		if filmWholeEpisode(prompt) || filmElementEdit(prompt, elementNames) || filmChatQuestion(prompt) {
 			return ""
 		}
 		return "ต้องการแก้ตรงไหนครับ? ระบุเป็น “ฉาก N” หรือ “ฉาก N · ช็อต M” ในข้อความ (เช่น “ฉาก 2 · ช็อต 1 ให้กล้องซูมเข้า”) เลือกฉาก/ช็อตใน timeline พิมพ์ “ทุกฉาก” / “ทั้งเรื่อง” เพื่อแก้ทั้งตอน หรือบอกชื่อตัวละคร/สถานที่ที่จะแก้ · ยังไม่คิดแต้ม"
@@ -477,8 +478,11 @@ func filmResolveOps(ops []filmPlanOp, d *filmDocument, resolve func(kind, name s
 				return nil, &filmEditError{"ผู้ช่วยไม่ได้ส่งรายละเอียดช็อตที่จะเพิ่ม กรุณาลองใหม่"}
 			}
 			e := filmEditOp{Op: "add", Shot: newShot(*op.Data)}
-			if op.NewScene || op.Scene == len(scenes)+1 {
-				if op.Scene < 1 || op.Scene > len(scenes)+1 {
+			// Planners often number what they add one after another (scene 2 then scene 3 when the
+			// episode has one scene, shot 2 then shot 3 at a scene's end), though positions count
+			// from before the operations: anything past the end is added at the end, in order.
+			if op.NewScene || op.Scene > len(scenes) {
+				if op.Scene < 1 || op.Scene > len(scenes)+filmMaxOps {
 					return nil, missing(op.Scene, 0)
 				}
 				e.Scene = fmt.Sprintf("n%d", op.Scene)
@@ -493,8 +497,11 @@ func filmResolveOps(ops []filmPlanOp, d *filmDocument, resolve func(kind, name s
 					return nil, missing(op.Scene, 0)
 				}
 				size := len(scenes[op.Scene-1])
-				if op.Shot < 1 || op.Shot > size+1 {
+				if op.Shot < 1 {
 					return nil, missing(op.Scene, op.Shot)
+				}
+				if op.Shot > size+1 {
+					op.Shot = size + 1 // see above: past the end adds at the end
 				}
 				if op.Shot <= size {
 					e.Before = d.Shots[scenes[op.Scene-1][op.Shot-1]].ID
@@ -825,16 +832,17 @@ func filmOpsPrompt(in *filmPlanJob) string {
 	b.WriteString(`Task: answer with the smallest list of operations that does what the user asks. Never return the whole shot list. Operations:
 - {"op":"edit","scene":N,"shot":M,"data":{...}} changes that shot. data holds ONLY the fields you change (for example just "camera" and "action", or just "dialogue"); fields you leave out stay as they are. Keep its seconds unless asked.
 - {"op":"delete","scene":N,"shot":M} removes a shot; {"op":"delete","scene":N} removes the whole scene.
-- {"op":"add","scene":N,"shot":M,"data":SHOT} inserts a new shot that becomes ฉาก N · ช็อต M of that scene (it goes in front of the current shot M; M = the scene's shot count + 1 adds it at the end of the scene). Several adds with the same scene and shot are inserted in order. A shot added inside a scene is a new camera angle with its own clip; set "transition":"continue" in its data only if it must continue the previous clip's motion without a cut.
-- {"op":"add","scene":N,"newScene":true,"data":SHOT} inserts a new scene in front of the current scene N (N = scene count + 1 adds it at the end); more adds with the same scene and newScene continue that new scene in order.
+- {"op":"add","scene":N,"shot":M,"data":SHOT} inserts a new shot that becomes ฉาก N · ช็อต M of that scene (it goes in front of the current shot M; M = the scene's shot count + 1 adds it at the end of the scene). Several adds with the same scene and shot are inserted in order. A shot added inside a scene is a new camera angle with its own clip; set "transition":"continue" in its data when it carries on one unbroken movement of the previous clip in the same location (following a character through a doorway, a tracking move that keeps travelling, a chase still in motion), and "angle" otherwise.
+- {"op":"add","scene":N,"newScene":true,"data":SHOT} inserts a new scene in front of the current scene N (N = scene count + 1 adds it at the end); more adds with the same scene and newScene continue that new scene in order. To add two new scenes at the end of an episode with 1 scene, use scene 2 for the first and scene 3 for the second.
+- Adding several shots at the end of scene N: give every one of them "shot": (scene N's current shot count + 1); they are added in order. Never "edit" or "delete" a shot you add in the same answer: put its final content in the "add".
 - {"op":"voice","character":"name","voice":"preset id"} gives a character another preset voice (the server re-dubs its clips). Use it ONLY when the user wants a different voice: another person, age or gender, or a preset by name. Each character's "currentVoice" is what it has now; a new preset keeps that gender and age unless the user asks to change them. A change of tone or acting (จริงจัง, ติดเล่น, ร่าเริง, เศร้า, โกรธ, นุ่มลง, ดุขึ้น) is NOT a voice change: keep the voice and "edit" that character's dialogue lines instead, setting "emotion" and "delivery" in every shot where they speak (or only the selected position).
 - {"op":"element","kind":"character|location|prop","name":"its current exact name","newName":"Thai, only to rename","spec":"English, the COMPLETE new spec (<=600 chars), only when its look changes","subject":"human|animal|creature, characters only"} changes an existing character, location or prop everywhere it appears. Use it whenever the user changes who or what an element is (not a single shot); it needs no position. When it renames, also "edit" every shot whose action, blocking or camera text names the old name, writing the new one.
 Scenes: "scenes" in the context is the scene bible, one entry per current scene. Return the complete new "scenes" list (one entry per scene after your operations, in order) only when you add, delete or move a scene or change a scene's place, time, light or situation; otherwise return "scenes": []. Edits must keep cause and effect with the shots and scenes around them.
 If the request is ambiguous (you cannot tell which position, which element or what to change), do not guess: return "question" (Thai, one short question) and an empty "ops".
-`)
+` + filmChatRule)
 	b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
 	shotJSON := `{"transition":"angle","seconds":5,"characters":["names"],"location":"name","props":["names"],"blocking":"English","action":"English","camera":"English","cuts":[{"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
-	b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-3 sentences naming every position you changed as ฉาก N · ช็อต M","question":"","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","finale":false,"elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","goal":"Thai","time":"English","state":"English","ends":"English","want":"Thai","obstacle":"Thai","turn":"Thai"}],"ops":[{"op":"edit","scene":1,"shot":1,"data":{"camera":"English"}},{"op":"add","scene":1,"shot":2,"data":` + shotJSON + `}]}` + "\n")
+	b.WriteString(`Return exactly JSON: {"intent":"edit or answer","reply":"Thai, 1-3 sentences naming every position you changed as ฉาก N · ช็อต M","question":"","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","finale":false,"elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","goal":"Thai","time":"English","state":"English","ends":"English","want":"Thai","obstacle":"Thai","turn":"Thai"}],"ops":[{"op":"edit","scene":1,"shot":1,"data":{"camera":"English"}},{"op":"add","scene":1,"shot":2,"data":` + shotJSON + `}]}` + "\n")
 	fmt.Fprintf(&b, "Current episode data: %s\n", ctx)
 	fmt.Fprintf(&b, "User request: %s\n", in.Prompt)
 	return b.String()
@@ -858,6 +866,9 @@ func (f *FilmFacade) planAsk(c context.Context, j *models.FilmJob, question, tar
 
 // planOpsJob finishes an operations plan job (see planJob).
 func (f *FilmFacade) planOpsJob(c context.Context, j *models.FilmJob, in *filmPlanJob, out *filmPlanOutput) error {
+	if a := filmChatAnswer(out.Intent, out.Question, out.Reply); a != "" {
+		return f.planAsk(c, j, a, in.Target)
+	}
 	if q := strings.TrimSpace(out.Question); q != "" && len(out.Ops) == 0 {
 		return f.planAsk(c, j, q, in.Target)
 	}

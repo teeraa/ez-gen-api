@@ -42,6 +42,10 @@ const filmPhysics = "[Physics & Motion Consistency] Maintain coherent physical i
 // ramp, time-lapse); only such a shot leaves real time.
 var filmSlowMotion = regexp.MustCompile(`(?i)slow[\s-]*mo(?:tion)?\b|\bslo-?mo\b|speed[\s-]*ramp|over-?crank|high[\s-]*speed (?:camera|shot|footage)|time[\s-]*lapse|fast[\s-]*motion|bullet[\s-]*time|สโลว์|สโลโม|ภาพช้า|ไทม์แลปส์|ไทม์แลป`)
 
+// filmNoSlowMotion finds a speed change that is ruled out ("no slow motion", "ไม่สโลว์"): asking
+// for real time names slow motion too, and must not switch real time off.
+var filmNoSlowMotion = regexp.MustCompile(`(?i)\b(?:no|not|never|without|avoid|zero|instead\s+of|rather\s+than)\s+(?:any\s+|a\s+)?(?:slow[\s-]*mo(?:tion)?|slo-?mo|speed[\s-]*ramps?|time[\s-]*lapse|bullet[\s-]*time)\b|(?:ไม่|ห้าม|ไม่ใช่|ไม่เอา)\s*(?:มี|ใช้|เป็น|ให้)?\s*(?:แบบ)?\s*(?:slow[\s-]*mo(?:tion)?|สโลว์|สโลโม|ภาพช้า)`)
+
 // filmRealTime keeps a clip at real speed: video models drift into slow motion when a shot's
 // beats are shorter than its seconds, and stretch the action instead of filling the time.
 const filmRealTime = "[Speed] Real time, 1x playback for the whole clip: people, animals, vehicles, water, smoke, hair and cloth move at their natural real-world pace; no slow motion, no speed ramp, no time-lapse. Actions are not stretched to fill the seconds: after a beat, people go on at normal pace with small natural business (breathing, shifting weight, glancing).\n"
@@ -52,7 +56,7 @@ func filmSpeedLine(sh *filmShot) string {
 	for _, c := range sh.Cuts {
 		text += " " + c.Action + " " + c.Camera
 	}
-	if filmSlowMotion.MatchString(text) {
+	if filmSlowMotion.MatchString(filmNoSlowMotion.ReplaceAllString(text, " ")) {
 		return ""
 	}
 	return filmRealTime
