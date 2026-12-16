@@ -530,6 +530,11 @@ func (f *FilmFacade) presentElement(c context.Context, el *models.FilmElement, f
 			return out, e
 		}
 		out.ImageURL, out.ImageExpiresAt = u, t
+		if u == nil && el.ImageStatus == "succeeded" {
+			// The picture was removed from storage: the element needs a new one before any shot.
+			code, msg := "IMAGE_MISSING", "ไฟล์ภาพนี้ไม่อยู่ในที่เก็บไฟล์แล้ว กรุณาสร้างภาพใหม่"
+			out.ImageStatus, out.FailureCode, out.FailureMessage, out.CanRetry, out.Prepared = "failed", &code, &msg, true, false
+		}
 	}
 	if key := filmString(el.SyntheticKey); key != "" && filmed && filmHumanCharacter(el) && f.storage != nil {
 		u, _, e := signOptional(c, f.storage.SignedURL, key, time.Hour)
@@ -537,6 +542,10 @@ func (f *FilmFacade) presentElement(c context.Context, el *models.FilmElement, f
 			return out, e
 		}
 		out.SyntheticURL = u
+		if u == nil {
+			// The video reference (made from the portrait) was removed: prepare it again.
+			out.Prepared = false
+		}
 	}
 	return out, nil
 }
