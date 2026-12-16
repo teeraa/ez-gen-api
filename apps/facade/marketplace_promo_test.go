@@ -120,12 +120,12 @@ func TestMarketplacePromoClipUsesProductPhotosAsReferences(t *testing.T) {
 		t.Fatalf("unexpected job input: %+v", job)
 	}
 	if !strings.Contains(job.Prompt, `{Thai: "เย็นทั้งวัน กดตะกร้าเลย"}`) || !strings.Contains(job.Prompt, "ช็อต 1: ขวดหมุนบนโต๊ะ") ||
-		!strings.Contains(job.Prompt, "Audio 1 is only a voice sample of the off-screen narrator") || !strings.Contains(job.Prompt, `Real use`) || !strings.Contains(job.Prompt, `"สาวออฟฟิศ"`) {
-		t.Fatalf("prompt misses scene, voice-over, voice sample or real use: %s", job.Prompt)
+		!strings.Contains(job.Prompt, "A finished Thai voice-over is added afterwards") || strings.Contains(job.Prompt, "Audio 1") || !strings.Contains(job.Prompt, `Real use`) || !strings.Contains(job.Prompt, `"สาวออฟฟิศ"`) {
+		t.Fatalf("prompt misses scene, voice-over, speech-free audio or real use: %s", job.Prompt)
 	}
-	// The voice-over is spoken once with the chosen voice and goes to the video only as a voice sample.
-	if job.voiceSampleKey == "" || job.Dialogue != "" || c.Clip.Voice == nil || c.Clip.Voice.VoiceName != "นารา" || c.Clip.Actor != "human" {
-		t.Fatalf("voice sample not wired: key=%q dialogue=%q clip=%+v", job.voiceSampleKey, job.Dialogue, c.Clip)
+	// A narrator's voice-over is spoken once with the chosen voice and mixed over the clip as it is.
+	if job.voiceOverlayKey == "" || job.voiceSampleKey != "" || job.voiceOverlayAt != promoVoiceOverlayAt || job.Dialogue != "" || c.Clip.Voice == nil || c.Clip.Voice.VoiceName != "นารา" || c.Clip.Actor != "human" {
+		t.Fatalf("voice-over not wired: overlay=%q sample=%q dialogue=%q clip=%+v", job.voiceOverlayKey, job.voiceSampleKey, job.Dialogue, c.Clip)
 	}
 	if c.Kind != "promo_video" || c.RefType != "video_job" || c.Clip == nil || c.Clip.JobID != *c.RefID || c.Clip.ImageCount != 3 || c.Clip.Style != "showcase" {
 		t.Fatalf("unexpected content: %+v clip=%+v", c, c.Clip)
@@ -391,16 +391,21 @@ func TestMarketplacePromoSpeechTimingAndLength(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	prompt := jobs.inputs[0].Prompt
-	if v := fx.facade.options.Voice.Voices.(*fakePromoVoices); string(v.uploads[jobs.inputs[0].voiceSampleKey]) != "treated-mp3" {
-		t.Fatalf("the uploaded voice sample must be the treated take, got %q", v.uploads[jobs.inputs[0].voiceSampleKey])
+	if v := fx.facade.options.Voice.Voices.(*fakePromoVoices); string(v.uploads[jobs.inputs[0].voiceOverlayKey]) != "treated-mp3" {
+		t.Fatalf("the mixed-in voice-over must be the treated take, got %q", v.uploads[jobs.inputs[0].voiceOverlayKey])
 	}
-	if strings.Contains(prompt, "background music underneath") || !strings.Contains(prompt, "no background music") {
-		t.Fatalf("spoken clips must have no music under the voice: %s", prompt)
-	}
-	for _, want := range []string{"no added call to action", "The last spoken words are {Thai: \"กดตะกร้าเลย\"}", "over by about 6.7 s at the latest", "until the end of the 10-second clip the narrator is silent"} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("prompt lacks %q: %s", want, prompt)
+	// The clip itself carries no speech (the take is mixed in afterwards), so nothing in the prompt
+	// asks the model to speak the words.
+	for _, bad := range []string{"กดตะกร้าเลย", "off-screen Thai narrator", "Audio 1"} {
+		if strings.Contains(prompt, bad) {
+			t.Fatalf("narrator prompt must not ask for speech (%q): %s", bad, prompt)
 		}
+	}
+	if !strings.Contains(prompt, "[Physics & Motion Consistency]") || !strings.Contains(prompt, "Product physics: the product keeps its exact shape") {
+		t.Fatalf("promo prompt must carry the physics rules: %s", prompt)
+	}
+	if !strings.Contains(prompt, "no speech at all") || !strings.Contains(prompt, "background music bed kept low") {
+		t.Fatalf("narrator clip must ask for sound effects and a low music bed only: %s", prompt)
 	}
 	measured = 9.6
 	in.IdempotencyKey = uuid.NewString()
@@ -416,8 +421,8 @@ func TestMarketplacePromoSpeechTimingAndLength(t *testing.T) {
 	if _, err := fx.facade.CreatePromoClip(ctx, p.ID, fx.user, in); err != nil {
 		t.Fatalf("create with a heard male voice: %v", err)
 	}
-	if got := jobs.inputs[len(jobs.inputs)-1].Prompt; !strings.Contains(got, "The narrator is a man: a low adult male voice") {
-		t.Fatalf("prompt must name the heard gender: %s", got)
+	if got := jobs.inputs[len(jobs.inputs)-1]; got.voiceOverlayKey == "" {
+		t.Fatalf("a heard male voice must still be mixed in: %+v", got)
 	}
 	in.IdempotencyKey, in.Voiceover = uuid.NewString(), "ขวดเก็บเย็น พกง่าย กดตะกร้าเลยค่ะ"
 	before := len(jobs.inputs)

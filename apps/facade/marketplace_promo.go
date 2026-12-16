@@ -142,8 +142,9 @@ type marketplacePromo struct {
 	ActorDescription string                 `json:"actorDescription,omitempty"`
 	Speaker          string                 `json:"speaker,omitempty"`
 	Voice            *models.CharacterVoice `json:"voice,omitempty"`
-	// VoiceKey is the voice-over spoken once with Voice (seed-audio), sent to the video model only
-	// as a voice sample (reference audio 1): the model narrates the words itself in that timbre.
+	// VoiceKey is the voice-over spoken once with Voice (seed-audio). A narrator's take is mixed
+	// over the finished clip as it is; an on-screen speaker's is sent to the video model only as a
+	// voice sample (reference audio 1) and the person speaks the words natively in that timbre.
 	VoiceKey string `json:"voiceKey,omitempty"`
 	// VoiceSeconds is the measured length of VoiceKey; the prompt times the speech and the silence after it.
 	VoiceSeconds float64 `json:"voiceSeconds,omitempty"`
@@ -393,22 +394,26 @@ func marketplacePromoPrompt(p *models.MarketplaceProduct, style, scene, voiceove
 			b.WriteString("Audio: the person on screen talks to the camera like a casual Thai creator review, natural lip sync with the words, clear native Thai pronunciation at a natural pace, starting within the first second and finished before the clip ends; no narrator, nobody else speaks; no background music, only quiet natural room sound under a close, clean, clearly audible voice. They say these exact words, word for word, and no others, no English speech: {Thai: " + string(quoted) + "}. ")
 			b.WriteString(marketplacePromoSpeechEnd(voiceover, speech, clipSeconds, "the person on screen stops talking, closes their mouth and only smiles or uses the product"))
 		} else {
-			if voiceSample {
-				// Native speech, as สร้างวิดีโอ and films do: audio 1 is only the timbre to narrate in.
-				b.WriteString("Audio 1 is only a voice sample of the off-screen narrator: narrate with exactly this voice timbre, age and accent; do not play audio 1 itself. ")
-			}
-			if g := marketplaceGenderWord(gender, "man", "woman"); g != "" {
-				b.WriteString("The narrator is a " + g + ": " + marketplaceGenderWord(gender, "a low adult male voice with the same deep pitch as audio 1, never a woman's or a child's voice", "an adult female voice with the same pitch as audio 1, never a man's or a child's voice") + ". ")
-			}
-			b.WriteString("Audio: an off-screen Thai narrator voice-over, friendly and warm, clear native Thai pronunciation at a natural pace, starting within the first second and finished before the clip ends; no on-screen person lip-syncs it, nobody on screen speaks; no background music, only quiet natural sounds under a close, clean, clearly audible studio voice-over. The narrator says these exact words, word for word, and no others, no English speech: {Thai: " + string(quoted) + "}. ")
-			b.WriteString(marketplacePromoSpeechEnd(voiceover, speech, clipSeconds, "the narrator is silent"))
+			// The narrator's finished seed-audio take is mixed over the clip afterwards (clearer than
+			// the video model's own Thai speech), so the clip carries only its own sound.
+			b.WriteString("Audio: no speech at all: no narration, no voice-over, no dialogue, no singing, no humming; nobody on screen talks or moves their lips. " +
+				"A finished Thai voice-over is added afterwards, so the clip carries only natural product and ambient sound effects with a soft, light background music bed kept low, leaving clear room for a voice. ")
 		}
 	} else {
 		b.WriteString("Audio: no narration or speech; upbeat background music and natural product sounds only. ")
 	}
+	// The film menu's physics block, plus how a product behaves in hands and in use.
+	b.WriteString(filmPhysics + " " + marketplacePromoProductPhysics + " ")
 	b.WriteString("No subtitles, captions, on-screen text, prices, logos other than the product's own, or watermarks.")
 	return b.String()
 }
+
+// marketplacePromoProductPhysics keeps the product itself physically believable: it is the one
+// thing in an ad the viewer checks, so it never changes shape or label and is handled like a real object.
+const marketplacePromoProductPhysics = "Product physics: the product keeps its exact shape, size, proportions, colour, material, label and logo in every frame, never melting, bending, duplicating or changing between shots; " +
+	"hands, feet or paws make real contact with it (fingers wrap around it, soles press into the ground, fabric folds and stretches where it is pulled); " +
+	"it has believable weight when lifted, set down or dropped; liquids, creams, powders and food pour, spread, splash and drip with real viscosity and gravity; " +
+	"lids, zips, buttons and packaging open the way they really do; reflections and shadows on the product follow the scene's light."
 
 // marketplacePromoSpeechEnd tells the model where the speech stops. Seedance speaks to fill the
 // clip: a line that ends early is followed by words of its own (a call to action, a repeated
@@ -437,6 +442,10 @@ func marketplaceLastWords(voiceover string) string {
 	}
 	return last
 }
+
+// promoVoiceOverlayAt is where a narrator voice-over starts over the clip (seconds): after the
+// first beat of the hook, so the voice lands on the picture rather than a black first frame.
+const promoVoiceOverlayAt = 0.5
 
 // promoSpeechLimit is the longest voice sample a clip can hold: the speech starts about half a
 // second in and must end before the final shot settles.
@@ -706,7 +715,17 @@ func (f *MarketplaceFacade) CreatePromoClip(ctx context.Context, productID, user
 		}
 	}
 	prompt := marketplacePromoPrompt(p, in.Style, in.Scene, in.Voiceover, in.Actor, in.ActorDescription, in.Speaker, gender, voice != nil, speech, in.DurationSeconds)
-	job, err := f.options.Jobs.CreateJob(ctx, userID, CreateJobInput{subject: promptcompiler.SubjectProduct, productRefKeys: keys, voiceSampleKey: voiceKey, Mode: "image_image", ModelID: marketplacePromoModel, Prompt: prompt, AspectRatio: in.AspectRatio, DurationSeconds: in.DurationSeconds, Quality: quality, Draft: in.Draft, IdempotencyKey: &key})
+	jobIn := CreateJobInput{subject: promptcompiler.SubjectProduct, productRefKeys: keys, Mode: "image_image", ModelID: marketplacePromoModel, Prompt: prompt, AspectRatio: in.AspectRatio, DurationSeconds: in.DurationSeconds, Quality: quality, Draft: in.Draft, IdempotencyKey: &key}
+	if voiceKey != "" {
+		if in.Speaker == marketplaceSpeakerActor {
+			// The person on screen speaks natively (lip sync) with the take as a timbre sample.
+			jobIn.voiceSampleKey = voiceKey
+		} else {
+			// The narrator is the exact take, mixed over the clip's own sound when it is saved.
+			jobIn.voiceOverlayKey, jobIn.voiceOverlayAt = voiceKey, promoVoiceOverlayAt
+		}
+	}
+	job, err := f.options.Jobs.CreateJob(ctx, userID, jobIn)
 	if err != nil {
 		if voiceCharged {
 			refundPoints(context.WithoutCancel(ctx), userID, pointFeatureVoice, voiceRef)

@@ -2,11 +2,13 @@ package facade
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/ez-gen/ez-gen-api/apps/services/videoprocessing"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,6 +20,63 @@ import (
 
 // BytePlus signs output URLs for 24h; past that a download can never succeed.
 var errInvalidVideoOutput = errors.New("invalid provider video output")
+
+// errVoiceOverlayFailed: the clip came back but its voice-over could not be mixed in. The job
+// fails visibly rather than saving the clip without the voice the user paid for.
+var errVoiceOverlayFailed = errors.New("voice-over could not be mixed into the clip")
+
+// voiceOverlay is a finished voice-over mixed over a clip's own sound when the clip is saved
+// (stored in the job's effective inputs, so a finalized draft carries it over).
+type voiceOverlay struct {
+	Key string  `json:"key"`
+	At  float64 `json:"at"`
+}
+
+func newVoiceOverlay(key string, at float64) *voiceOverlay {
+	if key == "" {
+		return nil
+	}
+	return &voiceOverlay{Key: key, At: at}
+}
+
+// jobVoiceOverlay reads a job's voice-over, nil when it has none.
+func jobVoiceOverlay(job *models.VideoGenerationJob) *voiceOverlay {
+	var snap struct {
+		VoiceOverlay *voiceOverlay `json:"voiceOverlay"`
+	}
+	if len(job.EffectiveInputs) == 0 || json.Unmarshal(job.EffectiveInputs, &snap) != nil || snap.VoiceOverlay == nil || snap.VoiceOverlay.Key == "" {
+		return nil
+	}
+	return snap.VoiceOverlay
+}
+
+// overlayJobVoice mixes the job's voice-over into the clip at path and returns the new video.
+// A voice that cannot be downloaded is retried on the next poll; a mix that ffmpeg refuses fails
+// the job (errVoiceOverlayFailed).
+var overlayJobVoice = func(f *jobFacade, ctx context.Context, job *models.VideoGenerationJob, path string, v *voiceOverlay) ([]byte, error) {
+	url, _, err := f.resolveMediaURL(ctx, v.Key)
+	if err != nil {
+		return nil, fmt.Errorf("sign voice-over: %w", err)
+	}
+	audio, _, err := f.fetcher.Fetch(ctx, url)
+	if err != nil {
+		return nil, fmt.Errorf("download voice-over: %w", err)
+	}
+	dir, err := os.MkdirTemp("", "violet-voice-overlay-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	voice, out := filepath.Join(dir, "voice"+filepath.Ext(v.Key)), filepath.Join(dir, "voiced.mp4")
+	if err := os.WriteFile(voice, audio, 0o600); err != nil {
+		return nil, err
+	}
+	if err := videoprocessing.OverlayVoice(ctx, path, voice, out, v.At); err != nil {
+		log.Printf("[voice-overlay] job=%s: %v", job.ID, err)
+		return nil, errVoiceOverlayFailed
+	}
+	return os.ReadFile(out)
+}
 
 const providerOutputLifetime = 24 * time.Hour
 
@@ -66,6 +125,14 @@ func (f *jobFacade) persistOutputs(ctx context.Context, job *models.VideoGenerat
 	job.OutputDurationMs = &duration
 	if !strings.HasPrefix(contentType, "video/") {
 		contentType = "video/mp4"
+	}
+	if v := jobVoiceOverlay(job); v != nil {
+		// The clip carries only its own sound; the voice-over is the exact take the user chose.
+		voiced, err := overlayJobVoice(f, ctx, job, tmp.Name(), v)
+		if err != nil {
+			return "", nil, err
+		}
+		data, contentType = voiced, "video/mp4"
 	}
 	mediaKey := storage.KeyForOutput(userID, jobID, storage.ExtForContentType(contentType, "mp4"))
 	if err := f.storage.Upload(ctx, mediaKey, data, contentType); err != nil {

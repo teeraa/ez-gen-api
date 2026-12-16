@@ -103,6 +103,12 @@ type CreateJobInput struct {
 	// of the speech and name the speaker's gender in the prompt (0 / "" when unknown).
 	voiceSampleSeconds float64
 	voiceSampleGender  string
+	// voiceOverlayKey is the storage key of a finished voice-over (Marketplace narrator): it is
+	// not sent to the video model; when the clip is saved it is mixed over the clip's own sound
+	// (ducked under the voice) starting at voiceOverlayAt seconds. A finalized draft keeps it.
+	// Unexported so only the Marketplace can set it.
+	voiceOverlayKey string
+	voiceOverlayAt  float64
 	// editVideoKey is the storage key of a finished pipeline clip to edit (edit mode): it is sent
 	// as reference video 1 and the prompt becomes the edit of editInstruction. Unexported so only
 	// the pipeline can set them.
@@ -197,7 +203,9 @@ func (f *jobFacade) CreateJob(ctx context.Context, userID string, in CreateJobIn
 		EditVideoKey             string   `json:",omitempty"`
 		EditInstruction          string   `json:",omitempty"`
 		ProductRefKeys           []string `json:",omitempty"`
-	}{in, in.firstFrameKey, in.pipelineRenderingVersion, in.draftSourceJobID, in.dialogueAudioKey, in.voiceSampleKey, in.editVideoKey, in.editInstruction, in.productRefKeys})
+		VoiceOverlayKey          string   `json:",omitempty"`
+		VoiceOverlayAt           float64  `json:",omitempty"`
+	}{in, in.firstFrameKey, in.pipelineRenderingVersion, in.draftSourceJobID, in.dialogueAudioKey, in.voiceSampleKey, in.editVideoKey, in.editInstruction, in.productRefKeys, in.voiceOverlayKey, in.voiceOverlayAt})
 	requestSum := sha256.Sum256(requestBytes)
 	requestHash := hex.EncodeToString(requestSum[:])
 	var scene *models.Scene
@@ -427,9 +435,10 @@ func (f *jobFacade) CreateJob(ctx context.Context, userID string, in CreateJobIn
 		}
 		snapJSON, err = json.Marshal(struct {
 			promptcompiler.EffectiveInputsSnapshot
-			ProviderModelID string `json:"providerModelId"`
-			EditInstruction string `json:"editInstruction,omitempty"`
-		}{compiled.Snapshot, compiled.ProviderModelID, in.editInstruction})
+			ProviderModelID string        `json:"providerModelId"`
+			EditInstruction string        `json:"editInstruction,omitempty"`
+			VoiceOverlay    *voiceOverlay `json:"voiceOverlay,omitempty"`
+		}{compiled.Snapshot, compiled.ProviderModelID, in.editInstruction, newVoiceOverlay(in.voiceOverlayKey, in.voiceOverlayAt)})
 	}
 	if err != nil {
 		return nil, fmt.Errorf("marshal snapshot: %w", err)
@@ -795,6 +804,12 @@ func (f *jobFacade) PollAndUpdate(ctx context.Context, job *models.VideoGenerati
 				appStatus = models.JobStatusFailed
 				updates["failure_code"] = "INVALID_OUTPUT"
 				updates["failure_message"] = "ผู้ให้บริการส่งไฟล์วิดีโอที่ไม่สมบูรณ์ โปรดลองสร้างใหม่"
+				break
+			}
+			if errors.Is(err, errVoiceOverlayFailed) {
+				appStatus = models.JobStatusFailed
+				updates["failure_code"] = "VOICE_OVERLAY_FAILED"
+				updates["failure_message"] = "ใส่เสียงพากย์ลงคลิปไม่สำเร็จ โปรดลองสร้างใหม่"
 				break
 			}
 			if job.SubmittedAt != nil && time.Since(*job.SubmittedAt) > providerOutputLifetime {
