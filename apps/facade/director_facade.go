@@ -506,11 +506,7 @@ func (f *DirectorFacade) present(c context.Context, m *models.DirectorProject) (
 		if key == "" {
 			return nil, nil, nil
 		}
-		u, t, e := f.storage.SignedURL(c, key, time.Hour)
-		if e != nil {
-			return nil, nil, e
-		}
-		return &u, &t, nil
+		return signOptional(c, f.storage.SignedURL, key, time.Hour)
 	}
 	if p.Cover != nil {
 		p.Cover.ImageURL, p.Cover.ExpiresAt, e = sign(d.Keys[p.Cover.ID])

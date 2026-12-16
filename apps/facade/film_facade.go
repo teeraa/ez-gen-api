@@ -525,18 +525,18 @@ func (f *FilmFacade) presentElement(c context.Context, el *models.FilmElement, f
 	}
 	out.FailureCode, out.FailureMessage, out.CanRetry = el.FailureCode, el.FailureMessage, el.ImageStatus == "failed"
 	if key := filmString(el.ImageKey); key != "" && f.storage != nil {
-		u, t, e := f.storage.SignedURL(c, key, time.Hour)
+		u, t, e := signOptional(c, f.storage.SignedURL, key, time.Hour)
 		if e != nil {
 			return out, e
 		}
-		out.ImageURL, out.ImageExpiresAt = &u, &t
+		out.ImageURL, out.ImageExpiresAt = u, t
 	}
 	if key := filmString(el.SyntheticKey); key != "" && filmed && filmHumanCharacter(el) && f.storage != nil {
-		u, _, e := f.storage.SignedURL(c, key, time.Hour)
+		u, _, e := signOptional(c, f.storage.SignedURL, key, time.Hour)
 		if e != nil {
 			return out, e
 		}
-		out.SyntheticURL = &u
+		out.SyntheticURL = u
 	}
 	return out, nil
 }
@@ -850,32 +850,32 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 	if m := d.Music; m != nil {
 		out.Music = &dto.FilmMusic{Name: m.Name, Seconds: m.Seconds, Volume: m.Volume, Start: m.Start, TrimIn: m.TrimIn, Length: m.Length}
 		if f.storage != nil {
-			u, t, e := f.storage.SignedURL(c, m.Key, time.Hour)
+			u, t, e := signOptional(c, f.storage.SignedURL, m.Key, time.Hour)
 			if e != nil {
 				return out, e
 			}
-			out.Music.URL, out.Music.ExpiresAt = &u, &t
+			out.Music.URL, out.Music.ExpiresAt = u, t
 		}
 	}
 	if x := d.Export; x != nil {
 		ex := &dto.FilmExport{Status: x.Status, Progress: x.Progress, ClipCount: x.ClipCount, Skipped: x.Skipped, Subtitles: x.Subtitles, FailureMessage: x.FailureMessage, Stale: x.Status == "succeeded" && x.Source != filmExportSourceOf(&d)}
 		if x.Key != "" && f.storage != nil {
-			u, t, e := f.storage.SignedURL(c, x.Key, time.Hour)
+			u, t, e := signOptional(c, f.storage.SignedURL, x.Key, time.Hour)
 			if e != nil {
 				return out, e
 			}
-			ex.URL, ex.ExpiresAt = &u, &t
-			if x.Captions {
+			ex.URL, ex.ExpiresAt = u, t
+			if x.Captions && u != nil {
 				base := strings.TrimSuffix(x.Key, ".mp4")
-				srt, _, e := f.storage.SignedURL(c, base+".srt", time.Hour)
+				srt, _, e := signOptional(c, f.storage.SignedURL, base+".srt", time.Hour)
 				if e != nil {
 					return out, e
 				}
-				vtt, _, e := f.storage.SignedURL(c, base+".vtt", time.Hour)
+				vtt, _, e := signOptional(c, f.storage.SignedURL, base+".vtt", time.Hour)
 				if e != nil {
 					return out, e
 				}
-				ex.SrtURL, ex.VttURL = &srt, &vtt
+				ex.SrtURL, ex.VttURL = srt, vtt
 			}
 		}
 		out.Export = ex
@@ -922,25 +922,33 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 				clip = v.Prev.ClipKey
 			}
 			if clip != "" && f.storage != nil {
-				u, t, e := f.storage.SignedURL(c, clip, time.Hour)
+				u, t, e := signOptional(c, f.storage.SignedURL, clip, time.Hour)
 				if e != nil {
 					return out, e
 				}
-				video.URL, video.ExpiresAt = &u, &t
+				video.URL, video.ExpiresAt = u, t
+				if u == nil && video.Status == "succeeded" {
+					// The clip was removed from storage: show it as failed so it can be made again.
+					code, msg := "VIDEO_MISSING", "ไฟล์คลิปนี้ไม่อยู่ในที่เก็บไฟล์แล้ว กรุณาสร้างใหม่"
+					video.Status, video.FailureCode, video.FailureMessage, video.CanRetry = "failed", &code, &msg, true
+				}
 			}
 			video.Lines = []dto.FilmDubLine{}
 			if len(v.Lines) > 0 && v.RawKey != "" && f.storage != nil {
-				u, _, e := f.storage.SignedURL(c, v.RawKey, time.Hour)
+				u, _, e := signOptional(c, f.storage.SignedURL, v.RawKey, time.Hour)
 				if e != nil {
 					return out, e
 				}
-				video.RawURL = &u
+				video.RawURL = u
 				for _, l := range v.Lines {
-					lu, _, e := f.storage.SignedURL(c, l.Key, time.Hour)
+					lu, _, e := signOptional(c, f.storage.SignedURL, l.Key, time.Hour)
 					if e != nil {
 						return out, e
 					}
-					video.Lines = append(video.Lines, dto.FilmDubLine{SpeakerID: l.SpeakerID, Text: l.Text, URL: lu, Seconds: l.Seconds, At: l.At})
+					if lu == nil {
+						continue
+					}
+					video.Lines = append(video.Lines, dto.FilmDubLine{SpeakerID: l.SpeakerID, Text: l.Text, URL: *lu, Seconds: l.Seconds, At: l.At})
 				}
 			}
 			item.Video = video

@@ -100,7 +100,11 @@ func (c *SupabaseClient) SignedURL(ctx context.Context, key string, ttl time.Dur
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return "", time.Time{}, fmt.Errorf("supabase sign %s: status %d: %s", key, resp.StatusCode, readSnippet(resp.Body))
+		snippet := readSnippet(resp.Body)
+		if resp.StatusCode == http.StatusNotFound || strings.Contains(snippet, "not_found") || strings.Contains(snippet, "Object not found") {
+			return "", time.Time{}, fmt.Errorf("supabase sign %s: %w: %s", key, ErrObjectNotFound, snippet)
+		}
+		return "", time.Time{}, fmt.Errorf("supabase sign %s: status %d: %s", key, resp.StatusCode, snippet)
 	}
 	var out struct {
 		SignedURL string `json:"signedURL"`
@@ -161,6 +165,12 @@ func escapeKey(key string) string {
 	}
 	return strings.Join(parts, "/")
 }
+
+// ErrObjectNotFound: the key names no stored file (it was removed from the bucket).
+var ErrObjectNotFound = errors.New("storage object not found")
+
+// IsObjectNotFound reports whether a storage error means the file is missing.
+func IsObjectNotFound(err error) bool { return errors.Is(err, ErrObjectNotFound) }
 
 func readSnippet(r io.Reader) string {
 	b, _ := io.ReadAll(io.LimitReader(r, 256))

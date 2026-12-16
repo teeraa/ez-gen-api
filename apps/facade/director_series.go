@@ -124,11 +124,7 @@ func (f *DirectorFacade) signCover(c context.Context, key string) (*string, *tim
 	if key == "" {
 		return nil, nil, nil
 	}
-	u, t, e := f.storage.SignedURL(c, key, time.Hour)
-	if e != nil {
-		return nil, nil, e
-	}
-	return &u, &t, nil
+	return signOptional(c, f.storage.SignedURL, key, time.Hour)
 }
 
 // directorCoverKey follows present(): a succeeded cover wins, otherwise the first succeeded shot.
