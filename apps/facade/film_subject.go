@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ez-gen/ez-gen-api/apps/models"
+	"github.com/ez-gen/ez-gen-api/apps/services/characterdesign"
 )
 
 // A film character is a person, an animal or a creature. Only people get the realistic portrait
@@ -50,14 +51,14 @@ const filmThaiHumanLead = 40
 
 var (
 	filmEnHuman    = regexp.MustCompile(`\b(man|men|woman|women|boy|boys|girl|girls|person|people|child|children|kid|kids|teen|teenager|lady|ladies|gentleman|guy|human|warrior|soldier|monk|king|queen|prince|princess|grandmother|grandfather|mother|father)\b`)
-	filmEnCreature = regexp.MustCompile(`\b(dragons?|unicorns?|phoenix|griffins?|gryphons?|monsters?|robots?|aliens?|demons?|yetis?|kaiju|creatures?|naga|qilin|kirin)\b`)
+	filmEnCreature = regexp.MustCompile(`\b(dragons?|unicorns?|phoenix|griffins?|gryphons?|monsters?|robots?|aliens?|demons?|yetis?|kaiju|creatures?|naga|qilin|kirin|pegasus|pegasi|wyverns?|hydras?|basilisks?|chimeras?|krakens?|cerberus|hippogriffs?|winged horses?|flying horses?|garuda)\b`)
 	filmEnAnimal   = regexp.MustCompile(`\b(animals?|cats?|kittens?|kitty|dogs?|puppy|puppies|pups?|hounds?|retrievers?|poodles?|shiba|corgis?|huskies|husky|birds?|parrots?|owls?|eagles?|hawks?|crows?|ravens?|chickens?|hens?|roosters?|chicks?|ducks?|ducklings?|geese|goose|penguins?|horses?|ponies|pony|foals?|cows?|calf|calves|oxen|ox|bulls?|buffalo(es)?|pigs?|piglets?|sheep|lambs?|goats?|rabbits?|bunny|bunnies|hamsters?|mice|mouse|rats?|squirrels?|foxes|fox|wolves|wolf|bears?|pandas?|tigers?|lions?|lioness|leopards?|cheetahs?|elephants?|monkeys?|apes?|gorillas?|chimpanzees?|deer|giraffes?|zebras?|camels?|frogs?|toads?|turtles?|tortoises?|snakes?|lizards?|geckos?|crocodiles?|alligators?|fish|fishes|sharks?|whales?|dolphins?|octopus|crabs?|butterfl(y|ies)|bees?|otters?|raccoons?|hedgehogs?|koalas?|kangaroos?|sloths?|capybaras?|seals?|walrus)\b`)
 
 	filmThHuman = []string{"ผู้ชาย", "ผู้หญิง", "ชายหนุ่ม", "หญิงสาว", "ชาย", "หญิง", "เด็ก", "หนุ่ม", "สาว", "คน", "มนุษย์", "นักรบ", "ทหาร", "ลุง", "ป้า", "คุณยาย", "คุณตา"}
 	// filmThPersonLead are unambiguous person words for the lead rule; "เป็น" + a short person word
 	// ("นกเป็นคนขี้อาย", "นกเป็นสาวออฟฟิศ") counts as well.
 	filmThPersonLead = []string{"ผู้ชาย", "ผู้หญิง", "ชายหนุ่ม", "หญิงสาว", "มนุษย์", "นักรบ", "ทหาร", "คุณยาย", "คุณตา", "เป็นคน", "เป็นสาว", "เป็นหนุ่ม", "เป็นเด็ก", "เป็นชาย", "เป็นหญิง", "เป็นลุง", "เป็นป้า"}
-	filmThCreature   = []string{"มังกร", "ยูนิคอร์น", "หุ่นยนต์", "สัตว์ประหลาด", "ปีศาจ", "เอเลี่ยน", "พญานาค", "กิเลน", "อสุรกาย"}
+	filmThCreature   = []string{"มังกร", "ยูนิคอร์น", "หุ่นยนต์", "สัตว์ประหลาด", "ปีศาจ", "เอเลี่ยน", "พญานาค", "กิเลน", "อสุรกาย", "เพกาซัส", "เพกาซุส", "ยูนิคอน", "ม้ามีปีก", "ม้าบิน", "ไฮดรา", "ครุฑ", "คชสีห์", "ราชสีห์", "เหรา", "กริฟฟิน", "ฟีนิกซ์", "หงส์เพลิง"}
 	filmThAnimal     = []string{"สัตว์", "แมว", "สุนัข", "หมา", "นก", "ม้า", "วัว", "ควาย", "หมู", "แพะ", "กระต่าย", "แฮมสเตอร์", "กระรอก", "จิ้งจอก", "หมี", "แพนด้า", "เสือ", "สิงโต", "ช้าง", "ลิง", "กวาง", "ยีราฟ", "อูฐ", "กบ", "เต่า", "งู", "จิ้งจก", "ตุ๊กแก", "จระเข้", "ปลา", "ฉลาม", "วาฬ", "โลมา", "ผีเสื้อ", "ผึ้ง", "นาก", "เม่น", "ไก่", "เป็ด", "ห่าน", "เพนกวิน", "นกฮูก", "หนูแฮมสเตอร์"}
 	// Thai words that contain a subject word but mean something else; blanked before matching.
 	filmThFalseWords = []string{"ชายหาด", "ชายคา", "ชายฝั่ง", "ชายป่า", "ชายเสื้อ", "หมาย", "หมู่", "ปลาย", "ม้านั่ง", "ม้าหมุน", "ลิงก์", "นกหวีด", "แพะรับบาป", "งูๆปลาๆ", "หมูกระทะ", "ไก่ทอด", "สัตว์เลี้ยงของ"}
@@ -111,6 +112,18 @@ func filmFindSubject(spec string) (string, bool) {
 			consider(strings.Index(text, w), c.s)
 		}
 	}
+	// A creature is often described through its base animal ("ม้าเพกาซัส", "a horse with wings
+	// like a pegasus"), so a creature word anywhere in the opening beats an earlier animal word.
+	if subject == filmSubjectAnimal {
+		if filmEnCreature.MatchString(text) {
+			return filmSubjectCreature, true
+		}
+		for _, w := range filmThCreature {
+			if strings.Contains(text, w) {
+				return filmSubjectCreature, true
+			}
+		}
+	}
 	return subject, subject != ""
 }
 
@@ -144,6 +157,9 @@ const (
 // It says what the subject is not, because "character" plus a photoreal style otherwise yields a
 // person in a costume or mascot suit.
 func filmNonHumanCharacterPrompt(in filmElementJob, style, spec string) string {
+	if in.subject() == filmSubjectCreature {
+		return filmCreatureCharacterPrompt(in, style, spec)
+	}
 	noun := filmSubjectNoun(in.subject())
 	not := "It is a real " + noun + ", not a person: no human body, no human face or skin, not a person wearing a costume, mascot suit, onesie, mask or fur suit, no human hands or feet."
 	limbs := filmAnatomyLimbs
@@ -153,8 +169,21 @@ func filmNonHumanCharacterPrompt(in filmElementJob, style, spec string) string {
 	return fmt.Sprintf("Art style: %s.\nFull-body character reference of %s, a %s character: %s.\nOne %s only, its whole body visible, with its own %s anatomy and proportions as described; standing upright, clothing or human-like gestures only if the description says so. %s %s %s Plain light-gray studio background, soft even lighting. No text, logos or watermarks.", style, in.Name, noun, spec, noun, noun, limbs, filmUprightLimbs, not)
 }
 
+// filmCreatureCharacterPrompt is the reference image prompt of a fantasy creature: never "a real
+// living creature", which turns a dragon into a snake or a komodo dragon.
+func filmCreatureCharacterPrompt(in filmElementJob, style, spec string) string {
+	not := "It is not a person: no human body or human face, not a person in a costume, mascot suit or fur suit."
+	if in.Filmed {
+		return fmt.Sprintf("Art style: %s.\nFull-body photorealistic reference of %s, a fantasy creature rendered like a believable live-action feature-film creature: %s.\n%s %s %s Believable weight, realistic scales, feathers, fur, hide or skin texture, every part of the body visible. Plain light-gray backdrop, soft natural window light from one side, no clothing or accessories unless described. No text, logos or watermarks.", style, in.Name, spec, characterdesign.CreatureIdentity, characterdesign.CreatureAnatomy, not)
+	}
+	return fmt.Sprintf("Art style: %s.\nFull-body character reference of %s, a fantasy creature character: %s.\nOne creature only, its whole body visible, with its own anatomy and proportions as described. %s %s %s Plain light-gray studio background, soft even lighting. No text, logos or watermarks.", style, in.Name, spec, characterdesign.CreatureIdentity, characterdesign.CreatureAnatomy, not)
+}
+
 // filmNonHumanCastLine tells the video model an animal or creature performs as itself.
 func filmNonHumanCastLine(el *models.FilmElement) string {
+	if filmSubjectOf(el) == filmSubjectCreature {
+		return fmt.Sprintf("%s is a fantasy creature performing as itself with believable movement for its own anatomy, keeping every fantastical feature (wings, horns, tail) from its reference in every frame; never an ordinary real animal such as a snake, lizard or komodo dragon, never a human actor, a person in a costume or mascot suit, or a human face.", filmCharacterName(el))
+	}
 	noun := filmSubjectNoun(filmSubjectOf(el))
 	return fmt.Sprintf("%s is a real %s performing as itself with natural %s anatomy and movement and only its real number of legs (four for a cat or dog), never extra legs or a second body; never a human actor, a person in a costume or mascot suit, or a human face.", filmCharacterName(el), noun, noun)
 }

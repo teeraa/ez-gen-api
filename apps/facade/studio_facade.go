@@ -25,6 +25,7 @@ var ErrImageUnavailable = errors.New("image generation unavailable")
 var ErrIdempotencyMismatch = errors.New("idempotency key reused for different input")
 
 type StudioFacade struct {
+	subjects               *SubjectClassifier
 	repo                   repo.StudioRepository
 	jobs                   repo.JobRepository
 	uploads                repo.UploadRepository
@@ -44,6 +45,12 @@ func NewStudioFacade(r repo.StudioRepository, j repo.JobRepository, u repo.Uploa
 // WithCharacterVoices enables binding Voice-menu voices to character assets.
 func (f *StudioFacade) WithCharacterVoices(r characterVoiceResolver) *StudioFacade {
 	f.voices = r
+	return f
+}
+
+// WithSubjectClassifier lets an "auto" character subject be read by a text model (Gemini).
+func (f *StudioFacade) WithSubjectClassifier(s *SubjectClassifier) *StudioFacade {
+	f.subjects = s
 	return f
 }
 func (f *StudioFacade) WithReferenceAnalysisModel(model string) *StudioFacade {
@@ -90,6 +97,20 @@ func (f *StudioFacade) Authenticate(c context.Context, r requests.AuthRequest, r
 		return nil, e
 	}
 	return &dto.AuthDTO{AccessToken: token, ExpiresAt: exp.UTC().Format(time.RFC3339), User: UserView(u)}, nil
+}
+func (f *StudioFacade) ChangePassword(c context.Context, userID, current, next string) error {
+	u, e := f.repo.UserByID(c, userID)
+	if e != nil {
+		return mapRepoErr(e)
+	}
+	if u.PasswordHash == nil || bcrypt.CompareHashAndPassword([]byte(*u.PasswordHash), []byte(current)) != nil {
+		return ErrUnauthorized
+	}
+	hash, e := bcrypt.GenerateFromPassword([]byte(next), bcrypt.DefaultCost)
+	if e != nil {
+		return ErrValidation
+	}
+	return mapRepoErr(f.repo.UpdatePassword(c, userID, string(hash)))
 }
 func (f *StudioFacade) Me(c context.Context, user string) (*dto.UserDTO, error) {
 	u, e := f.repo.UserByID(c, user)
@@ -197,15 +218,14 @@ func (f *StudioFacade) createImage(c context.Context, user string, in requests.C
 		compilerVersion := characterdesign.CompilerVersion
 		// A pipeline call (renderingVersion set) for an animal or creature gets a non-human reference,
 		// because the human-shaped character prompts otherwise turn "แมวดำ" into a person.
-		subject := ""
-		if renderingVersion != "" {
-			subject = in.Subject
-			if !filmSubjects[subject] || subject == "" {
-				subject = filmDetectSubject(in.Prompt)
-			}
+		// The image menu sends the user's choice (คน/สัตว์/สิ่งมีชีวิตแฟนตาซี) or auto, which reads
+		// the brief, so "ม้าเพกาซัส" is drawn as a pegasus rather than a person.
+		subject := in.Subject
+		if !filmSubjects[subject] || subject == "" {
+			subject = f.subjects.resolveAutoSubject(c, in.Prompt)
 		}
 		if subject == filmSubjectAnimal || subject == filmSubjectCreature {
-			realistic := in.VisualStyle == "" || in.VisualStyle == "auto" || in.VisualStyle == "cinematic_realistic"
+			realistic := in.VisualStyle == "cinematic_realistic" || renderingVersion != "" && (in.VisualStyle == "" || in.VisualStyle == "auto")
 			compilerVersion = characterdesign.PipelineNonHumanCompilerVersion
 			prompt, e = characterdesign.CompilePipelineNonHuman(in.Prompt, subject, options, realistic, uploadID != nil)
 		} else if renderingVersion == characterdesign.PipelineStylized3DCompilerVersion || renderingVersion == promptcompiler.PipelineCinematicVideoVersion || renderingVersion == promptcompiler.PipelineFilmedHumanVideoVersion {
@@ -229,7 +249,7 @@ func (f *StudioFacade) createImage(c context.Context, user string, in requests.C
 		} else {
 			prompt, e = characterdesign.CompileSynthetic(in.Prompt, options, uploadID != nil)
 		}
-		snapshot, _ = json.Marshal(map[string]any{"provider": "byteplus", "model": f.imageModel, "size": ImageSize(in.AspectRatio), "category": category, "characterDesign": options, "compilerVersion": compilerVersion, "imageGenerationMode": mode})
+		snapshot, _ = json.Marshal(map[string]any{"provider": "byteplus", "model": f.imageModel, "size": ImageSize(in.AspectRatio), "category": category, "characterDesign": options, "compilerVersion": compilerVersion, "imageGenerationMode": mode, "subject": subject})
 	}
 	if e != nil {
 		return nil, ErrValidation

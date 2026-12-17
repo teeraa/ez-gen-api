@@ -52,6 +52,9 @@ func authEmailKey(c *fiber.Ctx) string {
 }
 func (h *StudioHandler) RegisterRoutes(r fiber.Router) {
 	r.Get("/auth/me", h.me)
+	r.Post("/auth/change-password", limiter.New(limiter.Config{Max: 10, Expiration: 15 * time.Minute, SkipSuccessfulRequests: true, KeyGenerator: func(c *fiber.Ctx) string { return "pwd:" + c.Locals("userID").(string) }, LimitReached: func(c *fiber.Ctx) error {
+		return utils.Error(c, 429, "RATE_LIMITED", "เปลี่ยนรหัสผ่านไม่สำเร็จหลายครั้ง กรุณารอ 15 นาทีแล้วลองอีกครั้ง", nil)
+	}}), h.changePassword)
 	r.Get("/image-capabilities", h.capabilities)
 	r.Post("/image-jobs", limiter.New(limiter.Config{Max: h.jobsPerMinute, Expiration: time.Minute, KeyGenerator: func(c *fiber.Ctx) string { return c.Locals("userID").(string) }, LimitReached: func(c *fiber.Ctx) error {
 		return utils.Error(c, 429, "RATE_LIMITED", "ส่งคำขอสร้างภาพบ่อยเกินไป กรุณารอหนึ่งนาทีแล้วลองอีกครั้ง", nil)
@@ -118,6 +121,24 @@ func (h *StudioHandler) auth(c *fiber.Ctx, register bool) error {
 }
 func (h *StudioHandler) register(c *fiber.Ctx) error { return h.auth(c, true) }
 func (h *StudioHandler) login(c *fiber.Ctx) error    { return h.auth(c, false) }
+func (h *StudioHandler) changePassword(c *fiber.Ctx) error {
+	var r req.ChangePasswordRequest
+	if parseStudio(c, &r) != nil || len([]byte(r.NewPassword)) > 72 || len([]byte(r.NewPassword)) < 10 || len([]byte(r.CurrentPassword)) > 72 || len([]byte(r.CurrentPassword)) < 10 {
+		return utils.Error(c, 400, "VALIDATION_ERROR", "กรุณาใช้รหัสผ่านใหม่อย่างน้อย 10 ตัวอักษร โดยมีขนาดไม่เกิน 72 ไบต์", nil)
+	}
+	if r.NewPassword == r.CurrentPassword {
+		return utils.Error(c, 400, "VALIDATION_ERROR", "รหัสผ่านใหม่ต้องไม่ซ้ำกับรหัสผ่านเดิม", nil)
+	}
+	e := h.facade.ChangePassword(c.Context(), c.Locals("userID").(string), r.CurrentPassword, r.NewPassword)
+	if e != nil {
+		if errors.Is(e, f.ErrUnauthorized) {
+			return utils.Error(c, 401, "UNAUTHORIZED", "รหัสผ่านปัจจุบันไม่ถูกต้อง", nil)
+		}
+		return studioError(c, e)
+	}
+	c.Set("Cache-Control", "no-store")
+	return utils.Success(c, 200, fiber.Map{})
+}
 func (h *StudioHandler) me(c *fiber.Ctx) error {
 	d, e := h.facade.Me(c.Context(), c.Locals("userID").(string))
 	if e != nil {

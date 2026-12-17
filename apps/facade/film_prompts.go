@@ -175,12 +175,42 @@ func filmStaticCamera(camera string) bool {
 // a trailer, fight or montage cuts every 1-3 s inside one generated clip.
 func filmSequence(b *filmBrief) string {
 	var w strings.Builder
-	w.WriteString("MULTI-SHOT SEQUENCE (follow exactly, in this order): hard cuts between the shots below inside this one clip, each shot about the same length, real speed with no slow motion; every cut lands in the middle of a movement, never after a held pose. Each shot shows only what it describes.\n")
-	for i, c := range b.Shot.Cuts {
+	cuts := b.Shot.Cuts
+	timed, hard := filmCutsTimed(cuts), filmHardCuts(cuts)
+	length := "each shot about the same length"
+	if timed {
+		length = "each shot exactly at the seconds given"
+	}
+	if hard == 1 {
+		when := "spread over the whole clip"
+		if timed {
+			when = "at the seconds given"
+		}
+		fmt.Fprintf(&w, "TIMELINE (follow exactly, in this order): one continuous shot with the same camera throughout and no cuts; the beats below happen %s, each flowing into the next at real speed with no slow motion, no pause and no held pose.\n", when)
+	} else {
+		fmt.Fprintf(&w, "MULTI-SHOT SEQUENCE (follow exactly, in this order): hard cuts between the shots below inside this one clip, %s, real speed with no slow motion; every cut lands in the middle of a movement, never after a held pose. Each shot shows only what it describes.\n", length)
+	}
+	n := 0
+	for i, c := range cuts {
 		cam := filmText(b, c.Camera)
-		label := fmt.Sprintf("Shot %d", i+1)
-		if i > 0 {
-			label += " (hard cut)"
+		if i == 0 && cam == "" {
+			cam = filmText(b, b.Shot.Camera)
+		}
+		var label string
+		switch {
+		case hard == 1:
+			label = fmt.Sprintf("Beat %d", i+1)
+		case i == 0 || !c.Same:
+			n++
+			label = fmt.Sprintf("Shot %d", n)
+			if i > 0 {
+				label += " (hard cut)"
+			}
+		default:
+			label = fmt.Sprintf("Shot %d continues (same camera, no cut)", n)
+		}
+		if timed {
+			label += fmt.Sprintf(" [%s-%s s]", filmSecs(c.From), filmSecs(c.To))
 		}
 		lock := ""
 		if filmStaticCamera(cam) {
@@ -227,7 +257,7 @@ const filmStaging = "[Staging] The characters are inside the location, not paste
 // filmSpeechStyle keeps dubbed speech looking filmed rather than generated: the video model
 // otherwise opens the mouth wide on every syllable, turns hidden speakers to the lens and stages
 // entrances or laughs while the line plays (the dub starts about half a second into the clip).
-const filmSpeechStyle = `- Speech looks like a restrained film actor talking quietly: lips part only slightly, the jaw barely moves, teeth mostly hidden, no wide-open mouth, no over-enunciation, no big smile or laugh while talking, even when the voice is loud or excited.
+const filmSpeechStyle = `- Speech looks like a restrained film actor talking quietly: lips part only slightly (a few millimetres), the jaw barely moves, teeth mostly hidden, mouth shapes small and soft like natural everyday conversation; no wide-open mouth, no exaggerated vowel shapes, no over-enunciation, no chewing or flapping motion, no big smile or laugh while talking, even when the voice is loud or excited.
 - Every speaker is already in place and in frame in the first frame and starts talking within the first second: no entrance, walk-in, turn toward the camera, eating, drinking or laughing during their line; such actions happen only after the line ends.
 - A speaker framed from behind, in profile or as the out-of-focus foreground shoulder stays exactly that way for the whole shot: never turn or move them to show their mouth to the camera.
 `
@@ -279,7 +309,11 @@ func filmPerformance(b *filmBrief, w *strings.Builder) {
 			}
 			n++
 			spoke[l.SpeakerID] = true
-			fmt.Fprintf(w, "  %d. %s says %s\n", n, names[l.SpeakerID], filmThaiLine(b, l.Line))
+			when := ""
+			if l.At > 0 {
+				when = fmt.Sprintf(" (starting at %.1f s)", l.At)
+			}
+			fmt.Fprintf(w, "  %d. %s%s says %s\n", n, names[l.SpeakerID], when, filmThaiLine(b, l.Line))
 			filmSilentDirection(b, w, "     ", l)
 		}
 		w.WriteString(filmSpokenOnly)
@@ -298,9 +332,12 @@ func filmPerformance(b *filmBrief, w *strings.Builder) {
 			if l.Delivery != "" {
 				delivery = " (" + filmText(b, l.Delivery) + ")"
 			}
-			fmt.Fprintf(w, "  %d. %s says in Thai%s: \"%s\"\n", n, names[l.SpeakerID], delivery, l.Line)
+			// The words are never written here: the model speaks any quoted line itself, at its own
+			// time, and that speech would play beside the dub.
+			fmt.Fprintf(w, "  %d. %s moves their lips to line %d of audio 1%s\n", n, names[l.SpeakerID], n, delivery)
 		}
-		w.WriteString("- Facial expression and body language match the emotion heard in audio 1. Do not add other speech.\n")
+		w.WriteString("- Facial expression and body language match the emotion heard in audio 1. Nobody in the clip says any words aloud: the voices come only from audio 1, added in editing.\n")
+		w.WriteString("- The clip's own sound is only the scene's natural ambience and sound effects (room tone, weather, footsteps, objects, movement); no speech, voices, breathing lines, singing, humming or music: audio 1 is added in editing.\n")
 	}
 	if len(b.Dubbed) > 0 {
 		w.WriteString(filmSpeechStyle)
@@ -343,8 +380,12 @@ func filmPerformance(b *filmBrief, w *strings.Builder) {
 	if len(sh.Dialogue) == 0 {
 		w.WriteString("No spoken dialogue.\n")
 	}
-	if len(b.Props) > 0 {
+	holds := filmHoldsObject(sh)
+	if len(b.Props) > 0 || holds {
 		w.WriteString(directorObjectIntegrity + "\n")
+	}
+	if holds && len(b.Cast) > 0 {
+		w.WriteString(filmHeldObjects + "\n")
 	}
 	if len(b.Cast) > 0 {
 		w.WriteString(directorFaceIntegrity + "\n")
@@ -359,16 +400,23 @@ func filmPerformance(b *filmBrief, w *strings.Builder) {
 	} else if b.Style == "anime" {
 		w.WriteString(filmAnimeAvoid + "\n")
 	}
+	if len(sh.Dialogue) > 0 {
+		w.WriteString(filmMouthEnd)
+	}
 	w.WriteString(filmClipEnd(sh))
 }
+
+// filmMouthEnd repeats the mouth rule at the end of a dialogue prompt, where the model weights
+// instructions most: generated speakers otherwise open their mouths wide on every syllable.
+const filmMouthEnd = "Talking mouths move small and natural, lips barely parting, never wide open; closed when not speaking.\n"
 
 // filmClipEnd closes a video prompt. A multi-shot clip must not end on "single continuous shot":
 // the model obeys the last instruction and renders the whole sequence as one take.
 func filmClipEnd(sh *filmShot) string {
-	if len(sh.Cuts) > 1 {
-		return fmt.Sprintf("Edited as %d separate shots with a hard cut between each, exactly as the numbered MULTI-SHOT SEQUENCE: every shot changes framing (shot size and angle); never one continuous take. No text overlays, no subtitles, no watermarks.", len(sh.Cuts))
+	if n := filmHardCuts(sh.Cuts); n > 1 {
+		return fmt.Sprintf("Edited as %d separate shots with a hard cut between each, exactly as the numbered MULTI-SHOT SEQUENCE: every shot changes framing (shot size and angle); never one continuous take. No text overlays, no subtitles, no watermarks, no readable writing anywhere in the frame.", n)
 	}
-	return "Single continuous shot, no scene cuts, no text overlays, no subtitles, no watermarks."
+	return "Single continuous shot, no scene cuts, no text overlays, no subtitles, no watermarks, no readable writing anywhere in the frame (signs, screens, paper and labels show no legible letters)."
 }
 
 // filmReferencePrompt builds a reference-to-video prompt: every reference image is labelled with
@@ -416,7 +464,7 @@ func filmReferencePrompt(b *filmBrief) string {
 // given as text only: the provider cannot mix first-frame and reference images.
 func filmContinuePrompt(b *filmBrief) string {
 	var w strings.Builder
-	if len(b.Shot.Cuts) > 1 {
+	if filmHardCuts(b.Shot.Cuts) > 1 {
 		w.WriteString("Image 1 is the exact first frame of this clip and the final frame of the previous shot: the first shot of the sequence below starts on it unchanged and continues its motion; after that, hard-cut to each next shot as written.\n")
 	} else {
 		w.WriteString("Image 1 is the exact first frame of this clip and the final frame of the previous shot: start on it unchanged and continue its motion naturally, without a jump, reset or new establishing shot. Keep the camera's existing direction and speed constant from the first frame (no ease-in, no stop, no new camera move), unless the camera line below says static.\n")

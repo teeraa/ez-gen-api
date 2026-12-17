@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -208,6 +209,9 @@ func main() {
 	facade.ConfigureJobPipeline(jobFacade, studioRepo)
 	pipelineRepo := repositories.NewPipelineRepository(database, cfg.MaxConcurrentJobsPerUser)
 	pipelineFacade := facade.NewPipelineFacade(pipelineRepo, studioFacade, jobFacade, jobRepo, studioRepo, uploadRepo, modelRegistry, storageClient, cfg.ArkAPIKey != "")
+	subjectClassifier := subjectClassifier(cfg)
+	studioFacade.WithSubjectClassifier(subjectClassifier)
+	pipelineFacade.WithSubjectClassifier(subjectClassifier)
 	handler.NewPipelineHandler(pipelineFacade, cfg.RateLimitJobsPerMinute).RegisterRoutes(apiV1)
 	productionRepo := repositories.NewProductionRepository(database)
 	productionFacade := facade.NewProductionFacade(productionRepo, sceneRepo, jobRepo, uploadRepo, dnaFacade, jobFacade, modelRegistry, cfg.ArkAPIKey != "")
@@ -220,7 +224,7 @@ func main() {
 	videoEditorFacade := facade.NewVideoEditorFacade(repositories.NewVideoEditorRepository(database), storageClient, videoProcessor).WithMaxSourceBytes(cfg.EditorMaxSourceMB << 20).WithVoice(voiceClient)
 	handler.NewVideoEditorHandler(videoEditorFacade).RegisterRoutes(apiV1)
 	// Voice menu (/api/v1/voice): text-to-speech with seed-audio-1.0 and a saved history.
-	voiceFacade := facade.NewVoiceFacade(repositories.NewVoiceRepository(database), storageClient, voiceClient)
+	voiceFacade := facade.NewVoiceFacade(repositories.NewVoiceRepository(database), storageClient, voiceClient).WithSounds(repositories.NewSoundRepository(database))
 	handler.NewVoiceHandler(voiceFacade, 10).RegisterRoutes(apiV1)
 	// Characters (library assets, film elements) can be bound to a Voice-menu voice.
 	studioFacade.WithCharacterVoices(voiceFacade)
@@ -355,6 +359,17 @@ func main() {
 	if err := app.ShutdownWithTimeout(10 * time.Second); err != nil {
 		log.Printf("shutdown error: %v", err)
 	}
+}
+
+// subjectClassifier reads "auto" character descriptions (image menu, สร้างวิดีโอ) with Gemini as
+// human, animal or creature; without a Gemini key, or SUBJECT_CLASSIFY_MODEL=off, keywords decide.
+func subjectClassifier(cfg *configs.Config) *facade.SubjectClassifier {
+	if cfg.GeminiAPIKey == "" || strings.EqualFold(cfg.SubjectClassifyModel, "off") {
+		log.Printf("subject classify: off, keywords only")
+		return nil
+	}
+	log.Printf("subject classify: provider=gemini model=%s", cfg.SubjectClassifyModel)
+	return facade.NewSubjectClassifier(gemini.NewStoryAnalyzer(cfg.GeminiAPIKey), cfg.SubjectClassifyModel)
 }
 
 // filmTranslator is the film studio's Thai/English translator: FILM_TRANSLATE_PROVIDER picks Gemini

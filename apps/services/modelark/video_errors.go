@@ -19,6 +19,21 @@ type VideoDiagnostic struct {
 	HTTPStatus   int
 	ProviderCode string
 	Param        string
+	// Detail is the provider's own message (signed URLs removed, cut to 300 characters) and
+	// RequestID its request id: a 400 often comes with no code or param, and without these the
+	// log could not say which input was refused. For server logs only, never shown to users.
+	Detail    string
+	RequestID string
+}
+
+var videoDetailURL = regexp.MustCompile(`https?://\S+`)
+
+func safeVideoDetail(msg string) string {
+	msg = strings.Join(strings.Fields(videoDetailURL.ReplaceAllString(msg, "<url>")), " ")
+	if r := []rune(msg); len(r) > 300 {
+		msg = string(r[:300])
+	}
+	return msg
 }
 
 var videoParamPath = regexp.MustCompile(`^content\[(0|[1-9][0-9]{0,2})\]\.(type|text|role|image_url(\.url)?|video_url(\.url)?|audio_url(\.url)?)$`)
@@ -102,7 +117,7 @@ func classifyVideoError(err error) *VideoError {
 		if status < 100 || status > 599 {
 			status = 0
 		}
-		e.diagnostic = VideoDiagnostic{HTTPStatus: status, ProviderCode: safeVideoCode(api.Code), Param: safeVideoParam(api.Param)}
+		e.diagnostic = VideoDiagnostic{HTTPStatus: status, ProviderCode: safeVideoCode(api.Code), Param: safeVideoParam(api.Param), Detail: safeVideoDetail(api.Message), RequestID: safeVideoDetail(api.RequestId)}
 		if e.Code == "PROVIDER_INVALID_INPUT" && e.diagnostic.Param != "" {
 			e.Message = "บริการวิดีโอไม่รับข้อมูลในช่อง " + e.diagnostic.Param + " กรุณาตรวจคำอธิบาย ภาพอ้างอิง หรือการตั้งค่าช่องนี้"
 		}

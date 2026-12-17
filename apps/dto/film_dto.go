@@ -42,10 +42,11 @@ type FilmElementList struct {
 }
 
 type FilmLine struct {
-	SpeakerID string `json:"speakerId"`
-	Line      string `json:"line"`
-	Delivery  string `json:"delivery"`
-	Emotion   string `json:"emotion"`
+	SpeakerID string  `json:"speakerId"`
+	Line      string  `json:"line"`
+	Delivery  string  `json:"delivery"`
+	Emotion   string  `json:"emotion"`
+	At        float64 `json:"at,omitempty"`
 }
 
 type FilmShotVideo struct {
@@ -76,6 +77,8 @@ type FilmShotVideo struct {
 	// where the line was placed when generated). The studio plays them together and can move lines.
 	RawURL *string       `json:"rawUrl"`
 	Lines  []FilmDubLine `json:"lines"`
+	// Ambience: the raw clip's own audio is scene sound to play under the lines (otherwise muted).
+	Ambience bool `json:"ambience,omitempty"`
 	// Edit mode: Edit is the instruction of the latest edit (mode "edit"), EditFailed why the last
 	// edit failed (the clip shown is the one it would have replaced), CanEdit whether the clip can be
 	// edited now and EditPoints what one edit costs.
@@ -99,6 +102,12 @@ type FilmDubLine struct {
 type FilmCut struct {
 	Camera string `json:"camera"`
 	Action string `json:"action"`
+	// From/To (seconds from the clip start) time the segment; both zero = untimed, equal parts.
+	From float64 `json:"from,omitempty"`
+	To   float64 `json:"to,omitempty"`
+	// Same keeps the previous segment's camera with no cut (a timed beat of one continuous
+	// shot); otherwise the segment is a hard cut to a new angle.
+	Same bool `json:"same,omitempty"`
 }
 
 type FilmShot struct {

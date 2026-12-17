@@ -44,7 +44,9 @@ type filmRedubJob struct {
 	Ratio      string          `json:"ratio"`
 	Resolution string          `json:"resolution"`
 	Draft      bool            `json:"draft,omitempty"`
-	QueuedAt   time.Time       `json:"queuedAt"`
+	// Ambience: the raw clip's audio is scene sound kept under the new lines.
+	Ambience bool      `json:"ambience,omitempty"`
+	QueuedAt time.Time `json:"queuedAt"`
 }
 
 // filmLinesHash identifies the voices dubbed into a clip.
@@ -160,13 +162,19 @@ func (f *FilmFacade) RequestRedub(c context.Context, projectID, user string, in 
 			}
 			lines := filmVoiceLines(sh, byID)
 			want := filmLinesHash(lines)
+			if v.Ambience && len(v.Lines) == len(lines) {
+				// The lines sit where the clip's lips say them (alignLines): new voices go there too.
+				for k := range lines {
+					lines[k].At = v.Lines[k].At
+				}
+			}
 			if len(lines) == 0 {
 				// Nothing to dub any more: the raw clip is the clip.
 				v.ClipKey, v.VoiceHash, v.Redub = v.RawKey, want, nil
 				changed = true
 				continue
 			}
-			raw, e := json.Marshal(filmRedubJob{ShotID: sh.ID, RawKey: v.RawKey, VoiceHash: want, Voices: lines, Seconds: sh.Seconds, Ratio: s.AspectRatio, Resolution: s.Resolution, Draft: v.Draft, QueuedAt: time.Now().UTC()})
+			raw, e := json.Marshal(filmRedubJob{ShotID: sh.ID, RawKey: v.RawKey, VoiceHash: want, Voices: lines, Seconds: sh.Seconds, Ratio: s.AspectRatio, Resolution: s.Resolution, Draft: v.Draft, Ambience: v.Ambience, QueuedAt: time.Now().UTC()})
 			if e != nil {
 				return nil, e
 			}
@@ -260,7 +268,7 @@ func (f *FilmFacade) redubJob(c context.Context, j *models.FilmJob) error {
 	if e != nil || len(clip) == 0 {
 		return f.redubRetry(c, j, &in, fmt.Errorf("raw clip: %v", e))
 	}
-	dubbed, lines, e := f.dubClip(c, j.UserID.String(), &filmVideoJob{ShotID: in.ShotID, Seconds: in.Seconds, Ratio: in.Ratio, Resolution: in.Resolution, Draft: in.Draft, Voices: in.Voices}, clip)
+	dubbed, lines, e := f.dubClip(c, j.UserID.String(), &filmVideoJob{ShotID: in.ShotID, Seconds: in.Seconds, Ratio: in.Ratio, Resolution: in.Resolution, Draft: in.Draft, Voices: in.Voices, Ambience: in.Ambience}, clip)
 	if errors.Is(e, errFilmDubRetry) {
 		return f.redubRetry(c, j, &in, e)
 	}

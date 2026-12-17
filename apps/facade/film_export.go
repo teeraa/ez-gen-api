@@ -492,7 +492,7 @@ func (f *FilmFacade) exportRedub(c context.Context, x *filmExportDub, dir string
 	if len(lines) == 0 {
 		return raw, nil
 	}
-	return f.mixLines(c, rawPath, lines, in.Resolution, in.Ratio, false)
+	return f.mixLines(c, rawPath, lines, in.Resolution, in.Ratio, false, x.Ambience)
 }
 
 // filmMusicTrack cuts the song to its trimmed span and to the film: a short fade-in when the

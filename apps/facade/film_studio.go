@@ -95,6 +95,8 @@ func filmLinePlaces(sh *filmShot) []filmDubLine {
 type filmExportDub struct {
 	RawKey string        `json:"rawKey"`
 	Lines  []filmDubLine `json:"lines"`
+	// Ambience: the raw clip's audio is scene sound kept under the lines.
+	Ambience bool `json:"ambience,omitempty"`
 }
 
 // filmExportDubs matches filmExportClips: nil for clips used as they are.
@@ -112,7 +114,7 @@ func filmExportDubs(d *filmDocument) []*filmExportDub {
 			out = append(out, nil)
 			continue
 		}
-		out = append(out, &filmExportDub{RawKey: v.RawKey, Lines: filmLinePlaces(sh)})
+		out = append(out, &filmExportDub{RawKey: v.RawKey, Lines: filmLinePlaces(sh), Ambience: v.Ambience})
 	}
 	return out
 }

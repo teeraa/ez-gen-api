@@ -40,6 +40,9 @@ func (h *VoiceHandler) RegisterRoutes(r fiber.Router) {
 	g.Get("/generations", h.list)
 	g.Post("/generations", paid, h.generate)
 	g.Delete("/generations/:id", h.remove)
+	g.Get("/sounds", h.listSounds)
+	g.Post("/sounds", paid, h.generateSound)
+	g.Delete("/sounds/:id", h.removeSound)
 	g.Get("/profiles", h.profiles)
 	g.Post("/profiles/design", h.createDesign)
 	g.Post("/profiles/reference", h.createReference)
@@ -94,21 +97,11 @@ func (h *VoiceHandler) list(c *fiber.Ctx) error {
 
 func (h *VoiceHandler) generate(c *fiber.Ctx) error {
 	user := userIDOf(c)
-	// At most two syntheses per user at once; each holds a provider call of up to two minutes.
-	h.mu.Lock()
-	if h.inFlight[user] >= 2 {
-		h.mu.Unlock()
-		return utils.Error(c, fiber.StatusTooManyRequests, "VOICE_BUSY", "กำลังสร้างเสียงอยู่ กรุณารอให้เสร็จก่อน", nil)
+	release, ok := h.acquire(user)
+	if !ok {
+		return voiceBusy(c)
 	}
-	h.inFlight[user]++
-	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		if h.inFlight[user]--; h.inFlight[user] <= 0 {
-			delete(h.inFlight, user)
-		}
-		h.mu.Unlock()
-	}()
+	defer release()
 	var in f.VoiceInput
 	if e := c.BodyParser(&in); e != nil {
 		return voiceError(c, f.ErrValidation)
@@ -122,6 +115,69 @@ func (h *VoiceHandler) generate(c *fiber.Ctx) error {
 		status = fiber.StatusCreated
 	}
 	return utils.Success(c, status, d)
+}
+
+// acquire allows at most two syntheses (speech, music or effects) per user at once; each holds a
+// provider call of up to two minutes.
+func (h *VoiceHandler) acquire(user string) (func(), bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.inFlight[user] >= 2 {
+		return nil, false
+	}
+	h.inFlight[user]++
+	return func() {
+		h.mu.Lock()
+		if h.inFlight[user]--; h.inFlight[user] <= 0 {
+			delete(h.inFlight, user)
+		}
+		h.mu.Unlock()
+	}, true
+}
+
+func voiceBusy(c *fiber.Ctx) error {
+	return utils.Error(c, fiber.StatusTooManyRequests, "VOICE_BUSY", "กำลังสร้างเสียงอยู่ กรุณารอให้เสร็จก่อน", nil)
+}
+
+func (h *VoiceHandler) listSounds(c *fiber.Ctx) error {
+	page, limit := paginationParams(c)
+	d, e := h.facade.ListSounds(c.Context(), userIDOf(c), c.Query("kind"), page, limit)
+	if e != nil {
+		return voiceError(c, e)
+	}
+	return utils.Success(c, fiber.StatusOK, d)
+}
+
+func (h *VoiceHandler) generateSound(c *fiber.Ctx) error {
+	user := userIDOf(c)
+	release, ok := h.acquire(user)
+	if !ok {
+		return voiceBusy(c)
+	}
+	defer release()
+	var in f.SoundInput
+	if e := c.BodyParser(&in); e != nil {
+		return voiceError(c, f.ErrValidation)
+	}
+	d, created, e := h.facade.GenerateSound(c.Context(), user, in)
+	if e != nil {
+		if errors.Is(e, f.ErrValidation) {
+			return utils.Error(c, fiber.StatusUnprocessableEntity, "VALIDATION_ERROR", "ข้อมูลไม่ถูกต้อง กรุณาตรวจคำอธิบาย แนวเพลง อารมณ์ และความยาว", nil)
+		}
+		return voiceError(c, e)
+	}
+	status := fiber.StatusOK
+	if created {
+		status = fiber.StatusCreated
+	}
+	return utils.Success(c, status, d)
+}
+
+func (h *VoiceHandler) removeSound(c *fiber.Ctx) error {
+	if e := h.facade.DeleteSound(c.Context(), userIDOf(c), c.Params("id")); e != nil {
+		return voiceError(c, e)
+	}
+	return utils.Success(c, fiber.StatusOK, fiber.Map{"id": c.Params("id"), "deleted": true})
 }
 
 func (h *VoiceHandler) remove(c *fiber.Ctx) error {

@@ -66,10 +66,10 @@ func TestFilmCutsChangeTheHashOnlyWhenPresent(t *testing.T) {
 func TestFilmCutsValidation(t *testing.T) {
 	t.Parallel()
 	two := []req.FilmCutRequest{{Camera: "Wide", Action: "a"}, {Action: "b"}}
-	if c, ok := filmCutsFrom(two); !ok || len(c) != 2 {
+	if c, ok := filmCutsFrom(two, 9); !ok || len(c) != 2 {
 		t.Fatalf("two cuts are a sequence: %v %v", c, ok)
 	}
-	if c, ok := filmCutsFrom(nil); !ok || c != nil {
+	if c, ok := filmCutsFrom(nil, 9); !ok || c != nil {
 		t.Fatal("no cuts is a plain shot")
 	}
 	nine := make([]req.FilmCutRequest, filmMaxCuts+1)
@@ -77,7 +77,7 @@ func TestFilmCutsValidation(t *testing.T) {
 		nine[i].Action = "x"
 	}
 	for _, bad := range [][]req.FilmCutRequest{{{Action: "one"}}, nine, {{Action: "a"}, {Action: "  "}}} {
-		if _, ok := filmCutsFrom(bad); ok {
+		if _, ok := filmCutsFrom(bad, 9); ok {
 			t.Fatalf("invalid cuts accepted: %d", len(bad))
 		}
 	}

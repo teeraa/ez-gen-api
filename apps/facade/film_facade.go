@@ -180,6 +180,8 @@ type filmLine struct {
 	Delivery  string `json:"delivery,omitempty"`
 	// Emotion is a Voice-menu emotion for this line; empty uses the speaker's voice setting.
 	Emotion string `json:"emotion,omitempty"`
+	// At is the planned start of the line, in seconds from the clip start (0 = placed automatically).
+	At float64 `json:"at,omitempty"`
 }
 
 type filmVideo struct {
@@ -216,6 +218,9 @@ type filmVideo struct {
 	Mix int `json:"mix,omitempty"`
 	// Native: the clip's dialogue was spoken by the video model itself (lips and voice from one model).
 	Native bool `json:"native,omitempty"`
+	// Ambience: RawKey's audio is the scene's own sound (ambience and effects) with the provider's
+	// speech turned down under the lines it was lip-synced to; mixes keep it at full volume.
+	Ambience bool `json:"ambience,omitempty"`
 	// Edit is the instruction of the latest edit (mode "edit"); Prev is the clip an edit in progress
 	// replaces, put back if the edit fails, with EditFailed saying why.
 	Edit       string     `json:"edit,omitempty"`
@@ -223,10 +228,17 @@ type filmVideo struct {
 	EditFailed string     `json:"editFailed,omitempty"`
 }
 
-// filmCut is one shot inside a multi-shot clip (English camera and one clear action).
+// filmCut is one segment of a shot's timeline (English camera and one clear action): a hard cut
+// to a new angle inside one generated clip, or (Same) a timed beat of the same camera.
 type filmCut struct {
 	Camera string `json:"camera"`
 	Action string `json:"action"`
+	// From/To (seconds from the clip start) time the segment; both zero = untimed, equal parts.
+	From float64 `json:"from,omitempty"`
+	To   float64 `json:"to,omitempty"`
+	// Same keeps the previous segment's camera with no cut (a timed beat of one continuous
+	// shot); otherwise the segment is a hard cut to a new angle.
+	Same bool `json:"same,omitempty"`
 }
 
 type filmShot struct {
@@ -417,8 +429,9 @@ func filmShotHash(sh *filmShot, elements map[string]*models.FilmElement, style s
 	return base
 }
 
-// filmCutsFrom validates a shot's cuts: none, or 2..filmMaxCuts with an action each.
-func filmCutsFrom(in []req.FilmCutRequest) ([]filmCut, bool) {
+// filmCutsFrom validates a shot's cuts: none, or 2..filmMaxCuts with an action each. Their times
+// are fitted to the shot's seconds (filmFitCutTimes), never rejected.
+func filmCutsFrom(in []req.FilmCutRequest, seconds int) ([]filmCut, bool) {
 	if len(in) == 0 {
 		return nil, true
 	}
@@ -427,19 +440,19 @@ func filmCutsFrom(in []req.FilmCutRequest) ([]filmCut, bool) {
 	}
 	out := make([]filmCut, 0, len(in))
 	for _, c := range in {
-		cut := filmCut{Camera: strings.TrimSpace(c.Camera), Action: strings.TrimSpace(c.Action)}
+		cut := filmCut{Camera: strings.TrimSpace(c.Camera), Action: strings.TrimSpace(c.Action), From: c.From, To: c.To, Same: c.Same && len(out) > 0}
 		if !filmBound(cut.Camera, 0, filmCutCameraMax) || !filmBound(cut.Action, 1, filmCutActionMax) {
 			return nil, false
 		}
 		out = append(out, cut)
 	}
-	return out, true
+	return filmFitCutTimes(out, seconds), true
 }
 
 func filmCutsDTO(cuts []filmCut) []dto.FilmCut {
 	out := make([]dto.FilmCut, 0, len(cuts))
 	for _, c := range cuts {
-		out = append(out, dto.FilmCut{Camera: c.Camera, Action: c.Action})
+		out = append(out, dto.FilmCut{Camera: c.Camera, Action: c.Action, From: c.From, To: c.To, Same: c.Same})
 	}
 	return out
 }
@@ -450,7 +463,7 @@ func filmCutRequests(cuts []filmCut) []req.FilmCutRequest {
 	}
 	out := make([]req.FilmCutRequest, 0, len(cuts))
 	for _, c := range cuts {
-		out = append(out, req.FilmCutRequest{Camera: c.Camera, Action: c.Action})
+		out = append(out, req.FilmCutRequest{Camera: c.Camera, Action: c.Action, From: c.From, To: c.To, Same: c.Same})
 	}
 	return out
 }
@@ -902,7 +915,7 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 		sh := &d.Shots[i]
 		lines := make([]dto.FilmLine, 0, len(sh.Dialogue))
 		for _, l := range sh.Dialogue {
-			lines = append(lines, dto.FilmLine{SpeakerID: l.SpeakerID, Line: l.Line, Delivery: l.Delivery, Emotion: l.Emotion})
+			lines = append(lines, dto.FilmLine{SpeakerID: l.SpeakerID, Line: l.Line, Delivery: l.Delivery, Emotion: l.Emotion, At: l.At})
 		}
 		item := dto.FilmShot{ID: sh.ID, Index: i, Seconds: sh.Seconds, Start: start, Transition: sh.Transition, CharacterIDs: filmNonNil(sh.CharacterIDs), LocationID: sh.LocationID, PropIDs: filmNonNil(sh.PropIDs), Action: sh.Action, Camera: sh.Camera, Dialogue: lines, Audio: sh.Audio, Blocking: sh.Blocking, Cuts: filmCutsDTO(sh.Cuts), TrimIn: sh.TrimIn, TrimOut: sh.TrimOut, LineAt: sh.LineAt}
 		start += sh.Seconds
@@ -948,7 +961,7 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 				if e != nil {
 					return out, e
 				}
-				video.RawURL = u
+				video.RawURL, video.Ambience = u, v.Ambience
 				for _, l := range v.Lines {
 					lu, _, e := signOptional(c, f.storage.SignedURL, l.Key, time.Hour)
 					if e != nil {
@@ -1102,7 +1115,7 @@ func filmValidateShots(in []req.FilmShotRequest, current []filmShot, elements ma
 		if !filmBound(sh.Blocking, 0, filmBlockingMax) {
 			return nil, bad("shots.camera", fmt.Sprintf("ตำแหน่งตัวละครยาวเกิน %d ตัวอักษร", filmBlockingMax))
 		}
-		if sh.Cuts, ok = filmCutsFrom(r.Cuts); !ok {
+		if sh.Cuts, ok = filmCutsFrom(r.Cuts, sh.Seconds); !ok {
 			return nil, bad("shots.cuts", "ช็อตย่อยในคลิปไม่ถูกต้อง (2–8 ช็อตย่อย และทุกช็อตย่อยต้องมีสิ่งที่เกิดขึ้น)")
 		}
 		if len(r.Dialogue) > filmMaxLines {
@@ -1110,7 +1123,7 @@ func filmValidateShots(in []req.FilmShotRequest, current []filmShot, elements ma
 		}
 		for k, l := range r.Dialogue {
 			lineNo := fmt.Sprintf("บทพูดบรรทัดที่ %d", k+1)
-			line := filmLine{SpeakerID: l.SpeakerID, Line: strings.TrimSpace(l.Line), Delivery: strings.TrimSpace(l.Delivery), Emotion: strings.TrimSpace(l.Emotion)}
+			line := filmLine{SpeakerID: l.SpeakerID, Line: strings.TrimSpace(l.Line), Delivery: strings.TrimSpace(l.Delivery), Emotion: strings.TrimSpace(l.Emotion), At: filmLineStart(l.At, sh.Seconds)}
 			if _, ok := voiceEmotionPrompt(line.Emotion); line.Emotion != "" && !ok {
 				return nil, bad("shots.dialogue.emotion", lineNo+": อารมณ์ที่เลือกไม่รองรับ")
 			}
@@ -1224,6 +1237,8 @@ type filmVideoJob struct {
 	VoiceFirst           bool   `json:"voiceFirst,omitempty"`
 	PlainReferencePrompt string `json:"plainReferencePrompt,omitempty"`
 	PlainContinuePrompt  string `json:"plainContinuePrompt,omitempty"`
+	// Ambience (set while a job runs, never queued): the clip's own audio is scene sound to keep.
+	Ambience bool `json:"-"`
 	// Lines are already generated lines to reuse (a finalize keeps its draft's lines and timing).
 	Lines []filmDubLine `json:"lines,omitempty"`
 	// Native (experimental): the provider speaks the lines itself, with each speaker's generated

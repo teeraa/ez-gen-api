@@ -28,12 +28,20 @@ type FilmLineRequest struct {
 	Delivery  string `json:"delivery,omitempty"`
 	// Emotion is a Voice-menu emotion for this line ("" = the speaker's voice setting).
 	Emotion string `json:"emotion,omitempty"`
+	// At is the planned start of the line, in seconds from the clip start (0 = placed automatically).
+	At float64 `json:"at,omitempty"`
 }
 
 // FilmCutRequest is one shot inside a multi-shot clip: its own camera and one clear action.
 type FilmCutRequest struct {
 	Camera string `json:"camera"`
 	Action string `json:"action"`
+	// From/To (seconds from the clip start) time the segment; both zero = untimed, equal parts.
+	From float64 `json:"from,omitempty"`
+	To   float64 `json:"to,omitempty"`
+	// Same keeps the previous segment's camera with no cut (a timed beat of one continuous
+	// shot); otherwise the segment is a hard cut to a new angle.
+	Same bool `json:"same,omitempty"`
 }
 
 type FilmShotRequest struct {

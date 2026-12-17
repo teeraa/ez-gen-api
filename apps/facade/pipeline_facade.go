@@ -56,6 +56,21 @@ func pipelineRenderingVersion(visualStyle string) string {
 // they stay the real subject instead of being cast as a person.
 func pipelineSubject(characterPrompt string) string { return filmDetectSubject(characterPrompt) }
 
+// WithSubjectClassifier lets an "auto" character subject be read by a text model (Gemini).
+func (f *PipelineFacade) WithSubjectClassifier(s *SubjectClassifier) *PipelineFacade {
+	f.subjects = s
+	return f
+}
+
+// resolveSubject is the subject frozen at creation: the user's choice, else the model's reading of
+// the character texts, else the keywords.
+func (f *PipelineFacade) resolveSubject(c context.Context, chosen string, texts ...string) string {
+	if filmSubjects[chosen] && chosen != "" {
+		return chosen
+	}
+	return f.subjects.resolveAutoSubject(c, texts...)
+}
+
 // pipelineResolveSubject is the subject frozen into a pipeline: the user's choice, else what the
 // texts describe (the character prompt, or a library character's prompt, description and name —
 // a library request has no character prompt, and treating that as "no words, so a person" turned
@@ -94,6 +109,7 @@ type pipelineSnapshot struct {
 	Subject string `json:"subject,omitempty"`
 }
 type PipelineFacade struct {
+	subjects     *SubjectClassifier
 	store        pipelineStore
 	images       pipelineImages
 	jobs         JobFacade
@@ -413,7 +429,7 @@ func (f *PipelineFacade) Create(c context.Context, user string, in req.CreatePip
 		}
 		imageModel = ""
 	}
-	snapshot, _ := json.Marshal(pipelineSnapshot{SourceMode: source, RenderingVersion: pipelineRenderingVersion(in.VisualStyle), Request: in, ImageModel: imageModel, VideoModel: m, Voice: voice, Subject: pipelineResolveSubject(in.Subject, subjectTexts...)})
+	snapshot, _ := json.Marshal(pipelineSnapshot{SourceMode: source, RenderingVersion: pipelineRenderingVersion(in.VisualStyle), Request: in, ImageModel: imageModel, VideoModel: m, Voice: voice, Subject: f.resolveSubject(c, in.Subject, subjectTexts...)})
 	p, e := f.store.Create(c, &models.StudioPipeline{UserID: uid, IdempotencyKey: in.IdempotencyKey, RequestHash: hash, Inputs: snapshot, Status: "queued", Stage: stage, CharacterAssetID: assetID})
 	if e != nil {
 		if errors.Is(e, repo.ErrConflict) {

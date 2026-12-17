@@ -119,6 +119,8 @@ type VoiceFacade struct {
 	// genders caches the gender heard in a reference profile's own clip (by profile id and clip key).
 	genderMu sync.Mutex
 	genders  map[string]string
+	// sounds stores music and sound effects (sound_facade.go); nil turns them off.
+	sounds soundRepository
 }
 
 // NewVoiceFacade treats a nil client (no API key) as "voice off".
@@ -234,6 +236,7 @@ func (f *VoiceFacade) Capabilities() dto.VoiceCapabilitiesDTO {
 	for _, e := range voiceEmotions {
 		out.Emotions = append(out.Emotions, e.Label)
 	}
+	f.soundCapabilities(&out)
 	return out
 }
 

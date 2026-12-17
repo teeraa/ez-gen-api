@@ -22,6 +22,12 @@ type VoiceCapabilitiesDTO struct {
 	ReferenceMinSeconds float64 `json:"referenceMinSeconds"`
 	ReferenceMaxSeconds float64 `json:"referenceMaxSeconds"`
 	ReferenceMaxBytes   int     `json:"referenceMaxBytes"`
+	// Music (เพลงประกอบ) and sound effects (เอฟเฟกต์เสียง).
+	SoundAvailable  bool     `json:"soundAvailable"`
+	SoundMaxChars   int      `json:"soundMaxChars"`
+	SoundMaxSeconds int      `json:"soundMaxSeconds"`
+	MusicGenres     []string `json:"musicGenres"`
+	MusicMoods      []string `json:"musicMoods"`
 }
 
 // VoiceProfileDTO is one of the user's own voices. SampleURL (reference kind only) plays the stored clip.
@@ -64,6 +70,29 @@ type VoiceGenerationDTO struct {
 
 type VoiceGenerationListDTO struct {
 	Items []VoiceGenerationDTO `json:"items"`
+	Total int64                `json:"total"`
+	Page  int                  `json:"page"`
+	Limit int                  `json:"limit"`
+}
+
+// SoundGenerationDTO is one saved music track or sound effect; the URLs are signed and expire at ExpiresAt.
+type SoundGenerationDTO struct {
+	ID            string     `json:"id"`
+	Kind          string     `json:"kind"`
+	Prompt        string     `json:"prompt"`
+	Genre         string     `json:"genre"`
+	Mood          string     `json:"mood"`
+	TargetSeconds int        `json:"targetSeconds"`
+	Duration      float64    `json:"duration"`
+	SizeBytes     int64      `json:"sizeBytes"`
+	AudioURL      string     `json:"audioUrl"`
+	DownloadURL   string     `json:"downloadUrl"`
+	ExpiresAt     *time.Time `json:"expiresAt"`
+	CreatedAt     time.Time  `json:"createdAt"`
+}
+
+type SoundGenerationListDTO struct {
+	Items []SoundGenerationDTO `json:"items"`
 	Total int64                `json:"total"`
 	Page  int                  `json:"page"`
 	Limit int                  `json:"limit"`

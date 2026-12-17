@@ -51,7 +51,7 @@ const filmStoryCraft = `Story craft:
 - The protagonist acts and chooses; never only watches. Every beautiful image serves the story.`
 
 // filmShotJSON is one planned shot as every plan prompt asks for it.
-const filmShotJSON = `{"scene":1,"transition":"angle","seconds":5,"characters":["names"],"location":"name","props":["names"],"action":"English","blocking":"English","camera":"English","cuts":[{"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
+const filmShotJSON = `{"scene":1,"transition":"angle","seconds":5,"characters":["names"],"location":"name","props":["names"],"action":"English","blocking":"English","camera":"English","cuts":[{"from":0,"to":4,"same":false,"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","at":1.0,"line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
 
 // filmDirectorScene is a scene bible entry with the seconds and beat the story stage gives it.
 type filmDirectorScene struct {
@@ -292,7 +292,7 @@ func filmApplyAudit(plan *filmPlanOutput, a *filmDirectorAudit, limit int) int {
 			continue
 		}
 		cur := &plan.Scenes[sc.No-1]
-		for _, p := range [][2]*string{{&cur.Goal, &sc.Goal}, {&cur.Time, &sc.Time}, {&cur.State, &sc.State}, {&cur.Ends, &sc.Ends}, {&cur.Want, &sc.Want}, {&cur.Obstacle, &sc.Obstacle}, {&cur.Turn, &sc.Turn}} {
+		for _, p := range [][2]*string{{&cur.Goal, &sc.Goal}, {&cur.Time, &sc.Time}, {&cur.State, &sc.State}, {&cur.Ends, &sc.Ends}, {&cur.Want, &sc.Want}, {&cur.Obstacle, &sc.Obstacle}, {&cur.Turn, &sc.Turn}, {&cur.Knows, &sc.Knows}, {&cur.Identity, &sc.Identity}} {
 			if v := strings.TrimSpace(*p[1]); v != "" {
 				*p[0] = v
 			}
@@ -389,7 +389,7 @@ func filmDirectorStoryPrompt(in *filmPlanJob) string {
 	b.WriteString(filmStoryCraft + "\n" + filmStoryScale(in.TargetSeconds) + filmSeriesText(in))
 	b.WriteString("The shot rules below are what the shots will follow later: give every element the spec those shots need, and plan scenes that can be filmed under them.\n")
 	b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
-	b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-2 sentences telling the user what the finished film tells; the shots are written right after this stage, so never say they are missing, pending or a next step","title":"Thai","logline":"Thai: protagonist, want, obstacle, stakes","synopsis":"Thai, <=800 chars","theme":"Thai","want":"Thai","obstacle":"Thai","stakes":"Thai","turn":"Thai","ending":"Thai: how the ending answers the opening pressure and which plant it pays off (in a series episode also the hook into the next episode)","finale":false,"elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","seconds":10,"beat":"English: what happens, beat by beat","goal":"Thai","want":"Thai","obstacle":"Thai","turn":"Thai","time":"English","state":"English","ends":"English"}]}` + "\n")
+	b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-2 sentences telling the user what the finished film tells; the shots are written right after this stage, so never say they are missing, pending or a next step","title":"Thai","logline":"Thai: protagonist, want, obstacle, stakes","synopsis":"Thai, <=800 chars","theme":"Thai","want":"Thai","obstacle":"Thai","stakes":"Thai","turn":"Thai","ending":"Thai: how the ending answers the opening pressure and which plant it pays off (in a series episode also the hook into the next episode)","finale":false,"elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","seconds":10,"beat":"English: what happens, beat by beat","goal":"Thai","want":"Thai","obstacle":"Thai","turn":"Thai","knows":"Thai","identity":"English or empty","time":"English","state":"English","ends":"English"}]}` + "\n")
 	fmt.Fprintf(&b, "Context: %s\n", ctx)
 	fmt.Fprintf(&b, "User request: %s\n", in.Prompt)
 	return b.String()
@@ -455,13 +455,14 @@ func filmDirectorAuditPrompt(in *filmPlanJob, story *filmDirectorStory, scenes [
 5. Dialogue: every line has a tactic; no line states the theme or names a feeling outright; no two lines do the same job; lines fit their shot's seconds.
 6. Clarity: a viewer who sees only these clips understands who wants what and what happened.
 7. Series: the episode follows from earlier episodes without contradicting them, and (unless it is the series' last episode) ends on a hook instead of closing the series.
+8. Knowledge and identity: nobody acts on what they cannot know yet; nothing a scene holds back is revealed early; a disguised or stand-in character is always the same actual-identity element in every shot.
 `)
 	b.WriteString(filmSeriesText(in))
 	fmt.Fprintf(&b, "Fix only problems of severity high or medium, by rewriting whole shots: return each rewritten shot complete with its \"no\", keeping its scene, seconds and location, using only the listed elements by their exact names and following every rule below. Rewrite at most %d shots, the ones that matter most, and list at most 8 issues; if a scene bible entry is wrong, return the corrected fields with its \"no\". Return empty lists when the plan already works.\n", limit)
 	b.WriteString(filmStoryCraft + "\n")
 	b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
 	shot := strings.Replace(filmShotJSON, `{"scene":1,`, `{"no":3,"scene":1,`, 1)
-	b.WriteString(`Return exactly JSON: {"issues":[{"severity":"high|medium|low","shot":3,"problem":"English, one sentence"}],"shots":[` + shot + `],"scenes":[{"no":2,"goal":"Thai","want":"Thai","obstacle":"Thai","turn":"Thai","state":"English","ends":"English"}]}` + "\n")
+	b.WriteString(`Return exactly JSON: {"issues":[{"severity":"high|medium|low","shot":3,"problem":"English, one sentence"}],"shots":[` + shot + `],"scenes":[{"no":2,"goal":"Thai","want":"Thai","obstacle":"Thai","turn":"Thai","knows":"Thai","identity":"English or empty","state":"English","ends":"English"}]}` + "\n")
 	fmt.Fprintf(&b, "Film plan: %s\n", ctx)
 	fmt.Fprintf(&b, "User request for the whole film: %s\n", in.Prompt)
 	return b.String()

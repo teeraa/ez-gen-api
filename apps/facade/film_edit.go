@@ -116,8 +116,8 @@ func filmThaiDigits(s string) string {
 
 // filmWholePattern finds a message that targets the whole episode instead of positions: "ทุกฉาก",
 // "ทุกช็อต", "ทั้งเรื่อง", "every shot", "the whole film", or a new total length ("เพิ่มความยาวเป็น
-// 1 นาที"). Paid clips stay safe: an edit that outdates them still waits for a confirmation card.
-var filmWholePattern = regexp.MustCompile(`(?i)ทุก\s*(?:ฉาก|ซีน|ช็อต|ช็อท|ชอต|ชอท)|ทั้ง\s*(?:เรื่อง|ตอน|หมด|คลิป|วิดีโอ|หนัง)|\b(?:all|every|each)\s+(?:the\s+)?(?:scenes?|shots?)\b|\b(?:whole|entire)\s+(?:film|episode|video|movie|story|trailer)\b|(?:ความยาว|ยาว|length|long).{0,30}?[0-9๐-๙]+\s*(?:นาที|วินาที|minutes?|mins?|seconds?|secs?)`)
+// 1 นาที"), or a new number of scenes or shots ("เหลือ 2 ช็อต", "ช็อตละ 10 วินาที"). Paid clips stay safe: an edit that outdates them still waits for a confirmation card.
+var filmWholePattern = regexp.MustCompile(`(?i)ทุก\s*(?:ฉาก|ซีน|ช็อต|ช็อท|ชอต|ชอท)|ทั้ง\s*(?:เรื่อง|ตอน|หมด|คลิป|วิดีโอ|หนัง)|\b(?:all|every|each)\s+(?:the\s+)?(?:scenes?|shots?)\b|\b(?:whole|entire)\s+(?:film|episode|video|movie|story|trailer)\b|(?:ความยาว|ยาว|length|long).{0,30}?[0-9๐-๙]+\s*(?:นาที|วินาที|minutes?|mins?|seconds?|secs?)|(?:เหลือ|รวม|เป็น|ลด|เพิ่ม|แบ่ง|แตก|ตัด|จำนวน)\S{0,6}\s*(?:[0-9๐-๙]+|หนึ่ง|สอง|สาม|สี่|ห้า)\s*(?:ฉาก|ซีน|ช็อต|ช็อท|ชอต|ชอท)|(?:ฉาก|ซีน|ช็อต|ช็อท|ชอต|ชอท)ละ\s*(?:[0-9๐-๙]+|หนึ่ง|สอง|สาม|ฉาก|ซีน|ช็อต|ช็อท|ชอต|ชอท)|\b(?:into|to|only|just)\s+[0-9]+\s+(?:scenes?|shots?)\b|\b(?:per|each)\s+(?:scene|shot)\b`)
 
 // filmWholeEpisode tells whether a message edits the whole episode.
 func filmWholeEpisode(prompt string) bool { return filmWholePattern.MatchString(prompt) }
@@ -828,7 +828,7 @@ func filmOpsPrompt(in *filmPlanJob) string {
 		total += sh.Seconds
 	}
 	fmt.Fprintf(&b, "The episode is now %d seconds long in %d shots.\n", total, len(in.Shots))
-	b.WriteString("Whole-episode requests are allowed: when the user says every scene or shot (ทุกฉาก, ทุกช็อต), the whole film (ทั้งเรื่อง, ทั้งตอน), or a new total length, edit every shot the request needs and name each one in the reply. For a new total length, lengthen shots (within the allowed seconds) and add shots or scenes that continue the story until the total matches; never pad with repeated shots. If the latest message only answers your earlier question (for example \"ทุกฉากและทุกช็อต\"), apply it to the user's previous request in the conversation.\n")
+	b.WriteString("Whole-episode requests are allowed: when the user says every scene or shot (ทุกฉาก, ทุกช็อต), the whole film (ทั้งเรื่อง, ทั้งตอน), a new total length, or a new number of scenes or shots or seconds per shot (เหลือ 2 ช็อต, ช็อตละ 10 วินาที), edit every shot the request needs and name each one in the reply. For a new number of shots, merge the story beats into that many shots (remove the rest; never drop a beat the story needs) and give each shot the seconds asked. For a new total length, lengthen shots (within the allowed seconds) and add shots or scenes that continue the story until the total matches; never pad with repeated shots. If the latest message only answers your earlier question (for example \"ทุกฉากและทุกช็อต\"), apply it to the user's previous request in the conversation.\n")
 	b.WriteString(`Task: answer with the smallest list of operations that does what the user asks. Never return the whole shot list. Operations:
 - {"op":"edit","scene":N,"shot":M,"data":{...}} changes that shot. data holds ONLY the fields you change (for example just "camera" and "action", or just "dialogue"); fields you leave out stay as they are. Keep its seconds unless asked.
 - {"op":"delete","scene":N,"shot":M} removes a shot; {"op":"delete","scene":N} removes the whole scene.
@@ -841,15 +841,31 @@ Scenes: "scenes" in the context is the scene bible, one entry per current scene.
 If the request is ambiguous (you cannot tell which position, which element or what to change), do not guess: return "question" (Thai, one short question) and an empty "ops".
 ` + filmChatRule)
 	b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
-	shotJSON := `{"transition":"angle","seconds":5,"characters":["names"],"location":"name","props":["names"],"blocking":"English","action":"English","camera":"English","cuts":[{"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
-	b.WriteString(`Return exactly JSON: {"intent":"edit or answer","reply":"Thai, 1-3 sentences naming every position you changed as ฉาก N · ช็อต M","question":"","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","finale":false,"elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","goal":"Thai","time":"English","state":"English","ends":"English","want":"Thai","obstacle":"Thai","turn":"Thai"}],"ops":[{"op":"edit","scene":1,"shot":1,"data":{"camera":"English"}},{"op":"add","scene":1,"shot":2,"data":` + shotJSON + `}]}` + "\n")
+	shotJSON := `{"transition":"angle","seconds":5,"characters":["names"],"location":"name","props":["names"],"blocking":"English","action":"English","camera":"English","cuts":[{"from":0,"to":4,"same":false,"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","at":1.0,"line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
+	b.WriteString(`Return exactly JSON: {"intent":"edit or answer","reply":"Thai, 1-3 sentences naming every position you changed as ฉาก N · ช็อต M","question":"","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","finale":false,"elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","goal":"Thai","time":"English","state":"English","ends":"English","want":"Thai","obstacle":"Thai","turn":"Thai","knows":"Thai","identity":"English or empty"}],"ops":[{"op":"edit","scene":1,"shot":1,"data":{"camera":"English"}},{"op":"add","scene":1,"shot":2,"data":` + shotJSON + `}]}` + "\n")
 	fmt.Fprintf(&b, "Current episode data: %s\n", ctx)
 	fmt.Fprintf(&b, "User request: %s\n", in.Prompt)
 	return b.String()
 }
 
-// planAsk ends a plan job with a question instead of an edit; the plan's points are refunded.
+// planAsk ends a plan job with a message instead of an edit; the plan's points are refunded.
 func (f *FilmFacade) planAsk(c context.Context, j *models.FilmJob, question, target string) error {
+	return f.planEnd(c, j, question, target, false)
+}
+
+// planQuestion ends a plan job with the assistant's own question back: the user's answer skips
+// the position check and goes to the assistant with the earlier request (filmLastAsked).
+func (f *FilmFacade) planQuestion(c context.Context, j *models.FilmJob, question, target string) error {
+	return f.planEnd(c, j, question, target, true)
+}
+
+// filmLastAsked reports whether the conversation ends on the assistant's own question.
+func filmLastAsked(d *filmDocument) bool {
+	n := len(d.Messages)
+	return n > 0 && d.Messages[n-1].Role == "assistant" && d.Messages[n-1].Asked
+}
+
+func (f *FilmFacade) planEnd(c context.Context, j *models.FilmJob, question, target string, asked bool) error {
 	return f.store.CompleteEpisode(c, j, "failed", true, func(ep *models.FilmEpisode) error {
 		d, e := filmDecode(ep)
 		if e != nil {
@@ -859,7 +875,7 @@ func (f *FilmFacade) planAsk(c context.Context, j *models.FilmJob, question, tar
 			return nil
 		}
 		d.Plan = nil
-		filmAddMessage(&d, filmMessage{Role: "assistant", Text: question + " (ไม่คิดแต้ม)", Target: target, At: time.Now().UTC()})
+		filmAddMessage(&d, filmMessage{Role: "assistant", Text: question + " (ไม่คิดแต้ม)", Target: target, At: time.Now().UTC(), Asked: asked})
 		return filmEncode(ep, &d)
 	})
 }
@@ -870,7 +886,7 @@ func (f *FilmFacade) planOpsJob(c context.Context, j *models.FilmJob, in *filmPl
 		return f.planAsk(c, j, a, in.Target)
 	}
 	if q := strings.TrimSpace(out.Question); q != "" && len(out.Ops) == 0 {
-		return f.planAsk(c, j, q, in.Target)
+		return f.planQuestion(c, j, q, in.Target)
 	}
 	unclear := "ผู้ช่วยยังไม่เข้าใจว่าต้องแก้อะไร ช่วยบอกตำแหน่ง (ฉาก N · ช็อต M) และสิ่งที่ต้องการเปลี่ยนอีกครั้ง"
 	if len(out.Ops) == 0 {
@@ -981,7 +997,7 @@ func (f *FilmFacade) planOpsJob(c context.Context, j *models.FilmJob, in *filmPl
 		return created, filmEncode(ep, &d)
 	})
 	if ask != nil {
-		return f.planAsk(c, j, ask.Message, in.Target)
+		return f.planQuestion(c, j, ask.Message, in.Target)
 	}
 	if e != nil {
 		return f.planFail(c, j, "จัดช็อตจากคำตอบของผู้ช่วยไม่สำเร็จ กรุณาลองใหม่", e)

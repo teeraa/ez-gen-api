@@ -78,7 +78,7 @@ func TestFilmLineEmotionAndSceneReachTheVoice(t *testing.T) {
 	if lines[0].Voice.Emotion != "ตะโกน" || lines[0].Voice.TemplateID != "" || lines[1].Voice.Emotion != "ปกติ" {
 		t.Fatalf("a line's emotion overrides the character's: %+v", lines)
 	}
-	if p := lines[0].performance(); !strings.Contains(p, "battle cry") || !strings.Contains(p, "Scene: Marcus raises") {
+	if p := lines[0].performance(); !strings.Contains(p, "battle cry") || !strings.Contains(p, "Scene (for the acting only): Marcus raises") {
 		t.Fatalf("the voice hears the delivery and the shot's moment: %q", p)
 	}
 	if !strings.Contains(filmPlanRulesText(), "ตะโกน") || strings.Contains(filmPlanRulesText(), "%EMOTIONS%") {

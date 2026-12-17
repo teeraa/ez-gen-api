@@ -99,6 +99,8 @@ type filmVoiceLine struct {
 	Voice     models.CharacterVoice `json:"voice"`
 	// Scene is what happens in the shot, so the line is performed for its moment.
 	Scene string `json:"scene,omitempty"`
+	// At is the planned start in the clip (seconds; 0 = right after the previous line).
+	At float64 `json:"at,omitempty"`
 }
 
 // performance is the note the voice model gets (never read aloud): delivery and the shot's moment.
@@ -108,8 +110,11 @@ func (l filmVoiceLine) performance() string {
 		parts = append(parts, d)
 	}
 	if s := strings.TrimSpace(l.Scene); s != "" {
-		parts = append(parts, "Scene: "+s)
+		parts = append(parts, "Scene (for the acting only): "+s)
 	}
+	// The scene must not become sound: the line is laid over the clip's own ambience, and rain or
+	// wind rendered into it ran seconds past the last word and hid where the speech ends.
+	parts = append(parts, "Record only the voice: a clean, close, dry recording of the spoken words with no background sound, rain, wind, music or effects, and no silence after the last word")
 	return strings.Join(parts, ". ")
 }
 
@@ -208,14 +213,24 @@ func filmPlanVoice(id string) []byte {
 // filmVoiceLines lists the shot's dialogue spoken by characters that have a bound voice.
 func filmVoiceLines(sh *filmShot, byID map[string]*models.FilmElement) []filmVoiceLine {
 	out := []filmVoiceLine{}
+	seg := 0
 	for _, l := range sh.Dialogue {
+		if l.At <= 0 {
+			// No planned start: the line starts in the first timeline segment (from the previous
+			// line's) whose action names its speaker, so the voice plays when they are on screen.
+			if el := byID[l.SpeakerID]; el != nil {
+				if at, k := filmSegmentStart(sh, el.Name, seg); k >= 0 {
+					l.At, seg = at, k+1
+				}
+			}
+		}
 		if v := filmBoundVoice(byID[l.SpeakerID]); v != nil && l.Line != "" {
 			voice := *v
 			if l.Emotion != "" {
 				// The line's emotion (chosen for this shot) wins over the character's default.
 				voice.Emotion, voice.TemplateID = l.Emotion, ""
 			}
-			out = append(out, filmVoiceLine{SpeakerID: l.SpeakerID, Text: l.Line, Delivery: l.Delivery, Voice: voice, Scene: directorTruncate(sh.Action, 220)})
+			out = append(out, filmVoiceLine{SpeakerID: l.SpeakerID, Text: l.Line, Delivery: l.Delivery, Voice: voice, Scene: directorTruncate(sh.Action, 220), At: l.At})
 		}
 	}
 	return out
@@ -350,7 +365,7 @@ const filmDubPace = "Pace: brisk, normal conversational speed with no long pause
 // lines are spoken once more at a brisk pace and the shorter result is kept.
 func (f *FilmFacade) fitLines(c context.Context, user, shotID string, voices []filmVoiceLine, dir string, seconds int, out []filmDubbed, raws []string) ([]filmDubbed, error) {
 	place := func(out []filmDubbed, raws []string, tempo, lead, gap float64) (float64, error) {
-		at := lead
+		at, end := lead, 0.0
 		for k := range out {
 			if e := videoprocessing.TreatDialogueFile(c, raws[k], out[k].Path, tempo); e != nil {
 				// Without ffmpeg filters the raw line is used as it is.
@@ -358,6 +373,11 @@ func (f *FilmFacade) fitLines(c context.Context, user, shotID string, voices []f
 				if data, e := os.ReadFile(raws[k]); e == nil {
 					_ = os.WriteFile(out[k].Path, data, 0o600)
 				}
+			}
+			// Only the words count: noise the voice model added around them would shift the voice
+			// against the lips and stretch the line over the next one.
+			if e := videoprocessing.TrimToSpeech(c, out[k].Path); e != nil {
+				log.Printf("film: shot=%s line %d trim to speech skipped: %v", shotID, out[k].Voice, e)
 			}
 			data, e := os.ReadFile(out[k].Path)
 			if e != nil {
@@ -367,10 +387,15 @@ func (f *FilmFacade) fitLines(c context.Context, user, shotID string, voices []f
 			if e != nil {
 				return 0, fmt.Errorf("%w: line %d: %v", errFilmDubRetry, k, e)
 			}
+			// A planned start wins (never before the previous line has ended), kept inside the shot.
+			if i := out[k].Voice; i >= 0 && i < len(voices) && voices[i].At > 0 {
+				at = filmPlacePlanned(voices[i].At, end, d, float64(seconds))
+			}
 			out[k].Data, out[k].Seconds, out[k].At = data, math.Round(d*1000)/1000, at
+			end = at + d
 			at += d + gap
 		}
-		return at - gap, nil
+		return end, nil
 	}
 	end, e := place(out, raws, 1, filmDubLead, filmDubGap)
 	if e != nil {
@@ -415,14 +440,14 @@ func (f *FilmFacade) fitLines(c context.Context, user, shotID string, voices []f
 }
 
 // mixLines mixes placed lines over a clip file. At is seconds from the clip start.
-func (f *FilmFacade) mixLines(c context.Context, clipPath string, lines []filmDubbed, resolution, ratio string, draft bool) ([]byte, error) {
+func (f *FilmFacade) mixLines(c context.Context, clipPath string, lines []filmDubbed, resolution, ratio string, draft, ambience bool) ([]byte, error) {
 	tracks := make([]videoprocessing.AudioTrack, 0, len(lines))
 	for _, l := range lines {
 		tracks = append(tracks, videoprocessing.AudioTrack{Path: l.Path, TrimEnd: l.Seconds, At: l.At, Volume: 1, FadeOut: math.Min(0.08, l.Seconds/4)})
 	}
 	if dir := filepath.Dir(clipPath); len(lines) > 0 {
-		// The clip's own sound is muted (the provider may speak the lines), so a quiet room tone
-		// keeps the shot from falling into dead silence between and around the lines.
+		// A quiet room tone keeps the shot from dead silence: everywhere when the clip's own sound
+		// is muted, and under the lines of an ambience clip, whose sound is turned right down there.
 		if length, e := videoprocessing.MediaDuration(c, clipPath); e == nil && length > 0 {
 			tone := filepath.Join(dir, "room-tone.wav")
 			if e = os.WriteFile(tone, filmRoomTone(length, filmRoomToneDb), 0o600); e == nil {
@@ -435,6 +460,10 @@ func (f *FilmFacade) mixLines(c context.Context, clipPath string, lines []filmDu
 		out = "1080p"
 	}
 	volume := filmDubClipVolume
+	if ambience {
+		// The clip's own sound is the scene's ambience and effects (its speech already turned down).
+		volume = 1
+	}
 	data, e := f.options.Processor.Merge(c, videoprocessing.MergeRequest{
 		Clips: []videoprocessing.Clip{{Path: clipPath, Volume: &volume}}, OutputResolution: out, OutputAspectRatio: ratio,
 		AudioVolume: 1, AudioTracks: tracks,
@@ -471,7 +500,7 @@ func (f *FilmFacade) dubClip(c context.Context, user string, in *filmVideoJob, c
 	if end := lines[len(lines)-1].At + lines[len(lines)-1].Seconds; end > float64(in.Seconds)+0.05 {
 		log.Printf("film: shot=%s dubbed lines run %.1fs, longer than the %ds clip; the tail is cut", in.ShotID, end, in.Seconds)
 	}
-	out, e := f.mixLines(c, clipPath, lines, in.Resolution, in.Ratio, in.Draft)
+	out, e := f.mixLines(c, clipPath, lines, in.Resolution, in.Ratio, in.Draft, in.Ambience)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -646,7 +675,7 @@ func (f *FilmFacade) mixStoredLines(c context.Context, in *filmVideoJob, lines [
 	if len(kept) == 0 {
 		return clip, nil
 	}
-	return f.mixLines(c, clipPath, kept, in.Resolution, in.Ratio, in.Draft)
+	return f.mixLines(c, clipPath, kept, in.Resolution, in.Ratio, in.Draft, in.Ambience)
 }
 
 // recordTask stores the task state before the next paid or slow step.
@@ -703,4 +732,38 @@ func filmRoomTone(seconds, rmsDb float64) []byte {
 		put16(44+2*i, uint16(int16(v*32767)))
 	}
 	return data
+}
+
+// filmDuckLevel is the provider audio's level under the lines it was lip-synced to (about -40 dB):
+// -22 dB still let its own copy of the speech be heard softly under and around the dub; the room
+// tone mixed under ambience clips (mixLines) keeps those stretches from dropping into silence.
+const filmDuckLevel = 0.01
+
+// duckSpeech turns the provider clip's audio down under the lines it heard as audio 1 (their
+// original places, where its lips and any copy of the speech are), keeping the rest of the scene
+// sound. A clip without audio, or any failure, returns ok=false and the clip is muted as before.
+func (f *FilmFacade) duckSpeech(c context.Context, clip []byte, lines []filmDubLine, extra ...videoprocessing.DuckSpan) ([]byte, bool) {
+	dir, e := os.MkdirTemp("", "film-duck-*")
+	if e != nil {
+		return clip, false
+	}
+	defer os.RemoveAll(dir)
+	src, dst := filepath.Join(dir, "clip.mp4"), filepath.Join(dir, "ducked.mp4")
+	if e = os.WriteFile(src, clip, 0o600); e != nil {
+		return clip, false
+	}
+	spans := make([]videoprocessing.DuckSpan, 0, len(lines))
+	for _, l := range lines {
+		spans = append(spans, videoprocessing.DuckSpan{From: math.Max(0, l.At-0.1), To: l.At + l.Seconds + 0.2})
+	}
+	spans = append(spans, extra...)
+	if e = videoprocessing.DuckClipAudio(c, src, dst, spans, filmDuckLevel); e != nil {
+		log.Printf("film: duck provider speech: %v", e)
+		return clip, false
+	}
+	data, e := os.ReadFile(dst)
+	if e != nil || len(data) == 0 {
+		return clip, false
+	}
+	return data, true
 }

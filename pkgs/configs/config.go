@@ -47,6 +47,9 @@ type Config struct {
 	// FilmTranslateProvider (FILM_TRANSLATE_PROVIDER): "gemini" or "claude" translates with that
 	// provider; empty uses the story planner.
 	FilmTranslateProvider string
+	// SubjectClassifyModel (SUBJECT_CLASSIFY_MODEL, default GEMINI_MODEL): Gemini model that reads an
+	// "auto" character description as human, animal or creature; "off" uses the keywords only.
+	SubjectClassifyModel string
 	// DirectorStoryModel (DIRECTOR_STORY_MODEL) overrides the planner's model only, so the editor AI
 	// can keep CLAUDE_MODEL / GEMINI_MODEL.
 	DirectorStoryModel string
@@ -231,6 +234,7 @@ func Load() *Config {
 		FilmDirectorAudit:           !strings.EqualFold(strings.TrimSpace(os.Getenv("FILM_DIRECTOR_AUDIT")), "off"),
 		FilmTranslateModel:          strings.TrimSpace(os.Getenv("FILM_TRANSLATE_MODEL")),
 		FilmTranslateProvider:       strings.ToLower(strings.TrimSpace(os.Getenv("FILM_TRANSLATE_PROVIDER"))),
+		SubjectClassifyModel:        strings.TrimSpace(getEnv("SUBJECT_CLASSIFY_MODEL", getEnv("GEMINI_MODEL", "gemini-3.5-flash-lite"))),
 		DirectorStoryModel:          strings.TrimSpace(os.Getenv("DIRECTOR_STORY_MODEL")),
 		DirectorWorkers:             getEnvInt("DIRECTOR_WORKERS", 10),
 		FilmWorkers:                 getEnvInt("FILM_WORKERS", 2),

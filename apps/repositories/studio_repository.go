@@ -16,6 +16,7 @@ type StudioRepository interface {
 	CreateUser(context.Context, *models.User) error
 	UserByEmail(context.Context, string) (*models.User, error)
 	UserByID(context.Context, string) (*models.User, error)
+	UpdatePassword(context.Context, string, string) error
 	SaveAsset(context.Context, *models.LibraryAsset) error
 	Asset(context.Context, string, string) (*models.LibraryAsset, error)
 	Assets(context.Context, string, string, string, int, int) ([]models.LibraryAsset, int64, error)
@@ -56,6 +57,16 @@ func (r *studioRepository) UserByID(c context.Context, id string) (*models.User,
 		return nil, studioErr(e)
 	}
 	return &u, nil
+}
+func (r *studioRepository) UpdatePassword(c context.Context, id string, hash string) error {
+	res := r.db.WithContext(c).Model(&models.User{}).Where("id = ?", id).Update("password_hash", hash)
+	if res.Error != nil {
+		return studioErr(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 func (r *studioRepository) SaveAsset(c context.Context, a *models.LibraryAsset) error {
 	var e error

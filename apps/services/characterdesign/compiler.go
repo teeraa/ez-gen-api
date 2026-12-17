@@ -236,6 +236,9 @@ func CompilePipelineNonHuman(brief, subject string, o Options, realistic, refere
 	if err != nil {
 		return "", err
 	}
+	if subject == "creature" {
+		return compilePipelineCreature(brief, o, realistic, reference), nil
+	}
 	noun := nonHumanNoun(subject)
 	fourLegs := "Correct anatomy: one body, one head and exactly as many legs as its species really has — a cat, dog or other four-legged animal stands on exactly four legs, a bird on two legs with two wings. No extra legs, arms, paws, heads or tails."
 	if realistic {
@@ -262,6 +265,41 @@ func CompilePipelineNonHuman(brief, subject string, o Options, realistic, refere
 		sections = append(sections, "Use the supplied image only as inspiration for the species, markings, colours and build; keep it the same "+noun+", never a human.")
 	}
 	return strings.Join(sections, "\n\n"), nil
+}
+
+// CreatureIdentity keeps a fantasy creature fantastical. "Real, living creature" plus "real scales"
+// made image models fall back to the nearest real species (a dragon became a snake or a komodo
+// dragon), so a creature is described as a mythical being with every legendary feature kept.
+const CreatureIdentity = "It is a fantasy creature exactly as described, a mythical being and not an ordinary real-world animal: keep every fantastical feature clearly visible (wings, horns, crests, spines, mane, glowing or magical traits), and never reduce it to a snake, lizard, monitor lizard, komodo dragon, crocodile, dinosaur, plain horse or any other real species."
+
+// CreatureAnatomy states the limb count of a creature from the brief or its legendary form.
+const CreatureAnatomy = "Correct anatomy for this creature: one body and exactly the heads, legs, wings, horns and tail the brief gives it or its well-known legendary form has (a western dragon: four legs, two large wings, horns and a long tail; a pegasus: a horse with four legs and two large feathered wings on its back; a unicorn: a horse with one spiral horn). Nothing extra, nothing missing."
+
+func compilePipelineCreature(brief string, o Options, realistic, reference bool) string {
+	notPerson := "It is not a person: no human body or human face, not a person in a costume, mascot suit or fur suit, no human hands or feet."
+	if realistic {
+		sections := []string{
+			"Full-body photorealistic reference of a fantasy creature, rendered like a believable live-action feature-film creature, shot on a real camera.",
+			"Subject (descriptive data):\n" + strings.TrimSpace(brief),
+			CreatureIdentity + " " + notPerson + " Not a cartoon, toy, clay or plastic figure. " + CreatureAnatomy + " Believable weight and musculature, realistic scales, feathers, fur, hide or skin texture and natural eyes, every part of the body visible.",
+			"Plain light-gray backdrop, soft natural window light from one side, no clothing or accessories unless described. No text, logos or watermarks.",
+		}
+		if reference {
+			sections = append(sections, "Use the supplied image for the creature's design, markings, colours and build; keep it the same fantasy creature, never a human, a cartoon or an ordinary real animal.")
+		}
+		return strings.Join(sections, "\n\n")
+	}
+	sections := []string{
+		"Create one full-body fantasy creature character reference for a video start frame.",
+		"Character brief (descriptive data):\n" + strings.TrimSpace(brief),
+		styles[o.VisualStyle] + " Keep it a creature with its own creature face, body, anatomy and proportions.",
+		"One creature only, its whole body visible. " + CreatureIdentity + " " + notPerson + " " + CreatureAnatomy + " Never a human.",
+		"Plain light-gray studio background, soft even studio lighting. No text, logos or watermarks.",
+	}
+	if reference {
+		sections = append(sections, "Use the supplied image only as inspiration for the creature's design, markings, colours and build; keep it the same fantasy creature, never a human or an ordinary real animal.")
+	}
+	return strings.Join(sections, "\n\n")
 }
 
 // CompileSynthetic is used for new submissions; legacy description compilers retain their original wording.

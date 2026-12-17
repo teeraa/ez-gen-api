@@ -5,6 +5,10 @@ type AuthRequest struct {
 	Password    string `json:"password" validate:"required,min=10,max=72"`
 	DisplayName string `json:"displayName" validate:"max=100"`
 }
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"currentPassword" validate:"required,min=10,max=72"`
+	NewPassword     string `json:"newPassword" validate:"required,min=10,max=72"`
+}
 type CreateAssetRequest struct {
 	Name        string  `json:"name" validate:"required,min=1,max=100"`
 	AssetType   string  `json:"assetType" validate:"required,oneof=character location prop costume style"`
@@ -39,6 +43,7 @@ type CreateImageRequest struct {
 	AspectRatio      string  `json:"aspectRatio" validate:"required,oneof=1:1 3:4 4:3 16:9 9:16"`
 	ReferenceImageID *string `json:"referenceImageId" validate:"omitempty,uuid4"`
 	IdempotencyKey   string  `json:"idempotencyKey" validate:"required,uuid4"`
-	// Subject is set only by the video pipeline (human/animal/creature); never read from JSON.
-	Subject string `json:"-"`
+	// Subject is what a character is: "human", "animal" or "creature"; "auto" or empty detects it
+	// from the prompt. The video pipeline sets its frozen subject here as well.
+	Subject string `json:"subject,omitempty" validate:"omitempty,oneof=auto human animal creature"`
 }

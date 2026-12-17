@@ -11,7 +11,12 @@ credentials return 401. Foreign/missing owned resources both return 404.
 POST `/auth/register`, POST `/auth/login`: `{email,password,displayName?}`.
 Password 10–72 bytes and at least ten characters; valid email ≤254 chars; name ≤100. Register 201/login 200
 `{accessToken,expiresAt,user:{id,email,displayName,plan,role}}`. Registration conflict
-409 CONFLICT. Wrong login 401 UNAUTHORIZED. GET `/auth/me` returns user. Browser
+409 CONFLICT. Wrong login 401 UNAUTHORIZED. GET `/auth/me` returns user. POST
+`/auth/change-password` (JWT required): `{currentPassword,newPassword}`, both 10–72
+bytes; 200 on success (empty payload), 400 VALIDATION_ERROR when a field is malformed or
+the new password equals the current one, 401 UNAUTHORIZED when the current password is
+wrong, 429 RATE_LIMITED after 10 failed attempts per user in 15 minutes. Existing tokens
+stay valid until expiry. Browser
 stores token only in server HttpOnly cookie; proxy supplies Bearer header.
 
 ## Generation

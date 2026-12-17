@@ -304,6 +304,8 @@ type filmVideoTask struct {
 	NoAudioRef bool `json:"noAudioRef,omitempty"`
 	// Native: the clip carries the provider's own speech (see filmVideoJob.Native).
 	Native bool `json:"native,omitempty"`
+	// Ambience: the clip's own audio was kept as scene sound, its speech turned down under the lines.
+	Ambience bool `json:"ambience,omitempty"`
 	// NativeRetried: a task with voice audio already failed once and was sent again unchanged.
 	NativeRetried bool `json:"nativeRetried,omitempty"`
 }
@@ -422,6 +424,19 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 		// shot with words of its own. Skipped when it would push a prompt past the provider limit.
 		last := task.OwnedLines[len(task.OwnedLines)-1]
 		timing := promptcompiler.SpeechEnd(last.At+last.Seconds, in.Seconds, "everyone is silent, mouths closed")
+		if p := referencePrompt + "\n" + timing; promptcompiler.ValidateVideoPrompt(p) == nil {
+			referencePrompt = p
+		}
+		if continuePrompt != "" {
+			if p := continuePrompt + "\n" + timing; promptcompiler.ValidateVideoPrompt(p) == nil {
+				continuePrompt = p
+			}
+		}
+	}
+	if audioRef && !in.Native && len(task.OwnedLines) > 0 {
+		// Separate dub: the lines exist with their times, so the picture is told exactly when each
+		// mouth moves; the same times place the lines in the mix, so lips and voice start together.
+		timing := filmDubTiming(task.OwnedLines, in.Seconds)
 		if p := referencePrompt + "\n" + timing; promptcompiler.ValidateVideoPrompt(p) == nil {
 			referencePrompt = p
 		}
@@ -613,9 +628,9 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 			if task.Mode == "continue" && !voiceContinue {
 				msg = "บริการวิดีโอไม่รับเสียงอ้างอิงคู่กับช็อตแบบต่อเนื่อง (ไม่ได้สร้างวิดีโอและคืนแต้มแล้ว) กรุณาเปลี่ยนช็อตนี้เป็น \"เปลี่ยนมุมกล้อง (ฉากเดิม)\" หรือ \"เริ่มฉากใหม่\" แล้วลองใหม่"
 			}
-			return f.videoFail(c, j, in, true, "AUDIO_REFERENCE_REFUSED", msg, fmt.Errorf("film audio reference refused native=%t mode=%s http=%d code=%s param=%s: %w", in.Native, task.Mode, diag.HTTPStatus, diag.ProviderCode, diag.Param, e))
+			return f.videoFail(c, j, in, true, "AUDIO_REFERENCE_REFUSED", msg, fmt.Errorf("film audio reference refused native=%t mode=%s http=%d code=%s param=%s refs=%d detail=%q request=%s: %w", in.Native, task.Mode, diag.HTTPStatus, diag.ProviderCode, diag.Param, len(request.Content)-1, diag.Detail, diag.RequestID, e))
 		}
-		return f.videoFail(c, j, in, definitive, code, message, fmt.Errorf("film video submit http=%d model=%s mode=%s draft=%t refs=%d: %w", diag.HTTPStatus, in.ProviderModel, task.Mode, in.Draft, len(request.Content)-1, e))
+		return f.videoFail(c, j, in, definitive, code, message, fmt.Errorf("film video submit http=%d model=%s mode=%s draft=%t refs=%d detail=%q request=%s: %w", diag.HTTPStatus, in.ProviderModel, task.Mode, in.Draft, len(request.Content)-1, diag.Detail, diag.RequestID, e))
 	}
 	if id == "" {
 		return f.videoFail(c, j, in, false, "VIDEO_PROVIDER_ERROR", "", errors.New("empty task id"))
@@ -692,6 +707,20 @@ func (f *FilmFacade) pollVideo(c context.Context, j *models.FilmJob, in *filmVid
 		}
 		// Dialogue of characters with a bound voice is dubbed into the clip before it is stored; the
 		// provider's clip is kept as well, so a voice can change later without a new video.
+		// Separate dub: the provider made the scene's sound too; its own copy of the lines is turned
+		// down where it heard them, and the rest is kept as the clip's ambience under the dub.
+		ambience := false
+		if task.AudioRef && !in.Native && len(task.OwnedLines) > 0 && f.options.Processor != nil {
+			// Lines move to where the clip actually says them; leaked speech elsewhere is turned down.
+			aligned, leaks := f.alignLines(c, data, task.OwnedLines, in.Seconds)
+			task.OwnedLines = aligned
+			data, ambience = f.duckSpeech(c, data, task.OwnedLines, leaks...)
+		} else if in.DraftTaskID != "" && in.Audio && !in.Native && len(task.OwnedLines) > 0 && f.options.Processor != nil {
+			// Finalizing a separate-dub draft: same motion and timing as the draft, whose lines were
+			// already moved onto its lips; keep the scene sound and turn its speech down there too.
+			data, ambience = f.duckSpeech(c, data, task.OwnedLines)
+		}
+		in.Ambience, task.Ambience = ambience, ambience
 		undubbed := data
 		var spoken []filmDubbed
 		// Native speech (or a finalize of a native draft) keeps the provider's audio as the dialogue.
@@ -806,6 +835,7 @@ func (f *FilmFacade) storeVideo(c context.Context, j *models.FilmJob, in *filmVi
 			v.RawKey, v.VoiceHash, v.Lines, v.Mix, v.Silent = "", filmNoVoices, nil, filmMixVersion, false
 		}
 		v.Native = task.Native
+		v.Ambience = task.Ambience && !task.Native
 		// An edit has replaced its clip.
 		v.Edit, v.Prev, v.EditFailed = in.Edit, nil, ""
 		// Only the newest draft can be finalized; a full clip retires it.
