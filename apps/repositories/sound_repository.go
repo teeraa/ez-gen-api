@@ -53,3 +53,12 @@ func (r *SoundRepository) ListSounds(ctx context.Context, userID uuid.UUID, kind
 func (r *SoundRepository) DeleteSound(ctx context.Context, id, userID uuid.UUID) error {
 	return affected("delete sound", r.db.WithContext(ctx).Where("id = ? AND user_id = ?", id, userID).Delete(&models.SoundGeneration{}))
 }
+
+// FindSound loads one of the owner's sounds (not deleted).
+func (r *SoundRepository) FindSound(ctx context.Context, id, userID uuid.UUID) (*models.SoundGeneration, error) {
+	var row models.SoundGeneration
+	if e := r.db.WithContext(ctx).Where("id = ? AND user_id = ?", id, userID).Take(&row).Error; e != nil {
+		return nil, wrapErr("find sound", e)
+	}
+	return &row, nil
+}

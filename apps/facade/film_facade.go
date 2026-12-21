@@ -141,6 +141,7 @@ type FilmFacade struct {
 	options FilmOptions
 	voices  filmVoiceService
 	skills  filmSkillFinder
+	sounds  filmSoundFinder
 }
 
 // WithCharacterVoices enables binding Voice-menu voices to character elements and dubbing
@@ -266,9 +267,11 @@ type filmShot struct {
 	LineAt []float64 `json:"lineAt,omitempty"`
 	// Blend is the edit effect joining the previous clip to this one (film_blend.go): studio and
 	// export only, so it never makes the video stale.
-	Blend        string     `json:"blend,omitempty"`
-	BlendSeconds float64    `json:"blendSeconds,omitempty"`
-	Video        *filmVideo `json:"video,omitempty"`
+	Blend        string  `json:"blend,omitempty"`
+	BlendSeconds float64 `json:"blendSeconds,omitempty"`
+	// Sound is a library sound placed under the shot (film_sound.go); studio and export only.
+	Sound *filmShotSound `json:"sound,omitempty"`
+	Video *filmVideo     `json:"video,omitempty"`
 }
 
 type filmDocument struct {
@@ -855,7 +858,7 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 	filmed := filmFilmed(s.Style)
 	out := dto.FilmEpisode{ProjectID: p.ID.String(), SeriesID: s.ID.String(), EpisodeNumber: p.EpisodeNumber, EpisodeTitle: p.EpisodeTitle, Revision: ep.Revision, Style: s.Style, AspectRatio: s.AspectRatio, Resolution: s.Resolution, Filmed: filmed, Shots: []dto.FilmShot{}, Elements: []dto.FilmElement{}, VideoModels: filmVideoModels(f.options.DraftPoints > 0 && filmDraftAllowed(s.Resolution)), ImagePoints: f.options.ImagePoints, VideoPointsPer5s: f.options.VideoPoints, DraftPointsPer5s: f.options.DraftPoints, Balance: balance, PlanPoints: f.options.PlanPoints, PlanAvailable: f.options.Analyzer != nil && f.options.AnalysisModel != "", TargetSeconds: d.TargetSeconds, Messages: []dto.FilmMessage{}}
 	if d.Story != nil {
-		out.Story = &dto.FilmStory{Title: d.Story.Title, Logline: d.Story.Logline, Synopsis: d.Story.Synopsis, Theme: d.Story.Theme}
+		out.Story = &dto.FilmStory{Title: d.Story.Title, Logline: d.Story.Logline, Synopsis: d.Story.Synopsis, Theme: d.Story.Theme, Want: d.Story.Want, Obstacle: d.Story.Obstacle, Stakes: d.Story.Stakes, Turn: d.Story.Turn, Ending: d.Story.Ending}
 	}
 	for _, m := range d.Messages {
 		msg := dto.FilmMessage{Role: m.Role, Text: m.Text, ShotID: m.ShotID, Target: m.Target, At: m.At, Outline: m.Outline}
@@ -925,6 +928,11 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 			lines = append(lines, dto.FilmLine{SpeakerID: l.SpeakerID, Line: l.Line, Delivery: l.Delivery, Emotion: l.Emotion, At: l.At})
 		}
 		item := dto.FilmShot{ID: sh.ID, Index: i, Seconds: sh.Seconds, Start: start, Transition: sh.Transition, CharacterIDs: filmNonNil(sh.CharacterIDs), LocationID: sh.LocationID, PropIDs: filmNonNil(sh.PropIDs), Action: sh.Action, Camera: sh.Camera, Dialogue: lines, Audio: sh.Audio, Blocking: sh.Blocking, Cuts: filmCutsDTO(sh.Cuts), TrimIn: sh.TrimIn, TrimOut: sh.TrimOut, LineAt: sh.LineAt, Blend: sh.Blend, BlendSeconds: sh.BlendSeconds}
+		snd, e := f.shotSoundDTO(c, sh.Sound)
+		if e != nil {
+			return out, e
+		}
+		item.Sound = snd
 		start += sh.Seconds
 		if v := sh.Video; v != nil {
 			hash := filmShotHash(sh, byID, s.Style)
@@ -1047,6 +1055,10 @@ func filmValidateShots(in []req.FilmShotRequest, current []filmShot, elements ma
 		}
 		if sh.LineAt, ok = filmLineAt(r.LineAt, sh.Seconds); !ok {
 			return nil, bad("shots.lineAt", "ตำแหน่งบทพูดบนไทม์ไลน์เกินความยาวช็อต")
+		}
+		// The library sound is set on its own endpoint; a shot save keeps it.
+		if prev := old[sh.ID]; prev != nil {
+			sh.Sound = prev.Sound
 		}
 		if sh.Blend, sh.BlendSeconds, ok = filmCleanBlend(r.Blend, r.BlendSeconds, true); !ok {
 			return nil, bad("shots.blend", fmt.Sprintf("เอฟเฟกต์รอยต่อไม่ถูกต้อง (ยาว %.1f–%.0f วินาที)", filmBlendMinSeconds, filmBlendMaxSeconds))

@@ -220,7 +220,7 @@ func (f *FilmFacade) directorPlan(c context.Context, j *models.FilmJob, in *film
 	}
 	lap("shot stage")
 
-	plan := filmPlanOutput{Reply: story.Reply, Title: story.Title, Logline: story.Logline, Synopsis: story.Synopsis, Theme: story.Theme, Elements: story.Elements, Shots: []filmPlanShot{}, Scenes: make([]filmScene, len(scenes)), Finale: &story.Finale}
+	plan := filmPlanOutput{Reply: story.Reply, Title: story.Title, Logline: story.Logline, Synopsis: story.Synopsis, Theme: story.Theme, Want: story.Want, Obstacle: story.Obstacle, Stakes: story.Stakes, Turn: story.Turn, Ending: story.Ending, Elements: story.Elements, Shots: []filmPlanShot{}, Scenes: make([]filmScene, len(scenes)), Finale: &story.Finale}
 	for i := range scenes {
 		plan.Scenes[i] = scenes[i].filmScene
 		plan.Shots = append(plan.Shots, shots[i]...)

@@ -62,6 +62,8 @@ type filmExportJob struct {
 	Finish string `json:"finish,omitempty"`
 	// Blends match ClipKeys: the transition into each clip (film_blend.go); the first is empty.
 	Blends []filmBlend `json:"blends,omitempty"`
+	// Sounds match ClipKeys: the library sound under each clip (film_sound.go), or nil.
+	Sounds []*filmExportSound `json:"sounds,omitempty"`
 }
 
 // filmFinish is the post grade an episode's export gets: live-action styles are finished like
@@ -197,7 +199,7 @@ func (f *FilmFacade) RequestExport(c context.Context, projectID, user string, in
 		if music != nil && f.options.MusicFetch == nil {
 			music = nil
 		}
-		raw, e := json.Marshal(filmExportJob{ClipKeys: keys, Captions: filmExportCaptions(&d), Burn: in.Subtitles, Resolution: s.Resolution, Ratio: s.AspectRatio, Trims: filmExportTrims(&d), Music: music, Dubs: filmExportDubs(&d), Finish: filmFinish(s.Style), Blends: filmExportBlends(&d)})
+		raw, e := json.Marshal(filmExportJob{ClipKeys: keys, Captions: filmExportCaptions(&d), Burn: in.Subtitles, Resolution: s.Resolution, Ratio: s.AspectRatio, Trims: filmExportTrims(&d), Music: music, Dubs: filmExportDubs(&d), Finish: filmFinish(s.Style), Blends: filmExportBlends(&d), Sounds: filmExportSounds(&d)})
 		if e != nil {
 			return nil, e
 		}
@@ -275,7 +277,8 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 	filmLength := 0.0
 	// Transitions overlap clips, so every clip's kept length is needed to place them.
 	blended := filmBlended(in.Blends)
-	measure := in.Music != nil || captioned || blended
+	sounded := filmHasSounds(in.Sounds)
+	measure := in.Music != nil || captioned || blended || sounded
 	kept := make([]float64, len(in.ClipKeys))
 	// Clips are fetched (and old dubbed clips re-mixed) a few at a time: one by one, a long film
 	// spent most of its export waiting on downloads.
@@ -359,6 +362,10 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 	if e != nil {
 		return f.exportFail(c, j, "โหลดเพลงประกอบไม่ได้ กรุณาลองใหม่", e)
 	}
+	sfx, e := f.exportSounds(c, in.Sounds, spans, dir)
+	if e != nil {
+		return f.exportFail(c, j, "โหลดเสียงประกอบจากคลังไม่ได้ กรุณาลองใหม่", e)
+	}
 	cues := filmCues(in.Captions, spans, filmLength)
 	burn := ""
 	if len(cues) > 0 && in.Burn {
@@ -372,9 +379,11 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 	if f.options.Master != nil {
 		mergeMusic = nil
 	}
+	// Library sounds are placed effects, mixed with the clips (never ducked like the music bed).
+	mergeTracks := append(append([]videoprocessing.AudioTrack{}, sfx...), mergeMusic...)
 	var data []byte
 	if len(clips) <= filmMergeBatch {
-		data, e = f.options.Processor.Merge(c, videoprocessing.MergeRequest{Clips: clips, OutputResolution: in.Resolution, OutputAspectRatio: in.Ratio, AudioVolume: 1, AudioTracks: mergeMusic, Finish: in.Finish, Subtitles: burn, Fast: true})
+		data, e = f.options.Processor.Merge(c, videoprocessing.MergeRequest{Clips: clips, OutputResolution: in.Resolution, OutputAspectRatio: in.Ratio, AudioVolume: 1, AudioTracks: mergeTracks, Finish: in.Finish, Subtitles: burn, Fast: true})
 	} else {
 		parts := []videoprocessing.Clip{}
 		for start := 0; start < len(clips) && e == nil; start += filmMergeBatch {
@@ -392,7 +401,7 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 			}
 		}
 		if e == nil {
-			data, e = f.options.Processor.Merge(c, videoprocessing.MergeRequest{Clips: parts, OutputResolution: in.Resolution, OutputAspectRatio: in.Ratio, AudioVolume: 1, AudioTracks: mergeMusic, Subtitles: burn, Fast: true})
+			data, e = f.options.Processor.Merge(c, videoprocessing.MergeRequest{Clips: parts, OutputResolution: in.Resolution, OutputAspectRatio: in.Ratio, AudioVolume: 1, AudioTracks: mergeTracks, Subtitles: burn, Fast: true})
 		}
 	}
 	if e != nil || len(data) == 0 {

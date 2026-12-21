@@ -34,8 +34,20 @@ type filmStory struct {
 	Logline  string `json:"logline"`
 	Synopsis string `json:"synopsis"`
 	Theme    string `json:"theme"`
+	// Story engine (Thai): what drives the film, shown on the story step like the outline's.
+	Want     string `json:"want,omitempty"`
+	Obstacle string `json:"obstacle,omitempty"`
+	Stakes   string `json:"stakes,omitempty"`
+	Turn     string `json:"turn,omitempty"`
+	Ending   string `json:"ending,omitempty"`
 	// Finale: the user said this episode is the series' last one (film_series.go).
 	Finale bool `json:"finale,omitempty"`
+}
+
+// setEngine stores the story engine, each part clipped to fit.
+func (s *filmStory) setEngine(want, obstacle, stakes, turn, ending string) {
+	s.Want, s.Obstacle, s.Stakes = directorClipRunes(want, 400), directorClipRunes(obstacle, 400), directorClipRunes(stakes, 400)
+	s.Turn, s.Ending = directorClipRunes(turn, 400), directorClipRunes(ending, 400)
 }
 
 type filmMessage struct {
@@ -114,11 +126,17 @@ type filmPlanElement struct {
 	CurrentVoice string `json:"currentVoice,omitempty"`
 }
 type filmPlanOutput struct {
-	Reply    string            `json:"reply"`
-	Title    string            `json:"title"`
-	Logline  string            `json:"logline"`
-	Synopsis string            `json:"synopsis"`
-	Theme    string            `json:"theme"`
+	Reply    string `json:"reply"`
+	Title    string `json:"title"`
+	Logline  string `json:"logline"`
+	Synopsis string `json:"synopsis"`
+	Theme    string `json:"theme"`
+	// Story engine (Thai): what drives the film, shown on the story step like the outline's.
+	Want     string            `json:"want,omitempty"`
+	Obstacle string            `json:"obstacle,omitempty"`
+	Stakes   string            `json:"stakes,omitempty"`
+	Turn     string            `json:"turn,omitempty"`
+	Ending   string            `json:"ending,omitempty"`
 	Elements []filmPlanElement `json:"elements"`
 	Shots    []filmPlanShot    `json:"shots"`
 	Shot     *filmPlanShot     `json:"shot"`
@@ -934,7 +952,11 @@ func (f *FilmFacade) planApply(c context.Context, j *models.FilmJob, in *filmPla
 		// An edit may leave the story fields empty; keep the current story then.
 		if in.ShotID == "" && (strings.TrimSpace(out.Title) != "" || strings.TrimSpace(out.Synopsis) != "" || d.Story == nil) {
 			next := filmStory{Title: directorClipRunes(out.Title, 120), Logline: directorClipRunes(out.Logline, 600), Synopsis: directorClipRunes(out.Synopsis, 1200), Theme: directorClipRunes(out.Theme, 400)}
+			next.setEngine(out.Want, out.Obstacle, out.Stakes, out.Turn, out.Ending)
 			if d.Story != nil {
+				if next.Want == "" && next.Obstacle == "" && next.Stakes == "" && next.Turn == "" && next.Ending == "" {
+					next.setEngine(d.Story.Want, d.Story.Obstacle, d.Story.Stakes, d.Story.Turn, d.Story.Ending)
+				}
 				if next.Title == "" {
 					next.Title = d.Story.Title
 				}
@@ -1032,6 +1054,7 @@ func (f *FilmFacade) outlineJob(c context.Context, j *models.FilmJob, in *filmPl
 		d.Outline = string(stored)
 		finale := out.Finale
 		d.Story = &filmStory{Title: directorClipRunes(out.Title, 120), Logline: directorClipRunes(out.Logline, 600), Synopsis: directorClipRunes(out.text(), 1200), Theme: directorClipRunes(out.Look, 400), Finale: filmSeriesFinale(d.Story, &finale)}
+		d.Story.setEngine(out.Want, out.Obstacle, out.Stakes, out.Turn, out.Ending)
 		reply := strings.TrimSpace(out.Reply)
 		if reply == "" {
 			reply = "ขยายไอเดียเป็นโครงเรื่องให้แล้ว"

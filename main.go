@@ -256,6 +256,7 @@ func main() {
 	// Film skills: an episode applies the Skills-menu film skills it chose to every plan.
 	libraryRepo := repositories.NewLibraryRepository(database)
 	filmFacade.WithSkills(libraryRepo.FindSkill)
+	filmFacade.WithSounds(repositories.NewSoundRepository(database).FindSound)
 	handler.NewFilmHandler(filmFacade, cfg.RateLimitJobsPerMinute).RegisterRoutes(apiV1)
 
 	// Jobs

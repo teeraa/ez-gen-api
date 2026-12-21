@@ -137,7 +137,15 @@ func filmExportTrims(d *filmDocument) []filmClipTrim {
 func filmExportSourceOf(d *filmDocument) string {
 	base := filmExportSourceBase(d)
 	// Transitions join the hash only when used, so exports without them keep their hash.
-	if blends := filmExportBlends(d); filmBlended(blends) {
+	blends, sounds := filmExportBlends(d), filmExportSounds(d)
+	switch {
+	case filmHasSounds(sounds):
+		return storyHash(struct {
+			Base   string
+			Blends []filmBlend
+			Sounds []*filmExportSound
+		}{base, blends, sounds})
+	case filmBlended(blends):
 		return storyHash(struct {
 			Base   string
 			Blends []filmBlend

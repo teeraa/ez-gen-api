@@ -143,6 +143,15 @@ type FilmBlendRequest struct {
 	ResetShots     bool    `json:"resetShots,omitempty"`
 }
 
+// FilmShotSoundRequest puts a sound-library sound under a shot (SoundID), changes its volume
+// (0..1), or with Remove takes it away.
+type FilmShotSoundRequest struct {
+	IdempotencyKey string   `json:"idempotencyKey,omitempty"`
+	SoundID        string   `json:"soundId,omitempty"`
+	Volume         *float64 `json:"volume,omitempty"`
+	Remove         bool     `json:"remove,omitempty"`
+}
+
 // FilmSkillsRequest replaces the episode's chosen film skills (Skills menu, output "film"); [] clears them.
 type FilmSkillsRequest struct {
 	IdempotencyKey string   `json:"idempotencyKey,omitempty"`

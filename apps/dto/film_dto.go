@@ -129,9 +129,22 @@ type FilmShot struct {
 	TrimOut      float64    `json:"trimOut"`
 	LineAt       []float64  `json:"lineAt"`
 	// Blend joins the previous clip to this one ("" = episode default, "none" = hard cut).
-	Blend        string         `json:"blend"`
-	BlendSeconds float64        `json:"blendSeconds"`
-	Video        *FilmShotVideo `json:"video"`
+	Blend        string  `json:"blend"`
+	BlendSeconds float64 `json:"blendSeconds"`
+	// Sound is a library sound played under the shot; nil when none.
+	Sound *FilmShotSound `json:"sound"`
+	Video *FilmShotVideo `json:"video"`
+}
+
+// FilmShotSound is a sound-library file (sound effect or music) placed under one shot.
+type FilmShotSound struct {
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Kind      string     `json:"kind"`
+	Seconds   float64    `json:"seconds"`
+	Volume    float64    `json:"volume"`
+	URL       *string    `json:"url"`
+	ExpiresAt *time.Time `json:"expiresAt"`
 }
 
 // FilmBlend is a shot transition: an xfade name and its length in seconds.
@@ -260,6 +273,12 @@ type FilmStory struct {
 	Logline  string `json:"logline"`
 	Synopsis string `json:"synopsis"`
 	Theme    string `json:"theme"`
+	// Story engine (empty on stories planned before it was kept).
+	Want     string `json:"want"`
+	Obstacle string `json:"obstacle"`
+	Stakes   string `json:"stakes"`
+	Turn     string `json:"turn"`
+	Ending   string `json:"ending"`
 }
 
 type FilmMessage struct {
