@@ -172,7 +172,7 @@ func filmNonHumanCharacterPrompt(in filmElementJob, style, spec string) string {
 // filmCreatureCharacterPrompt is the reference image prompt of a fantasy creature: never "a real
 // living creature", which turns a dragon into a snake or a komodo dragon.
 func filmCreatureCharacterPrompt(in filmElementJob, style, spec string) string {
-	not := "It is not a person: no human body or human face, not a person in a costume, mascot suit or fur suit."
+	not := "It is not an ordinary person or a person in a costume, mascot suit or fur suit; it has a human-like body or face only when this creature does by nature."
 	if in.Filmed {
 		return fmt.Sprintf("Art style: %s.\nFull-body photorealistic reference of %s, a fantasy creature rendered like a believable live-action feature-film creature: %s.\n%s %s %s Believable weight, realistic scales, feathers, fur, hide or skin texture, every part of the body visible. Plain light-gray backdrop, soft natural window light from one side, no clothing or accessories unless described. No text, logos or watermarks.", style, in.Name, spec, characterdesign.CreatureIdentity, characterdesign.CreatureAnatomy, not)
 	}
@@ -182,7 +182,7 @@ func filmCreatureCharacterPrompt(in filmElementJob, style, spec string) string {
 // filmNonHumanCastLine tells the video model an animal or creature performs as itself.
 func filmNonHumanCastLine(el *models.FilmElement) string {
 	if filmSubjectOf(el) == filmSubjectCreature {
-		return fmt.Sprintf("%s is a fantasy creature performing as itself with believable movement for its own anatomy, keeping every fantastical feature (wings, horns, tail) from its reference in every frame; never an ordinary real animal such as a snake, lizard or komodo dragon, never a human actor, a person in a costume or mascot suit, or a human face.", filmCharacterName(el))
+		return fmt.Sprintf("%s is a fantasy creature performing as itself with believable movement for its own anatomy, keeping exactly the features of its reference in every frame and adding none; never an ordinary real animal such as a snake, lizard or komodo dragon, never a human actor, a person in a costume or mascot suit, or a human face.", filmCharacterName(el))
 	}
 	noun := filmSubjectNoun(filmSubjectOf(el))
 	return fmt.Sprintf("%s is a real %s performing as itself with natural %s anatomy and movement and only its real number of legs (four for a cat or dog), never extra legs or a second body; never a human actor, a person in a costume or mascot suit, or a human face.", filmCharacterName(el), noun, noun)

@@ -9,7 +9,7 @@ import (
 func TestRealisticCreatureReferenceStaysFantastical(t *testing.T) {
 	asset := AssetRef{Role: "reference", MimeType: "image/png", StorageKey: "k"}
 	got := strings.Join(referenceControls([]AssetRef{asset}, PipelineCinematicVideoVersion, "creature"), "\n")
-	for _, want := range []string{"fantasy creature", "komodo dragon", "wings"} {
+	for _, want := range []string{"fantasy creature", "komodo dragon", "adding none"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %q", want, got)
 		}

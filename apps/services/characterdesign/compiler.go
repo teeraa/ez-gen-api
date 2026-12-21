@@ -270,13 +270,13 @@ func CompilePipelineNonHuman(brief, subject string, o Options, realistic, refere
 // CreatureIdentity keeps a fantasy creature fantastical. "Real, living creature" plus "real scales"
 // made image models fall back to the nearest real species (a dragon became a snake or a komodo
 // dragon), so a creature is described as a mythical being with every legendary feature kept.
-const CreatureIdentity = "It is a fantasy creature exactly as described, a mythical being and not an ordinary real-world animal: keep every fantastical feature clearly visible (wings, horns, crests, spines, mane, glowing or magical traits), and never reduce it to a snake, lizard, monitor lizard, komodo dragon, crocodile, dinosaur, plain horse or any other real species."
+const CreatureIdentity = "It is exactly the fantasy creature the brief names, in its own traditional or described form, and not an ordinary real-world animal: show the features that creature really has (or the brief gives it) clearly, never reduce it to a snake, lizard, monitor lizard, komodo dragon, crocodile, dinosaur, plain horse or any other real species, and never turn it into a different creature such as a dragon or demon."
 
 // CreatureAnatomy states the limb count of a creature from the brief or its legendary form.
-const CreatureAnatomy = "Correct anatomy for this creature: one body and exactly the heads, legs, wings, horns and tail the brief gives it or its well-known legendary form has (a western dragon: four legs, two large wings, horns and a long tail; a pegasus: a horse with four legs and two large feathered wings on its back; a unicorn: a horse with one spiral horn). Nothing extra, nothing missing."
+const CreatureAnatomy = "Correct anatomy for this specific creature: one body and exactly the heads, eyes, arms, legs, wings, horns and tail that the brief gives it or that its own legend gives it, nothing more and nothing less. Do not add wings, horns, a tail, scales, spikes or extra limbs that this creature does not have."
 
 func compilePipelineCreature(brief string, o Options, realistic, reference bool) string {
-	notPerson := "It is not a person: no human body or human face, not a person in a costume, mascot suit or fur suit, no human hands or feet."
+	notPerson := "It is not a person in a costume, mascot suit or fur suit, and not an ordinary person; it has a human-like body, face or hands only when this creature does by nature (a cyclops, giant, ogre, elf or mermaid)."
 	if realistic {
 		sections := []string{
 			"Full-body photorealistic reference of a fantasy creature, rendered like a believable live-action feature-film creature, shot on a real camera.",

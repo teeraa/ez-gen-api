@@ -440,9 +440,9 @@ func referenceControls(assets []AssetRef, pipelineRenderingVersion, subject stri
 			if product {
 				controls = append(controls, fmt.Sprintf("Image %d: photo of the real product being advertised. Show exactly this product: same shape, proportions, colours, materials, packaging, label, logo and printed text; do not redesign, recolour, restyle or invent text on it. Its background is not the scene", imageIndex))
 			} else if subject == "creature" && realistic {
-				controls = append(controls, fmt.Sprintf("Image %d: appearance reference for the fantasy creature's design, markings, colours and build. Keep it the same fantasy creature with every fantastical feature in the image (wings, horns, crests, tail) and the same anatomy, rendered as a believable photoreal live-action film creature; never an ordinary real animal such as a snake, lizard, crocodile or komodo dragon, never a person, an upright humanoid, or a cartoon character.", imageIndex))
+				controls = append(controls, fmt.Sprintf("Image %d: appearance reference for the fantasy creature's design, markings, colours and build. Keep it the same fantasy creature with exactly the features and anatomy shown in the image, adding none it does not have, rendered as a believable photoreal live-action film creature; never an ordinary real animal such as a snake, lizard, crocodile or komodo dragon, never a person, an upright humanoid, or a cartoon character.", imageIndex))
 			} else if subject == "creature" {
-				controls = append(controls, fmt.Sprintf("Image %d: appearance reference for the fantasy creature only. Keep it the same creature with its own anatomy and every fantastical feature (wings, horns, tail) in the selected art style; never replace it with an ordinary real animal, a human or a person in a costume.", imageIndex))
+				controls = append(controls, fmt.Sprintf("Image %d: appearance reference for the fantasy creature only. Keep it the same creature with exactly its own anatomy and features from the image, adding none it does not have, in the selected art style; never replace it with an ordinary real animal, a human or a person in a costume.", imageIndex))
 			} else if nonHuman && realistic {
 				controls = append(controls, fmt.Sprintf("Image %d: appearance reference for the %s's species, markings, colours and build only. Keep it the same real, photographic %s with true-to-life %s anatomy and its natural species-correct stance (a four-legged animal stays on all four legs); do not turn it into a person, a human, an upright humanoid, or a cartoon, CG or 3D character.", imageIndex, noun, noun, noun))
 			} else if nonHuman {
@@ -470,9 +470,9 @@ func referenceControls(assets []AssetRef, pipelineRenderingVersion, subject stri
 	}
 	if hasImageSubject && subject == "creature" {
 		if realistic {
-			controls = append(controls, "The fantasy creature performs as itself with believable movement for its own anatomy (its wings, legs and tail move as they are built), photoreal scales, hide, feathers or fur, and keeps every fantastical feature from the reference in every frame; it never turns into an ordinary real animal such as a snake, lizard, crocodile or komodo dragon, and is never a human actor or a person in a costume. Motivated natural lighting, real shadows and camera motion; no cartoon, toy, plastic or doll look.")
+			controls = append(controls, "The fantasy creature performs as itself with believable movement for its own anatomy, photoreal skin, hide, scales, feathers or fur as in the reference, and keeps exactly the features of the reference in every frame, adding none; it never turns into an ordinary real animal such as a snake, lizard, crocodile or komodo dragon, and is never a human actor or a person in a costume. Motivated natural lighting, real shadows and camera motion; no cartoon, toy, plastic or doll look.")
 		} else {
-			controls = append(controls, "The creature performs as itself in the selected art style, keeping its wings, horns, tail and other fantastical features, never turning into an ordinary real animal; it is never a human or a person in a costume, and keeps its own creature face and body, not a human one.")
+			controls = append(controls, "The creature performs as itself in the selected art style, keeping exactly the features of the reference and adding none, never turning into an ordinary real animal or a different creature; it is never a human or a person in a costume, and keeps its own creature face and body, not a human one.")
 		}
 		return controls
 	}

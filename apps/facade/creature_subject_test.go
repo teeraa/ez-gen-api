@@ -33,9 +33,16 @@ func TestRealisticCreatureStaysFantastical(t *testing.T) {
 			t.Errorf("creature image prompt contains %q", bad)
 		}
 	}
-	for _, want := range []string{"fantasy creature", "komodo dragon", "wings"} {
+	for _, want := range []string{"komodo dragon", "Do not add wings", "never turn it into a different creature"} {
 		if !strings.Contains(img, want) {
 			t.Errorf("creature image prompt missing %q", want)
+		}
+	}
+	// A cyclops is a one-eyed giant: no dragon example may lead the model to wings and a tail.
+	cyclops, _ := characterdesign.CompilePipelineNonHuman("ไซครอป", "creature", characterdesign.Options{VisualStyle: "auto"}, false, false)
+	for _, bad := range []string{"western dragon", "no human body"} {
+		if strings.Contains(cyclops, bad) {
+			t.Errorf("cyclops prompt contains %q: %s", bad, cyclops)
 		}
 	}
 	el := filmElementJob{Kind: "character", Name: "มังกร", Subject: filmSubjectCreature, Filmed: true}
