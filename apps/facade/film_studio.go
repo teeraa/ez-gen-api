@@ -135,6 +135,18 @@ func filmExportTrims(d *filmDocument) []filmClipTrim {
 // filmExportSourceOf identifies what an export is built from: the clips, plus trims and music once
 // either is used (an episode with neither keeps the hash older exports were stored with).
 func filmExportSourceOf(d *filmDocument) string {
+	base := filmExportSourceBase(d)
+	// Transitions join the hash only when used, so exports without them keep their hash.
+	if blends := filmExportBlends(d); filmBlended(blends) {
+		return storyHash(struct {
+			Base   string
+			Blends []filmBlend
+		}{base, blends})
+	}
+	return base
+}
+
+func filmExportSourceBase(d *filmDocument) string {
 	keys, _, _ := filmExportClips(d, nil)
 	trims := filmExportTrims(d)
 	trimmed := false

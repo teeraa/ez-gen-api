@@ -263,8 +263,12 @@ type filmShot struct {
 	TrimOut float64 `json:"trimOut,omitempty"`
 	// LineAt moves the video's dubbed lines (same order as Video.Lines), in seconds from the clip
 	// start; studio-only like trims, so it never makes the video stale.
-	LineAt []float64  `json:"lineAt,omitempty"`
-	Video  *filmVideo `json:"video,omitempty"`
+	LineAt []float64 `json:"lineAt,omitempty"`
+	// Blend is the edit effect joining the previous clip to this one (film_blend.go): studio and
+	// export only, so it never makes the video stale.
+	Blend        string     `json:"blend,omitempty"`
+	BlendSeconds float64    `json:"blendSeconds,omitempty"`
+	Video        *filmVideo `json:"video,omitempty"`
 }
 
 type filmDocument struct {
@@ -287,6 +291,8 @@ type filmDocument struct {
 	Skills []filmSkill `json:"skills,omitempty"`
 	// Scenes is the scene bible (film_scenes.go): one entry per scene, written with the shots.
 	Scenes []filmScene `json:"scenes,omitempty"`
+	// Blend is the default transition between shots (film_blend.go); nil = hard cuts.
+	Blend *filmBlend `json:"blend,omitempty"`
 }
 
 type filmDraft struct {
@@ -865,6 +871,7 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 		out.Plan = &dto.FilmPlan{Status: d.Plan.Status, ShotID: d.Plan.ShotID, Target: d.Plan.Target, FailureMessage: d.Plan.FailureMessage, Phase: d.Plan.Phase}
 	}
 	out.Pending = filmPendingDTO(d.Pending)
+	out.Blend = filmBlendDTO(d.Blend)
 	out.Skills = filmSkillsDTO(&d)
 	out.SkillsAvailable = f.skills != nil
 	out.ExportAvailable = f.options.Processor != nil && f.options.VideoFetch != nil
@@ -917,7 +924,7 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 		for _, l := range sh.Dialogue {
 			lines = append(lines, dto.FilmLine{SpeakerID: l.SpeakerID, Line: l.Line, Delivery: l.Delivery, Emotion: l.Emotion, At: l.At})
 		}
-		item := dto.FilmShot{ID: sh.ID, Index: i, Seconds: sh.Seconds, Start: start, Transition: sh.Transition, CharacterIDs: filmNonNil(sh.CharacterIDs), LocationID: sh.LocationID, PropIDs: filmNonNil(sh.PropIDs), Action: sh.Action, Camera: sh.Camera, Dialogue: lines, Audio: sh.Audio, Blocking: sh.Blocking, Cuts: filmCutsDTO(sh.Cuts), TrimIn: sh.TrimIn, TrimOut: sh.TrimOut, LineAt: sh.LineAt}
+		item := dto.FilmShot{ID: sh.ID, Index: i, Seconds: sh.Seconds, Start: start, Transition: sh.Transition, CharacterIDs: filmNonNil(sh.CharacterIDs), LocationID: sh.LocationID, PropIDs: filmNonNil(sh.PropIDs), Action: sh.Action, Camera: sh.Camera, Dialogue: lines, Audio: sh.Audio, Blocking: sh.Blocking, Cuts: filmCutsDTO(sh.Cuts), TrimIn: sh.TrimIn, TrimOut: sh.TrimOut, LineAt: sh.LineAt, Blend: sh.Blend, BlendSeconds: sh.BlendSeconds}
 		start += sh.Seconds
 		if v := sh.Video; v != nil {
 			hash := filmShotHash(sh, byID, s.Style)
@@ -1040,6 +1047,13 @@ func filmValidateShots(in []req.FilmShotRequest, current []filmShot, elements ma
 		}
 		if sh.LineAt, ok = filmLineAt(r.LineAt, sh.Seconds); !ok {
 			return nil, bad("shots.lineAt", "ตำแหน่งบทพูดบนไทม์ไลน์เกินความยาวช็อต")
+		}
+		if sh.Blend, sh.BlendSeconds, ok = filmCleanBlend(r.Blend, r.BlendSeconds, true); !ok {
+			return nil, bad("shots.blend", fmt.Sprintf("เอฟเฟกต์รอยต่อไม่ถูกต้อง (ยาว %.1f–%.0f วินาที)", filmBlendMinSeconds, filmBlendMaxSeconds))
+		}
+		if i == 0 {
+			// Nothing comes before the first shot.
+			sh.Blend, sh.BlendSeconds = "", 0
 		}
 		total += sh.Seconds
 		if sh.Transition == "" {

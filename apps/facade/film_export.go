@@ -60,6 +60,8 @@ type filmExportJob struct {
 	Dubs []*filmExportDub `json:"dubs,omitempty"`
 	// Finish grades the merged film (videoprocessing.FinishFilm for live-action styles).
 	Finish string `json:"finish,omitempty"`
+	// Blends match ClipKeys: the transition into each clip (film_blend.go); the first is empty.
+	Blends []filmBlend `json:"blends,omitempty"`
 }
 
 // filmFinish is the post grade an episode's export gets: live-action styles are finished like
@@ -195,7 +197,7 @@ func (f *FilmFacade) RequestExport(c context.Context, projectID, user string, in
 		if music != nil && f.options.MusicFetch == nil {
 			music = nil
 		}
-		raw, e := json.Marshal(filmExportJob{ClipKeys: keys, Captions: filmExportCaptions(&d), Burn: in.Subtitles, Resolution: s.Resolution, Ratio: s.AspectRatio, Trims: filmExportTrims(&d), Music: music, Dubs: filmExportDubs(&d), Finish: filmFinish(s.Style)})
+		raw, e := json.Marshal(filmExportJob{ClipKeys: keys, Captions: filmExportCaptions(&d), Burn: in.Subtitles, Resolution: s.Resolution, Ratio: s.AspectRatio, Trims: filmExportTrims(&d), Music: music, Dubs: filmExportDubs(&d), Finish: filmFinish(s.Style), Blends: filmExportBlends(&d)})
 		if e != nil {
 			return nil, e
 		}
@@ -271,6 +273,10 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 	clips := make([]videoprocessing.Clip, 0, len(in.ClipKeys))
 	spans := make([]filmClipSpan, 0, len(in.ClipKeys))
 	filmLength := 0.0
+	// Transitions overlap clips, so every clip's kept length is needed to place them.
+	blended := filmBlended(in.Blends)
+	measure := in.Music != nil || captioned || blended
+	kept := make([]float64, len(in.ClipKeys))
 	// Clips are fetched (and old dubbed clips re-mixed) a few at a time: one by one, a long film
 	// spent most of its export waiting on downloads.
 	fetchErrs := make([]error, len(in.ClipKeys))
@@ -309,7 +315,7 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 		path := filepath.Join(dir, fmt.Sprintf("clip-%03d.mp4", i))
 		clip := videoprocessing.Clip{Path: path}
 		trimmed := i < len(in.Trims) && (in.Trims[i].In > 0 || in.Trims[i].Out > 0)
-		if e == nil && (trimmed || in.Music != nil || captioned) {
+		if e == nil && (trimmed || measure) {
 			var length float64
 			if length, e = videoprocessing.MediaDuration(c, path); e == nil {
 				var t filmClipTrim
@@ -321,14 +327,30 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 				if end == 0 {
 					end = length
 				}
-				spans = append(spans, filmClipSpan{Offset: filmLength, TrimStart: clip.TrimStart, Kept: end - clip.TrimStart})
-				filmLength += end - clip.TrimStart
+				kept[i] = end - clip.TrimStart
 			}
 		}
 		if e != nil {
 			return f.exportFail(c, j, "โหลดคลิปสำหรับรวมภาพยนตร์ไม่ได้ กรุณาลองใหม่", fmt.Errorf("clip %d: %w", i+1, e))
 		}
 		clips = append(clips, clip)
+	}
+	for i := 1; blended && i < len(clips); i++ {
+		if i >= len(in.Blends) || in.Blends[i].Name == "" {
+			continue
+		}
+		if s := filmBlendSeconds(in.Blends[i].Seconds, kept[i-1], kept[i]); s > 0 {
+			clips[i].Transition, clips[i].TransitionDuration = in.Blends[i].Name, s
+		}
+	}
+	// A transition starts its clip that much before the previous one ends.
+	for i := range clips {
+		if kept[i] == 0 {
+			continue
+		}
+		offset := math.Max(0, filmLength-clips[i].TransitionDuration)
+		spans = append(spans, filmClipSpan{Offset: offset, TrimStart: clips[i].TrimStart, Kept: kept[i]})
+		filmLength = offset + kept[i]
 	}
 	if e = progress(55); e != nil {
 		return e
@@ -358,11 +380,14 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 		for start := 0; start < len(clips) && e == nil; start += filmMergeBatch {
 			end := min(start+filmMergeBatch, len(clips))
 			var part []byte
-			part, e = f.options.Processor.Merge(c, videoprocessing.MergeRequest{Clips: clips[start:end], OutputResolution: in.Resolution, OutputAspectRatio: in.Ratio, AudioVolume: 1, Finish: in.Finish, Fast: true})
+			// A batch starts with a plain clip; the transition into it joins the batches below.
+			batch := append([]videoprocessing.Clip(nil), clips[start:end]...)
+			batch[0].Transition, batch[0].TransitionDuration = "", 0
+			part, e = f.options.Processor.Merge(c, videoprocessing.MergeRequest{Clips: batch, OutputResolution: in.Resolution, OutputAspectRatio: in.Ratio, AudioVolume: 1, Finish: in.Finish, Fast: true})
 			if e == nil {
 				path := filepath.Join(dir, fmt.Sprintf("part-%02d.mp4", start/filmMergeBatch))
 				if e = os.WriteFile(path, part, 0o600); e == nil {
-					parts = append(parts, videoprocessing.Clip{Path: path})
+					parts = append(parts, videoprocessing.Clip{Path: path, Transition: clips[start].Transition, TransitionDuration: clips[start].TransitionDuration})
 				}
 			}
 		}

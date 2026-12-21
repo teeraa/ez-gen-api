@@ -136,6 +136,14 @@ func (h *FilmHandler) RegisterRoutes(r fiber.Router) {
 		v, e := h.facade.UpdateMusic(c.Context(), c.Params("id"), productionUser(c), in)
 		return respond(c, 200, v, e)
 	})
+	g.Put("/episodes/:id/blend", func(c *fiber.Ctx) error {
+		var in req.FilmBlendRequest
+		if e := storyFlowBody(c, &in); e != nil {
+			return filmHTTPError(c, e)
+		}
+		v, e := h.facade.SetBlend(c.Context(), c.Params("id"), productionUser(c), in)
+		return respond(c, 200, v, e)
+	})
 	g.Put("/episodes/:id/skills", func(c *fiber.Ctx) error {
 		var in req.FilmSkillsRequest
 		if e := storyFlowBody(c, &in); e != nil {

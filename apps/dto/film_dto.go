@@ -111,24 +111,33 @@ type FilmCut struct {
 }
 
 type FilmShot struct {
-	ID           string         `json:"id"`
-	Index        int            `json:"index"`
-	Seconds      int            `json:"seconds"`
-	Start        int            `json:"start"`
-	Transition   string         `json:"transition"`
-	CharacterIDs []string       `json:"characterIds"`
-	LocationID   string         `json:"locationId"`
-	PropIDs      []string       `json:"propIds"`
-	Action       string         `json:"action"`
-	Camera       string         `json:"camera"`
-	Dialogue     []FilmLine     `json:"dialogue"`
-	Audio        string         `json:"audio"`
-	Blocking     string         `json:"blocking"`
-	Cuts         []FilmCut      `json:"cuts"`
-	TrimIn       float64        `json:"trimIn"`
-	TrimOut      float64        `json:"trimOut"`
-	LineAt       []float64      `json:"lineAt"`
+	ID           string     `json:"id"`
+	Index        int        `json:"index"`
+	Seconds      int        `json:"seconds"`
+	Start        int        `json:"start"`
+	Transition   string     `json:"transition"`
+	CharacterIDs []string   `json:"characterIds"`
+	LocationID   string     `json:"locationId"`
+	PropIDs      []string   `json:"propIds"`
+	Action       string     `json:"action"`
+	Camera       string     `json:"camera"`
+	Dialogue     []FilmLine `json:"dialogue"`
+	Audio        string     `json:"audio"`
+	Blocking     string     `json:"blocking"`
+	Cuts         []FilmCut  `json:"cuts"`
+	TrimIn       float64    `json:"trimIn"`
+	TrimOut      float64    `json:"trimOut"`
+	LineAt       []float64  `json:"lineAt"`
+	// Blend joins the previous clip to this one ("" = episode default, "none" = hard cut).
+	Blend        string         `json:"blend"`
+	BlendSeconds float64        `json:"blendSeconds"`
 	Video        *FilmShotVideo `json:"video"`
+}
+
+// FilmBlend is a shot transition: an xfade name and its length in seconds.
+type FilmBlend struct {
+	Name    string  `json:"name"`
+	Seconds float64 `json:"seconds"`
 }
 
 // FilmMusic is the episode's music track, mixed under the whole film from its start.
@@ -183,6 +192,8 @@ type FilmEpisode struct {
 	Export           *FilmExport   `json:"export"`
 	ExportAvailable  bool          `json:"exportAvailable"`
 	Music            *FilmMusic    `json:"music"`
+	// Blend is the default transition between shots (PUT /film/episodes/:id/blend); nil = hard cuts.
+	Blend *FilmBlend `json:"blend"`
 	// RedubShots clips can take their characters' current voices for RedubPoints points.
 	RedubShots     int  `json:"redubShots"`
 	RedubPoints    int  `json:"redubPoints"`

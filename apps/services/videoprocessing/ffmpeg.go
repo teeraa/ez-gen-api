@@ -1021,3 +1021,6 @@ func AudioDuration(ctx context.Context, path string) (float64, error) {
 	}
 	return info.Duration, nil
 }
+
+// IsTransition reports whether name is an xfade transition Merge accepts (Clip.Transition).
+func IsTransition(name string) bool { return xfadeTransitions[name] }

@@ -65,6 +65,10 @@ type FilmShotRequest struct {
 	TrimOut float64 `json:"trimOut,omitempty"`
 	// LineAt moves the clip's dubbed lines (order of video.lines), seconds from the clip start.
 	LineAt []float64 `json:"lineAt,omitempty"`
+	// Blend is the edit effect joining the previous clip to this one in the studio and the export
+	// (an xfade name; "" follows the episode default, "none" is a hard cut). BlendSeconds 0 = 0.5 s.
+	Blend        string  `json:"blend,omitempty"`
+	BlendSeconds float64 `json:"blendSeconds,omitempty"`
 }
 
 type FilmShotsRequest struct {
@@ -128,6 +132,15 @@ type FilmRedubRequest struct {
 type FilmExportRequest struct {
 	IdempotencyKey string `json:"idempotencyKey,omitempty"`
 	Subtitles      bool   `json:"subtitles,omitempty"`
+}
+
+// FilmBlendRequest sets the episode's default shot transition (Name "" removes it); ResetShots also
+// clears every shot's own transition so the default applies everywhere.
+type FilmBlendRequest struct {
+	IdempotencyKey string  `json:"idempotencyKey,omitempty"`
+	Name           string  `json:"name"`
+	Seconds        float64 `json:"seconds,omitempty"`
+	ResetShots     bool    `json:"resetShots,omitempty"`
 }
 
 // FilmSkillsRequest replaces the episode's chosen film skills (Skills menu, output "film"); [] clears them.
