@@ -19,6 +19,7 @@ import (
 	"github.com/ez-gen/ez-gen-api/apps/models"
 	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
 	"github.com/ez-gen/ez-gen-api/apps/services/storage"
+	"github.com/ez-gen/ez-gen-api/apps/utils"
 )
 
 // BytePlus signs output URLs for 24h; past that a download can never succeed.
@@ -137,15 +138,21 @@ func (f *jobFacade) persistOutputs(ctx context.Context, job *models.VideoGenerat
 	}
 	userID, jobID := job.UserID.String(), job.ID.String()
 
-	data, contentType, err := f.fetcher.Fetch(ctx, videoURL)
-	if err != nil {
-		return "", nil, fmt.Errorf("download video: %w", err)
+	// Make the scratch file before downloading: a broken local disk must not cost a provider
+	// download on every poll, because TOS links have a download quota (UrlQuotaExceed).
+	if e := utils.EnsureTempDir(); e != nil {
+		return "", nil, fmt.Errorf("scratch dir: %w", e)
 	}
 	tmp, e := os.CreateTemp("", "violet-provider-video-*.mp4")
 	if e != nil {
-		return "", nil, e
+		return "", nil, fmt.Errorf("scratch file: %w", e)
 	}
 	defer os.Remove(tmp.Name())
+	data, contentType, err := f.fetcher.Fetch(ctx, videoURL)
+	if err != nil {
+		tmp.Close()
+		return "", nil, fmt.Errorf("download video: %w", err)
+	}
 	if _, e = tmp.Write(data); e != nil {
 		tmp.Close()
 		return "", nil, e

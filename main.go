@@ -326,6 +326,12 @@ func main() {
 	} else {
 		log.Printf("film: worker off (FILM_WORKERS=0); another process runs film jobs")
 	}
+	// Scratch dir for ffmpeg and provider downloads; must exist before any worker runs.
+	if err := utils.EnsureTempDir(); err != nil {
+		log.Printf("[tmp] cannot create %s: %v", os.TempDir(), err)
+	}
+	go utils.KeepTempDir(ctx, 30*time.Second)
+
 	poller := crons.NewJobPoller(jobRepo, jobFacade, pollInterval, 20)
 	go poller.Start(ctx)
 
