@@ -831,6 +831,7 @@ func (f *jobFacade) PollAndUpdate(ctx context.Context, job *models.VideoGenerati
 				break
 			}
 			// Leaving the job in processing makes the poller retry on its next tick.
+			log.Printf("[storage] job=%s output download failed, will retry: %v", job.ID, err)
 			return fmt.Errorf("persist outputs for job %s: %w", job.ID, err)
 		}
 		updates["output_duration_ms"] = job.OutputDurationMs

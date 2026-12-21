@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -23,16 +24,25 @@ var ErrHostNotAllowed = errors.New("media host not allowed")
 // FetchStatusError is a non-200 answer from the media host. Code is the host's own error code
 // (TOS answers with an XML or JSON body naming it, e.g. "InvalidArgument"), "" when there is none.
 type FetchStatusError struct {
-	Host   string
-	Status int
-	Code   string
+	Host      string
+	Status    int
+	Code      string
+	RequestID string // provider request id (x-tos-request-id); safe to log, useful for support tickets
+	Snippet   string // sanitized body excerpt, only set when the host returned no error Code
 }
 
 func (e *FetchStatusError) Error() string {
+	s := fmt.Sprintf("fetch media from %s: status %d", e.Host, e.Status)
 	if e.Code != "" {
-		return fmt.Sprintf("fetch media from %s: status %d (%s)", e.Host, e.Status, e.Code)
+		s += fmt.Sprintf(" (%s)", e.Code)
 	}
-	return fmt.Sprintf("fetch media from %s: status %d", e.Host, e.Status)
+	if e.RequestID != "" {
+		s += " request-id=" + e.RequestID
+	}
+	if e.Snippet != "" {
+		s += " body=" + strconv.Quote(e.Snippet)
+	}
+	return s
 }
 
 // Permanent reports a refusal that asking again for the same object cannot change (a bad,
@@ -54,6 +64,24 @@ func providerErrorCode(body []byte) string {
 		return string(m[1])
 	}
 	return string(m[2])
+}
+
+var (
+	snippetURLRe = regexp.MustCompile(`https?://[^\s"'<>]+`)
+	snippetSigRe = regexp.MustCompile(`(?i)(signature|x-tos-[a-z0-9-]*|credential|security-token|token)=[^\s&"'<>]+`)
+)
+
+// sanitizeSnippet reduces a response body to a short one-line excerpt safe for logs. It drops any
+// URL or signed query parameter first so a signed media link can never reach the logs, which is why
+// it is used only when there is no provider Code to name the failure (e.g. a proxy or CDN error page).
+func sanitizeSnippet(body []byte) string {
+	s := snippetURLRe.ReplaceAllString(string(body), "<url>")
+	s = snippetSigRe.ReplaceAllString(s, "$1=<redacted>")
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > 180 {
+		s = string(r[:180]) + "…"
+	}
+	return s
 }
 
 // HTTPFetcher downloads provider output into memory. Outputs are short clips,
@@ -96,7 +124,19 @@ func (f *HTTPFetcher) Fetch(ctx context.Context, rawURL string) ([]byte, string,
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, "", &FetchStatusError{Host: u.Hostname(), Status: resp.StatusCode, Code: providerErrorCode(body)}
+		ferr := &FetchStatusError{
+			Host:      u.Hostname(),
+			Status:    resp.StatusCode,
+			Code:      providerErrorCode(body),
+			RequestID: resp.Header.Get("X-Tos-Request-Id"),
+		}
+		// No provider Code means the refusal likely came from something other than the media host
+		// itself (a proxy or CDN error page). A sanitized excerpt tells blocked egress apart from a
+		// genuine provider refusal without leaking the signed link.
+		if ferr.Code == "" {
+			ferr.Snippet = sanitizeSnippet(body)
+		}
+		return nil, "", ferr
 	}
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, f.maxBytes+1))
