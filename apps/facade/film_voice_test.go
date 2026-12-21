@@ -1,7 +1,6 @@
 package facade
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
@@ -60,10 +59,6 @@ func TestFilmPlanVoicePicksPresetsOnly(t *testing.T) {
 	rules := filmPlanRulesText()
 	if strings.Contains(rules, "%VOICES%") || !strings.Contains(rules, "nara (") {
 		t.Fatal("the planner rules list the preset voices")
-	}
-	var de *DirectorError
-	if e := filmVoiceRequired("ขุนอินทร์"); !errors.As(e, &de) || de.Status != 422 || de.Code != "VOICE_REQUIRED" || !strings.Contains(de.Message, "ขุนอินทร์") {
-		t.Fatalf("missing voice error: %v", e)
 	}
 }
 

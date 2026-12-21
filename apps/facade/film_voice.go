@@ -22,6 +22,7 @@ import (
 
 	"github.com/ez-gen/ez-gen-api/apps/models"
 	"github.com/ez-gen/ez-gen-api/apps/services/videoprocessing"
+	"github.com/ez-gen/ez-gen-api/apps/utils"
 )
 
 const (
@@ -124,11 +125,6 @@ func filmBoundVoice(el *models.FilmElement) *models.CharacterVoice {
 		return nil
 	}
 	return models.DecodeCharacterVoice(el.Voice)
-}
-
-// filmVoiceRequired is returned when a shot's character has no voice yet.
-func filmVoiceRequired(name string) error {
-	return &DirectorError{Status: 422, Code: "VOICE_REQUIRED", Message: "ตัวละคร “" + name + "” ยังไม่มีเสียง กรุณาเลือกเสียงในขั้นองค์ประกอบก่อน"}
 }
 
 // filmPlanVoiceGuide lists the preset voices the planner may give a new character.
@@ -480,6 +476,7 @@ func (f *FilmFacade) dubClip(c context.Context, user string, in *filmVideoJob, c
 	if len(in.Voices) == 0 || f.voices == nil || f.options.Processor == nil {
 		return clip, nil, nil
 	}
+	_ = utils.EnsureTempDir()
 	dir, e := os.MkdirTemp("", "film-dub-*")
 	if e != nil {
 		return nil, nil, fmt.Errorf("%w: %v", errFilmDubRetry, e)
