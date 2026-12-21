@@ -17,6 +17,7 @@ package facade
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"reflect"
@@ -25,6 +26,7 @@ import (
 	"time"
 
 	"github.com/ez-gen/ez-gen-api/apps/models"
+	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
 )
 
 const (
@@ -165,7 +167,10 @@ func (f *FilmFacade) directorPlan(c context.Context, j *models.FilmJob, in *film
 	}
 	f.planPhase(c, j, "ผู้กำกับกำลังวางแกนเรื่องและลำดับฉาก…")
 	var story filmDirectorStory
-	if e := f.filmAnalyzeJSON(c, j, in.Model, filmDirectorStoryPrompt(in), &story); e != nil {
+	if e := filmDirectorRetry(c, j, "story stage", func() error {
+		story = filmDirectorStory{}
+		return f.filmAnalyzeJSON(c, j, in.Model, filmDirectorStoryPrompt(in), &story)
+	}); e != nil {
 		return filmPlanOutput{}, fmt.Errorf("story stage: %w", e)
 	}
 	if story.Finale {
@@ -195,36 +200,16 @@ func (f *FilmFacade) directorPlan(c context.Context, j *models.FilmJob, in *film
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			type sceneShots struct {
-				Shots []filmPlanShot `json:"shots"`
-			}
-			var out sceneShots
-			prompt := filmDirectorShotsPrompt(in, &story, scenes, elements, i)
-			if e := f.filmAnalyzeJSON(c, j, in.Model, prompt, &out); e != nil {
-				errs[i] = fmt.Errorf("scene %d: %w", i+1, e)
-				return
-			}
-			for k := range out.Shots {
-				out.Shots[k].Scene, out.Shots[k].Keep, out.Shots[k].No = i+1, 0, 0
-			}
-			// Dialogue that does not fit its shots comes out garbled: ask once more for this scene.
-			if issues := filmPlanDialogueIssues(out.Shots); len(issues) > 0 {
-				log.Printf("film: director job=%s scene %d dialogue repair: %s", j.ID, i+1, strings.Join(issues, "; "))
-				var fixed sceneShots
-				if e := f.filmAnalyzeJSON(c, j, in.Model, prompt+filmDialogueRepair(issues), &fixed); e != nil {
-					log.Printf("film: director job=%s scene %d dialogue repair failed: %v", j.ID, i+1, e)
-				} else if len(fixed.Shots) > 0 {
-					for k := range fixed.Shots {
-						fixed.Shots[k].Scene, fixed.Shots[k].Keep, fixed.Shots[k].No = i+1, 0, 0
-					}
-					out = fixed
+			// One scene failing used to fail the whole plan, so a plan of N scenes failed N times as
+			// often as one call: give a failed scene one more full try before giving up.
+			errs[i] = filmDirectorRetry(c, j, fmt.Sprintf("scene %d", i+1), func() error {
+				out, e := f.directorSceneShots(c, j, in, &story, scenes, elements, i)
+				if e != nil {
+					return fmt.Errorf("scene %d: %w", i+1, e)
 				}
-			}
-			if len(out.Shots) == 0 {
-				errs[i] = fmt.Errorf("scene %d: no shots", i+1)
-				return
-			}
-			shots[i] = out.Shots
+				shots[i] = out
+				return nil
+			})
 		}(i)
 	}
 	wg.Wait()
@@ -249,6 +234,70 @@ func (f *FilmFacade) directorPlan(c context.Context, j *models.FilmJob, in *film
 		lap("audit stage")
 	}
 	return plan, nil
+}
+
+// filmDirectorRetryWait is the pause before a stage's second try, so a brief provider blip clears.
+var filmDirectorRetryWait = 3 * time.Second
+
+// filmDirectorRetry runs a director stage and runs it once more when it fails for a reason a
+// second try can fix (cut or unreadable answer, timeout, provider blip). A refused key or an
+// unconfigured planner fails at once.
+func filmDirectorRetry(c context.Context, j *models.FilmJob, stage string, run func() error) error {
+	e := run()
+	if e == nil || !filmDirectorRetryable(c, e) {
+		return e
+	}
+	log.Printf("film: director job=%s %s failed, trying once more: %v", j.ID, stage, e)
+	select {
+	case <-c.Done():
+		return e
+	case <-time.After(filmDirectorRetryWait):
+	}
+	return run()
+}
+
+func filmDirectorRetryable(c context.Context, e error) bool {
+	if c.Err() != nil {
+		return false
+	}
+	var se *modelark.StoryAnalysisError
+	if errors.As(e, &se) && (se.Code == "ANALYSIS_REJECTED" || se.Code == "ANALYSIS_NOT_CONFIGURED") {
+		return false
+	}
+	text := e.Error()
+	return !strings.Contains(text, "credit balance") && !strings.Contains(text, "http 401") && !strings.Contains(text, "http 403")
+}
+
+// directorSceneShots breaks one scene into shots, asking once more when the dialogue does not fit.
+func (f *FilmFacade) directorSceneShots(c context.Context, j *models.FilmJob, in *filmPlanJob, story *filmDirectorStory, scenes []filmDirectorScene, elements []filmPlanElement, i int) ([]filmPlanShot, error) {
+	type sceneShots struct {
+		Shots []filmPlanShot `json:"shots"`
+	}
+	var out sceneShots
+	prompt := filmDirectorShotsPrompt(in, story, scenes, elements, i)
+	if e := f.filmAnalyzeJSON(c, j, in.Model, prompt, &out); e != nil {
+		return nil, e
+	}
+	for k := range out.Shots {
+		out.Shots[k].Scene, out.Shots[k].Keep, out.Shots[k].No = i+1, 0, 0
+	}
+	// Dialogue that does not fit its shots comes out garbled: ask once more for this scene.
+	if issues := filmPlanDialogueIssues(out.Shots); len(issues) > 0 {
+		log.Printf("film: director job=%s scene %d dialogue repair: %s", j.ID, i+1, strings.Join(issues, "; "))
+		var fixed sceneShots
+		if e := f.filmAnalyzeJSON(c, j, in.Model, prompt+filmDialogueRepair(issues), &fixed); e != nil {
+			log.Printf("film: director job=%s scene %d dialogue repair failed: %v", j.ID, i+1, e)
+		} else if len(fixed.Shots) > 0 {
+			for k := range fixed.Shots {
+				fixed.Shots[k].Scene, fixed.Shots[k].Keep, fixed.Shots[k].No = i+1, 0, 0
+			}
+			out = fixed
+		}
+	}
+	if len(out.Shots) == 0 {
+		return nil, fmt.Errorf("no shots")
+	}
+	return out.Shots, nil
 }
 
 // directorAudit lets the story editor rewrite broken shots in place and returns how many it
