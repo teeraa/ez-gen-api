@@ -59,7 +59,7 @@ func TestFilmAudioKind(t *testing.T) {
 }
 
 func TestFilmLineAtAndPlaces(t *testing.T) {
-	if at, ok := filmLineAt([]float64{0.44, 3}, 6); !ok || at[0] != 0.4 || at[1] != 3 {
+	if at, ok := filmLineAt([]float64{0.4444, 3}, 6); !ok || at[0] != 0.444 || at[1] != 3 {
 		t.Fatalf("line places round to 0.1: %v %v", at, ok)
 	}
 	if _, ok := filmLineAt([]float64{7}, 6); ok {

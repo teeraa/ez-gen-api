@@ -214,6 +214,11 @@ type filmOutline struct {
 	Setups       []filmOutlineSetup `json:"setups,omitempty"`
 	// Finale: the user said this is the series' last episode (film_series.go).
 	Finale bool `json:"finale,omitempty"`
+	// Story map (film_arc.go): the whole story from this episode on, how many beats this episode
+	// tells, and whether the user asked for it all in one episode.
+	Beats  []string `json:"beats,omitempty"`
+	To     int      `json:"to,omitempty"`
+	Single bool     `json:"single,omitempty"`
 }
 
 // filmOutlineSetup is something planted early that the ending pays off.
@@ -272,6 +277,8 @@ func (o *filmOutline) text() string {
 			fmt.Fprintf(&b, "• %s\n", k)
 		}
 	}
+	// The story map comes last: the story's synopsis is clipped from this text.
+	b.WriteString(filmArcOf(o).arcText())
 	return strings.TrimSpace(b.String())
 }
 
@@ -314,12 +321,12 @@ func filmOutlinePrompt(in *filmPlanJob) string {
 	b.WriteString("You are a film director and screenwriter developing a short film before it is broken into shots.\n")
 	b.WriteString(filmChatRule)
 	fmt.Fprintf(&b, "Visual style: %s. Aspect ratio %s. Total length: exactly %d seconds.\n", style, in.Ratio, in.TargetSeconds)
-	b.WriteString(`Task: turn the user's idea into a detailed, concrete outline. The idea may be one short line: treat it as a seed, not a limit. Invent specific, vivid details the user did not give: who the characters are (names that fit the world, age, face, build, costume with colors and materials, one distinctive mark, what they want), the era and place with their textures, the visual tone (light, color, weather), the conflict and a turn, and the 2-3 images the audience will remember. Never fall back on generic settings or stock characters. Keep everything the user did say, exactly. If there is a currentOutline and the user asks for changes, return the whole revised outline with only those changes.
+	b.WriteString(`Task: turn the user's idea into a detailed, concrete outline. The idea may be one short line: treat it as a seed, not a limit. Invent specific, vivid details the user did not give: who the characters are (names that fit the world, age, face, build, costume with colors and materials, one distinctive mark, what they want), the era and place with their textures, the visual tone (light, color, weather), the conflict and a turn, and the 2-3 images the audience will remember. Never fall back on generic settings or stock characters. Keep everything the user did say, exactly: what this episode cannot hold stays in the story map for later episodes (never crammed in, never dropped). If there is a currentOutline and the user asks for changes, return the whole revised outline with only those changes.
 Scenes: split the film into scenes whose seconds add up to exactly the total; each scene is one moment in one place, 4-20 seconds for a short film, with one beat that moves the story (what happens, what changes).
 ` + filmStoryCraft + "\n" + filmStoryScale(in.TargetSeconds) + `
 Only if the idea is too unclear to outline at all (for example a single unrelated word), return "question" (Thai, one short question offering 2-3 concrete directions) and leave the rest empty.
-` + filmSeriesText(in) + filmSkillsText(in.Skills))
-	b.WriteString(`Write everything in Thai. Return exactly JSON: {"intent":"outline or answer","reply":"Thai, one short sentence","question":"","title":"","logline":"one or two sentences","world":"era, place and their textures","look":"light, color, weather, camera feel","characters":[{"name":"","look":"face, build, costume with colors, distinctive mark, what they want"}],"want":"what the protagonist wants and pursues on screen","obstacle":"who or what blocks it","stakes":"what is lost if they fail","turn":"the choice or discovery that changes the pressure","ending":"how the ending answers the opening pressure","openingImage":"","closingImage":"echoes or reverses the opening image","setups":[{"plant":"a prop, line or gesture shown in an early scene's beat","payoff":"how a later scene's beat uses it"}],"scenes":[{"title":"","seconds":10,"beat":"what the camera sees happen, in order: who wants what, what resists, what changes"}],"keyImages":["images that appear in the scenes, 1-3"],"finale":false}` + "\n")
+` + filmArcText(in) + filmSeriesText(in) + filmSkillsText(in.Skills))
+	b.WriteString(`Write everything in Thai. Return exactly JSON: {"intent":"outline or answer","reply":"Thai, one short sentence","question":"","title":"","logline":"one or two sentences","world":"era, place and their textures","look":"light, color, weather, camera feel","characters":[{"name":"","look":"face, build, costume with colors, distinctive mark, what they want"}],"want":"what the protagonist wants and pursues on screen","obstacle":"who or what blocks it","stakes":"what is lost if they fail","turn":"the choice or discovery that changes the pressure","ending":"how the ending answers the opening pressure","openingImage":"","closingImage":"echoes or reverses the opening image","setups":[{"plant":"a prop, line or gesture shown in an early scene's beat","payoff":"how a later scene's beat uses it"}],"scenes":[{"title":"","seconds":10,"beat":"what the camera sees happen, in order: who wants what, what resists, what changes"}],"keyImages":["images that appear in the scenes, 1-3"],"beats":["Thai, the whole story from this episode on, one on-screen beat each"],"to":3,"single":false,"finale":false}` + "\n")
 	fmt.Fprintf(&b, "Context: %s\n", ctx)
 	fmt.Fprintf(&b, "User request: %s\n", in.Prompt)
 	return b.String()
@@ -492,7 +499,7 @@ func (f *FilmFacade) RequestPlan(c context.Context, projectID, user string, in r
 }
 
 const filmPlanRules = `Rules:
-- A short request is a seed, not a limit: invent specific, vivid details the user did not give (names that fit the world, era and place with their textures, costumes with colors and materials, light and weather, a conflict and a turn, a memorable image per scene). Never fall back on generic places, stock characters or vague actions; keep everything the user did say exactly.
+- A short request is a seed, not a limit: invent specific, vivid details the user did not give (names that fit the world, era and place with their textures, costumes with colors and materials, light and weather, a conflict and a turn, a memorable image per scene). Never fall back on generic places, stock characters or vague actions; keep everything the user did say exactly, except that when the approved outline has a story map, this episode tells only its beats up to "to" and the later beats stay for later episodes.
 - Write title, logline, synopsis, theme and reply in Thai. Dialogue lines are natural spoken Thai. Everything else (spec, action, camera, audio, delivery) is English.
 - Elements are every recurring character, location and important prop. Each has a short Thai name (used as @name for characters and #name for locations) and a detailed English visual spec: every character has "subject": "human" for a person, "animal" for a real animal (a cat, a dog, a bird...), "creature" for a dragon, robot, monster or other non-human being; a human spec gives age, gender, build, face, hair, outfit with exact colors and materials, and accessories; an animal or creature spec opens with what it is (species and breed, never a person or a costume), then size and build, fur, feather, scale or skin colors and markings, eyes, and any collar or accessory; locations give architecture, layout, time of day, weather and light; props give the exact real-world structure. Never mention an art style or medium in a spec. Reuse existing elements by their exact name; add new ones only when needed. Do not create a prop for anything a character already wears or carries in its spec (such as a character's own sword); create a prop only for an object that is handed over, shown on its own, or shared by several characters.
 - Shots: "action" is beat-by-beat motion in 40-120 English words naming characters by their element names; "camera" states shot size, angle and movement; list every visible character in "characters" (at most 10) and place them clearly; show at most two faces clearly and never stage faces touching; dialogue speakers must be listed in the shot's characters; "audio" lists sound effects, ambience and music mood.
@@ -592,6 +599,7 @@ func filmPlanPrompt(in *filmPlanJob) string {
 	} else if in.ShotID == "" {
 		if in.Outline != "" {
 			fmt.Fprintf(&b, "The user approved this outline (JSON). Follow it exactly: the same title, characters with these looks, world, visual tone and scenes in this order with these seconds; break every scene beat into its shots and keep the key images. Outline: %s\n", in.Outline)
+			b.WriteString(filmArcFollow(in))
 		}
 		fmt.Fprintf(&b, "Task: plan the whole episode from the user's request. Total length must be exactly %d seconds (the sum of all shot seconds), so plan about %d shots of 4-8 seconds each (more, shorter shots for a trailer, a fight or a montage), grouped into scenes of 2-5 shots from different camera angles; never pad with long static shots.\n", in.TargetSeconds, filmPlanShotCount(in.TargetSeconds))
 		b.WriteString(filmStoryScale(in.TargetSeconds))
@@ -1052,6 +1060,7 @@ func (f *FilmFacade) outlineJob(c context.Context, j *models.FilmJob, in *filmPl
 		}
 		d.Plan = nil
 		d.Outline = string(stored)
+		d.Arc = filmArcOf(&out)
 		finale := out.Finale
 		d.Story = &filmStory{Title: directorClipRunes(out.Title, 120), Logline: directorClipRunes(out.Logline, 600), Synopsis: directorClipRunes(out.text(), 1200), Theme: directorClipRunes(out.Look, 400), Finale: filmSeriesFinale(d.Story, &finale)}
 		d.Story.setEngine(out.Want, out.Obstacle, out.Stakes, out.Turn, out.Ending)

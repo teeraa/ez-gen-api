@@ -311,6 +311,11 @@ type FilmOutlineCard struct {
 	OpeningImage string             `json:"openingImage,omitempty"`
 	ClosingImage string             `json:"closingImage,omitempty"`
 	Setups       []FilmOutlineSetup `json:"setups,omitempty"`
+	// Story map: the whole story from this episode on, how many beats this episode tells, and
+	// whether the user asked for it all in one episode (later beats wait for later episodes).
+	Beats  []string `json:"beats,omitempty"`
+	To     int      `json:"to,omitempty"`
+	Single bool     `json:"single,omitempty"`
 }
 
 type FilmOutlineSetup struct {

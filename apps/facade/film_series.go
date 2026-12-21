@@ -27,6 +27,8 @@ type filmSeriesEpisode struct {
 	// Ending is where the episode left its characters: its last scene's "ends", else its last shot.
 	Ending string `json:"ending,omitempty"`
 	Finale bool   `json:"finale,omitempty"`
+	// arc is the episode's story map (film_arc.go), read for upcomingBeats and never sent as is.
+	arc *filmArc
 }
 
 // filmSeriesContext places the episode being planned in its series.
@@ -36,6 +38,9 @@ type filmSeriesContext struct {
 	Previous []filmSeriesEpisode `json:"previousEpisodes,omitempty"`
 	// Next is the following episode when it already has a story: this one must lead into it.
 	Next *filmSeriesEpisode `json:"nextEpisode,omitempty"`
+	// Upcoming is the story the user already gave for the episodes still to come: the beats the
+	// latest earlier episode with a story map left untold (film_arc.go).
+	Upcoming []string `json:"upcomingBeats,omitempty"`
 }
 
 // filmSeriesOf reads an episode's story and ending from its document.
@@ -52,6 +57,10 @@ func filmSeriesOf(no int, title string, doc []byte) (filmSeriesEpisode, bool) {
 		out.Title = d.Story.Title
 	}
 	out.Logline, out.Synopsis, out.Finale = d.Story.Logline, d.Story.Synopsis, d.Story.Finale
+	out.arc = d.Arc
+	if out.arc == nil {
+		out.arc = filmOutlineArc(d.Outline)
+	}
 	if n := len(d.Scenes); n > 0 {
 		out.Ending = d.Scenes[n-1].Ends
 	}
@@ -111,6 +120,15 @@ func (f *FilmFacade) seriesContext(c context.Context, projectID, user string) *f
 		}
 	}
 	ctx.Previous = prev
+	// The latest earlier episode with a story map says what is still to tell; a finale leaves nothing.
+	for i := len(prev) - 1; i >= 0; i-- {
+		if prev[i].arc != nil {
+			if !prev[i].Finale {
+				ctx.Upcoming = prev[i].arc.upcoming()
+			}
+			break
+		}
+	}
 	return ctx
 }
 
@@ -127,6 +145,9 @@ func filmSeriesText(in *filmPlanJob) string {
 		b.WriteString("It is the first episode told so far: introduce the world, the main characters and the series' central conflict, and leave that conflict open. ")
 	} else {
 		b.WriteString("Continue from the earlier episodes (previousEpisodes below, in order): open from where the last one left the characters, or make a time jump obvious on screen; a viewer starting with this episode still follows it. Never contradict what earlier episodes showed (who knows what, who is hurt, dead or gone, what was lost or won); pay off their open threads when it fits. ")
+	}
+	if len(sc.Upcoming) > 0 {
+		b.WriteString("upcomingBeats (below) are the story the user already gave for the episodes still to come, in order: this episode continues from the first of them that earlier episodes have not shown, tells only as many as it holds, and never skips ahead or invents a different path. ")
 	}
 	if sc.Next != nil {
 		b.WriteString("The next episode (nextEpisode below) is already planned: end this one so it leads into it. ")

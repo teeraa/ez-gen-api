@@ -71,7 +71,8 @@ func filmLineAt(in []float64, seconds int) ([]float64, bool) {
 		if math.IsNaN(at) || math.IsInf(at, 0) || at < 0 || at > float64(seconds) {
 			return nil, false
 		}
-		out[i] = math.Round(at*10) / 10
+		// Lines are placed to the millisecond (lip sync is judged by the frame).
+		out[i] = math.Round(at*1000) / 1000
 	}
 	return out, true
 }

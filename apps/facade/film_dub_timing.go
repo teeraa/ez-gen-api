@@ -9,12 +9,12 @@ import (
 	req "github.com/ez-gen/ez-gen-api/apps/requests"
 )
 
-// filmLineStart cleans a line's planned start: 0.1 s steps, inside the shot, 0 = automatic.
+// filmLineStart cleans a line's planned start: millisecond steps, inside the shot, 0 = automatic.
 func filmLineStart(at float64, seconds int) float64 {
 	if at <= 0 || seconds <= 0 || math.IsNaN(at) {
 		return 0
 	}
-	return math.Round(math.Min(at, math.Max(0.1, float64(seconds)-0.5))*10) / 10
+	return math.Round(math.Min(at, math.Max(0.1, float64(seconds)-0.5))*1000) / 1000
 }
 
 // filmPlacePlanned is where a generated line of d seconds starts when its planned start is

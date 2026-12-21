@@ -288,6 +288,9 @@ type filmDocument struct {
 	// Outline is the latest story outline of an episode without shots (JSON from the assistant);
 	// approving it plans the shots from it.
 	Outline string `json:"outline,omitempty"`
+	// Arc is the episode's story map (film_arc.go): the story from this episode on and how many
+	// beats it tells, so the next episode continues from the first beat not told yet.
+	Arc *filmArc `json:"arc,omitempty"`
 	// Pending is an assistant edit waiting for the user's confirmation (phase 6).
 	Pending *filmPendingEdit `json:"pending,omitempty"`
 	// Skills are the film skills chosen for this episode (film_skills.go); every plan applies them.

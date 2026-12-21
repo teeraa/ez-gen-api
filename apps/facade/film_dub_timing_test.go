@@ -20,8 +20,8 @@ func TestFilmDubTiming(t *testing.T) {
 
 func TestFilmPlannedLineStarts(t *testing.T) {
 	t.Parallel()
-	if got := filmLineStart(3.14, 8); got != 3.1 {
-		t.Fatalf("0.1 s steps: %v", got)
+	if got := filmLineStart(3.1416, 8); got != 3.142 {
+		t.Fatalf("millisecond steps: %v", got)
 	}
 	if got := filmLineStart(20, 8); got != 7.5 {
 		t.Fatalf("inside the shot: %v", got)

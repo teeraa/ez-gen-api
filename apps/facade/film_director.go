@@ -433,6 +433,7 @@ func filmDirectorStoryPrompt(in *filmPlanJob) string {
 	fmt.Fprintf(&b, "Visual style: %s. Aspect ratio %s. Total length: exactly %d seconds.\n", filmDirectorStyle(in), in.Ratio, in.TargetSeconds)
 	if in.Outline != "" {
 		fmt.Fprintf(&b, "The user approved this outline (JSON). Follow it exactly: the same title, story engine, characters with these looks, world, visual tone, scenes in this order with these seconds, setups and payoffs, opening and closing images, and key images. Outline: %s\n", in.Outline)
+		b.WriteString(filmArcFollow(in))
 	}
 	fmt.Fprintf(&b, "Task: from the user's request, write the title, logline, synopsis and theme, the story engine, every element (character, location, important prop) any shot will show, and the scene bible: one entry per scene, in story order, with its seconds (all scenes add up to exactly %d; each scene 4-30 seconds, one moment in one location element) and its beat. Do not write shots. Reuse existing elements by their exact names.\n", in.TargetSeconds)
 	b.WriteString(filmStoryCraft + "\n" + filmStoryScale(in.TargetSeconds) + filmSeriesText(in))
@@ -470,7 +471,7 @@ func filmDirectorShotsPrompt(in *filmPlanJob, story *filmDirectorStory, scenes [
 			b.WriteString("This is the last scene: its last shot is the film's closing image and pays off the story's ending. ")
 		}
 	}
-	b.WriteString(filmSeriesText(in))
+	b.WriteString(filmSeriesText(in) + filmArcFollow(in))
 	b.WriteString("Play the scene's want, obstacle and turn as actions the camera can see; its goal is visibly reached by its last shot. Follow the scene's beat, time (light) and location. Use only the listed elements, by their exact names; never invent new ones.\n")
 	b.WriteString(filmStoryCraft + "\n")
 	b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
