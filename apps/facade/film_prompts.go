@@ -94,7 +94,16 @@ type filmBrief struct {
 	Provider string
 	// FaceRecipe is the face recipe of person references in filmed styles ("" = faceless).
 	FaceRecipe string
+	// Squeeze (0-3) shortens every free text in the prompt (filmText) so a shot with long
+	// directions still fits the prompt limit; 0 leaves the text as written. Dialogue is never cut.
+	Squeeze int
 }
+
+// filmSqueezeMax is the last squeeze level tried before a shot is refused as too long.
+const filmSqueezeMax = 3
+
+// filmSqueezeBudget is the longest one free text may be at a squeeze level: 800, 400, 200 runes.
+func filmSqueezeBudget(level int) int { return max(160, 1600>>level) }
 
 // filmThaiLine writes a native-speech line the way the provider understands Thai best.
 func filmThaiLine(b *filmBrief, line string) string {
@@ -121,7 +130,10 @@ func filmNativeSpeakers(sh *filmShot, dubbed map[string]bool) []string {
 func filmText(b *filmBrief, s string) string {
 	s = strings.TrimSpace(s)
 	if b.Filmed {
-		return strings.TrimSpace(directorFilmedNeutralize(s))
+		s = strings.TrimSpace(directorFilmedNeutralize(s))
+	}
+	if b.Squeeze > 0 {
+		s = directorTruncate(s, filmSqueezeBudget(b.Squeeze))
 	}
 	return s
 }
@@ -494,7 +506,18 @@ func filmContinuePrompt(b *filmBrief) string {
 	return w.String()
 }
 
-func filmValidatePrompt(p string) error { return promptcompiler.ValidateVideoPrompt(p) }
+// filmPromptRuneLimit is the film menu's own prompt budget, above the shared
+// promptcompiler.VideoPromptRuneLimit (16000): a film shot carries the scene bible, blocking,
+// timed sub-shots and every reference's description. It is still an application limit, not a
+// documented provider one; a prompt the provider refuses fails the job like any provider error.
+const filmPromptRuneLimit = 24000
+
+func filmValidatePrompt(p string) error {
+	if utf8.RuneCountInString(p) > filmPromptRuneLimit {
+		return promptcompiler.ErrPromptBudget
+	}
+	return nil
+}
 
 // filmElementPrompt is the reference image prompt of one element.
 func filmElementPrompt(in filmElementJob) string {

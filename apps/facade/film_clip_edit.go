@@ -164,7 +164,7 @@ func (f *FilmFacade) requestEdit(c context.Context, projectID, shotID, user stri
 		}
 		jobID := uuid.New()
 		cost := f.filmEditPoints(&prev)
-		sh.Video = &filmVideo{Status: "queued", JobID: jobID.String(), Hash: prev.Hash, ModelID: prev.ModelID, Seconds: prev.Seconds, Mode: "edit", PointsCharged: cost, Draft: prev.Draft, SourceFrameKey: prev.SourceFrameKey, Edit: instruction, Prev: &prev}
+		sh.Video = &filmVideo{Status: "queued", JobID: jobID.String(), Hash: prev.Hash, ModelID: prev.ModelID, Seconds: prev.Seconds, Mode: "edit", PointsCharged: cost, Draft: prev.Draft, SourceFrameKey: prev.SourceFrameKey, Edit: instruction, Prev: &prev, DubDialogue: prev.DubDialogue}
 		if e = filmEncode(ep, &d); e != nil {
 			return nil, e
 		}

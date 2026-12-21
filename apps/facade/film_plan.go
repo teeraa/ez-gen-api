@@ -91,7 +91,10 @@ type filmPlanShot struct {
 	Keep  int `json:"keep,omitempty"`
 	Scene int `json:"scene,omitempty"`
 	// InScene is the shot's number inside its scene (operations mode context).
-	InScene    int            `json:"shot,omitempty"`
+	InScene int `json:"shot,omitempty"`
+	// Dubbed (context only): the shot's clip carries its voices as a separate dub track, so a
+	// dialogue-only edit re-dubs the voices and keeps the video (filmVoiceOnly).
+	Dubbed     bool           `json:"dubbed,omitempty"`
 	Seconds    int            `json:"seconds"`
 	Transition string         `json:"transition"`
 	Characters []string       `json:"characters"`
@@ -352,6 +355,7 @@ func filmPlanShotOf(sh *filmShot, byID map[string]*models.FilmElement) filmPlanS
 		return ""
 	}
 	out := filmPlanShot{Seconds: sh.Seconds, Transition: sh.Transition, Location: name(sh.LocationID), Action: sh.Action, Camera: sh.Camera, Audio: sh.Audio, Blocking: sh.Blocking, Characters: []string{}, Props: []string{}, Dialogue: []filmPlanLine{}}
+	out.Dubbed = sh.Video != nil && sh.Video.Status == "succeeded" && filmVoiceOnly(sh.Video)
 	for _, c := range sh.Cuts {
 		out.Cuts = append(out.Cuts, filmPlanCut{Camera: c.Camera, Action: c.Action, From: c.From, To: c.To, Same: c.Same})
 	}
@@ -987,7 +991,7 @@ func (f *FilmFacade) planApply(c context.Context, j *models.FilmJob, in *filmPla
 		if reply == "" {
 			reply = "เรียบร้อยแล้ว"
 		}
-		reply += summary + filmDialogueWarnings(d.Shots)
+		reply += summary + filmDialogueWarnings(d.Shots) + filmRedubNote(d.Shots, filmElementMap(all), s.Style)
 		if len(created) > 0 {
 			reply += fmt.Sprintf(" · เพิ่มองค์ประกอบใหม่ %d รายการ กดสร้างภาพในแท็บองค์ประกอบก่อนสร้างวิดีโอ", len(created))
 		}

@@ -424,11 +424,11 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 		// shot with words of its own. Skipped when it would push a prompt past the provider limit.
 		last := task.OwnedLines[len(task.OwnedLines)-1]
 		timing := promptcompiler.SpeechEnd(last.At+last.Seconds, in.Seconds, "everyone is silent, mouths closed")
-		if p := referencePrompt + "\n" + timing; promptcompiler.ValidateVideoPrompt(p) == nil {
+		if p := referencePrompt + "\n" + timing; filmValidatePrompt(p) == nil {
 			referencePrompt = p
 		}
 		if continuePrompt != "" {
-			if p := continuePrompt + "\n" + timing; promptcompiler.ValidateVideoPrompt(p) == nil {
+			if p := continuePrompt + "\n" + timing; filmValidatePrompt(p) == nil {
 				continuePrompt = p
 			}
 		}
@@ -437,11 +437,11 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 		// Separate dub: the lines exist with their times, so the picture is told exactly when each
 		// mouth moves; the same times place the lines in the mix, so lips and voice start together.
 		timing := filmDubTiming(task.OwnedLines, in.Seconds)
-		if p := referencePrompt + "\n" + timing; promptcompiler.ValidateVideoPrompt(p) == nil {
+		if p := referencePrompt + "\n" + timing; filmValidatePrompt(p) == nil {
 			referencePrompt = p
 		}
 		if continuePrompt != "" {
-			if p := continuePrompt + "\n" + timing; promptcompiler.ValidateVideoPrompt(p) == nil {
+			if p := continuePrompt + "\n" + timing; filmValidatePrompt(p) == nil {
 				continuePrompt = p
 			}
 		}
@@ -504,7 +504,7 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 			voiceContinue = true
 			frameNo := len(in.Refs) + 1
 			prompt := referencePrompt
-			if p := prompt + "\n" + filmVoiceContinueLine(frameNo); promptcompiler.ValidateVideoPrompt(p) == nil {
+			if p := prompt + "\n" + filmVoiceContinueLine(frameNo); filmValidatePrompt(p) == nil {
 				prompt = p
 			}
 			request.Content = []modelark.ContentItem{{Type: modelark.ContentTypeText, Text: prompt}}

@@ -707,7 +707,7 @@ func filmEditLosses(d *filmDocument, next []filmShot, ops []filmEditOp, byID map
 		if old == nil || edited[old.ID] || !filmPaidClip(d, old) {
 			continue
 		}
-		changed := filmShotHash(old, byID, style) != filmShotHash(&next[i], byID, style)
+		changed := filmPictureChanged(old, &next[i], byID, style)
 		if next[i].Transition == "continue" {
 			prevOld, prevNew := "", ""
 			if k > 0 {
@@ -831,6 +831,7 @@ func filmOpsPrompt(in *filmPlanJob) string {
 	b.WriteString("Whole-episode requests are allowed: when the user says every scene or shot (ทุกฉาก, ทุกช็อต), the whole film (ทั้งเรื่อง, ทั้งตอน), a new total length, or a new number of scenes or shots or seconds per shot (เหลือ 2 ช็อต, ช็อตละ 10 วินาที), edit every shot the request needs and name each one in the reply. For a new number of shots, merge the story beats into that many shots (remove the rest; never drop a beat the story needs) and give each shot the seconds asked. For a new total length, lengthen shots (within the allowed seconds) and add shots or scenes that continue the story until the total matches; never pad with repeated shots. If the latest message only answers your earlier question (for example \"ทุกฉากและทุกช็อต\"), apply it to the user's previous request in the conversation.\n")
 	b.WriteString(`Task: answer with the smallest list of operations that does what the user asks. Never return the whole shot list. Operations:
 - {"op":"edit","scene":N,"shot":M,"data":{...}} changes that shot. data holds ONLY the fields you change (for example just "camera" and "action", or just "dialogue"); fields you leave out stay as they are. Keep its seconds unless asked.
+- Voice-only edits: a shot with "dubbed": true already has a clip whose voices are a separate dub track. When the user asks to change only what is said or how it sounds there (a line's words, emotion, delivery or timing, a line added or removed), edit ONLY that shot's "dialogue" and nothing else: the clip is kept and only its voices are re-dubbed, with no new video. Keep a changed line about as long as the old one so the lips still match, and say in the reply that only the voice changes.
 - {"op":"delete","scene":N,"shot":M} removes a shot; {"op":"delete","scene":N} removes the whole scene.
 - {"op":"add","scene":N,"shot":M,"data":SHOT} inserts a new shot that becomes ฉาก N · ช็อต M of that scene (it goes in front of the current shot M; M = the scene's shot count + 1 adds it at the end of the scene). Several adds with the same scene and shot are inserted in order. A shot added inside a scene is a new camera angle with its own clip; set "transition":"continue" in its data when it carries on one unbroken movement of the previous clip in the same location (following a character through a doorway, a tracking move that keeps travelling, a chase still in motion), and "angle" otherwise.
 - {"op":"add","scene":N,"newScene":true,"data":SHOT} inserts a new scene in front of the current scene N (N = scene count + 1 adds it at the end); more adds with the same scene and newScene continue that new scene in order. To add two new scenes at the end of an episode with 1 scene, use scene 2 for the first and scene 3 for the second.
@@ -991,7 +992,7 @@ func (f *FilmFacade) planOpsJob(c context.Context, j *models.FilmJob, in *filmPl
 			d.Shots, d.Story, d.Scenes = valid, story, scenes
 			// Voices and element changes that touch no paid clip are set right after this transaction.
 			direct = append(voices, changes...)
-			filmAddMessage(&d, filmMessage{Role: "assistant", Text: reply + " · " + summary + filmCreatedNote(len(created)) + filmDialogueWarnings(valid), Target: in.Target, At: time.Now().UTC()})
+			filmAddMessage(&d, filmMessage{Role: "assistant", Text: reply + " · " + summary + filmCreatedNote(len(created)) + filmDialogueWarnings(valid) + filmRedubNote(valid, byID, s.Style), Target: in.Target, At: time.Now().UTC()})
 		}
 		d.Plan = nil
 		return created, filmEncode(ep, &d)

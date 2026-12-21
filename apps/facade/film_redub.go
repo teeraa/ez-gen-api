@@ -60,8 +60,54 @@ func filmLinesHash(lines []filmVoiceLine) string {
 // filmVideoFresh tells whether a finished clip still matches its shot (voices aside). Clips made
 // while voices were part of the shot hash may carry that combined hash.
 func filmVideoFresh(v *filmVideo, sh *filmShot, byID map[string]*models.FilmElement, style string) bool {
+	if filmVoiceOnly(v) && v.Hash == filmPictureHash(v, sh, byID, style) {
+		return true
+	}
 	base := filmShotHash(sh, byID, style)
 	return v.Hash == base || v.VoiceHash == "" && v.Hash == filmVoiceHash(base, filmVoiceLines(sh, byID))
+}
+
+// filmVoiceOnly: the clip's dialogue is a separate dub track over its raw video, so a dialogue
+// edit (text, emotion, delivery, start, lines added or removed) is re-dubbed, not re-filmed. The
+// lips keep the old timing: a much longer new line can look out of sync.
+func filmVoiceOnly(v *filmVideo) bool {
+	return v != nil && v.DubDialogue != nil && !v.Native
+}
+
+// filmPictureHash is the shot hash with the dialogue the clip was made with: what the picture
+// depends on, whatever the dialogue says now.
+func filmPictureHash(v *filmVideo, sh *filmShot, byID map[string]*models.FilmElement, style string) string {
+	made := *sh
+	made.Dialogue = v.DubDialogue
+	return filmShotHash(&made, byID, style)
+}
+
+// filmPictureChanged: an edit from old to next needs a new video for old's clip. For a
+// separately dubbed clip only changes outside the dialogue count.
+func filmPictureChanged(old, next *filmShot, byID map[string]*models.FilmElement, style string) bool {
+	if v := old.Video; filmVoiceOnly(v) && v.Hash == filmPictureHash(v, old, byID, style) {
+		return filmPictureHash(v, next, byID, style) != v.Hash
+	}
+	return filmShotHash(old, byID, style) != filmShotHash(next, byID, style)
+}
+
+// filmRedubNote tells, after an edit, how many clips only need their voices re-dubbed.
+func filmRedubNote(shots []filmShot, byID map[string]*models.FilmElement, style string) string {
+	n := 0
+	for i := range shots {
+		sh := &shots[i]
+		v := sh.Video
+		if v == nil || v.Status != "succeeded" || !filmVoiceOnly(v) || !filmVideoFresh(v, sh, byID, style) {
+			continue
+		}
+		if st := filmVoiceStatus(v, sh, byID, style); st == "outdated" || st == "failed" {
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" · เสียงพากย์ %d ช็อตต้องอัปเดต กด “อัปเดตเสียง” ได้เลย ไม่ต้องสร้างวิดีโอใหม่", n)
 }
 
 // filmVoiceOverlap tells whether a clip's dubbed lines play over the provider's own audio (clips
@@ -299,4 +345,22 @@ func (f *FilmFacade) redubJob(c context.Context, j *models.FilmJob) error {
 		sh.Video.ClipKey, sh.Video.VoiceHash, sh.Video.Redub, sh.Video.Lines, sh.Video.Mix = key, in.VoiceHash, nil, stored, filmMixVersion
 		return filmEncode(ep, &d)
 	})
+}
+
+func filmCopyLines(in []filmLine) []filmLine {
+	out := make([]filmLine, len(in))
+	copy(out, in)
+	return out
+}
+
+// filmBackfillDubDialogue marks a separately dubbed clip made before DubDialogue was kept: when it
+// still matches its shot, the shot's dialogue now is the one it was made with.
+func filmBackfillDubDialogue(sh *filmShot, byID map[string]*models.FilmElement, style string) {
+	v := sh.Video
+	if v == nil || v.DubDialogue != nil || v.Status != "succeeded" || v.Native || v.RawKey == "" || len(v.Lines) == 0 || len(sh.Dialogue) == 0 {
+		return
+	}
+	if v.Hash == filmShotHash(sh, byID, style) {
+		v.DubDialogue = filmCopyLines(sh.Dialogue)
+	}
 }

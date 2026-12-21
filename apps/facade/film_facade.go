@@ -227,6 +227,10 @@ type filmVideo struct {
 	Edit       string     `json:"edit,omitempty"`
 	Prev       *filmVideo `json:"prev,omitempty"`
 	EditFailed string     `json:"editFailed,omitempty"`
+	// DubDialogue is the shot's dialogue when a separately dubbed clip (voice-first, not native)
+	// was queued; Hash was taken with it. Such a clip stays fresh when only the dialogue changes:
+	// the lines are re-dubbed over RawKey instead of making a new video (film_redub.go).
+	DubDialogue []filmLine `json:"dubDialogue,omitempty"`
 }
 
 // filmCut is one segment of a shot's timeline (English camera and one clear action): a hard cut
@@ -1178,6 +1182,7 @@ func filmValidateShots(in []req.FilmShotRequest, current []filmShot, elements ma
 			sh.Dialogue = append(sh.Dialogue, line)
 		}
 		if prev := old[sh.ID]; prev != nil {
+			filmBackfillDubDialogue(prev, elements, style)
 			sh.Video = prev.Video
 			if filmActive(prev.Video) && filmShotHash(prev, elements, style) != filmShotHash(&sh, elements, style) {
 				return nil, &DirectorError{Status: 409, Code: "SHOT_BUSY", Message: "ช็อตนี้กำลังสร้างวิดีโอ กรุณารอให้เสร็จก่อนแก้"}
@@ -1367,6 +1372,10 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 			jobID := uuid.New()
 			cost := filmVideoCost(f.options.VideoPoints, sh.Seconds) + filmVoicePoints(snap.Voices)
 			sh.Video = &filmVideo{Status: "queued", JobID: jobID.String(), Hash: snap.Hash, ModelID: snap.ModelID, Seconds: sh.Seconds, Mode: "finalize", PointsCharged: cost, SourceFrameKey: draft.SourceFrameKey}
+			if len(draft.Lines) > 0 && !draft.Native {
+				// The draft matched the shot as it is now (filmFinalizable), dialogue included.
+				sh.Video.DubDialogue = filmCopyLines(sh.Dialogue)
+			}
 			if e = filmEncode(ep, &d); e != nil {
 				return nil, e
 			}
@@ -1464,10 +1473,21 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 			// Never fall back to another speech method silently.
 			return nil, &DirectorError{Status: 409, Code: "NATIVE_SPEECH_UNAVAILABLE", Message: "ระบบยังไม่เปิดโหมดเสียงในตัว ยังสร้างช็อตที่มีบทพูดไม่ได้"}
 		}
-		for _, p := range []string{snap.ReferencePrompt, snap.ContinuePrompt} {
-			if p != "" && filmValidatePrompt(p) != nil {
-				return nil, &DirectorError{Status: 400, Code: "VIDEO_PROMPT_TOO_LONG", Message: "รายละเอียดช็อตรวมยาวเกินขีดจำกัด กรุณาย่อข้อความ"}
+		// Long directions (action, camera, cuts, blocking, scene notes, element specs) used to refuse
+		// the shot; they are shortened step by step instead until the prompt fits.
+		if !filmPromptsFit(&snap, 0) {
+			full := filmPromptRunes(&snap)
+			for brief.Squeeze = 1; brief.Squeeze <= filmSqueezeMax; brief.Squeeze++ {
+				filmBuildPrompts(&snap, brief, sh.Transition == "continue" && i > 0)
+				if filmPromptsFit(&snap, filmPromptRoom) {
+					break
+				}
 			}
+			if !filmPromptsFit(&snap, 0) {
+				log.Printf("film: shot %s prompt too long even shortened: %d runes (%d as written); %s", sh.ID, filmPromptRunes(&snap), full, filmPromptParts(sh, &brief))
+				return nil, &DirectorError{Status: 400, Code: "VIDEO_PROMPT_TOO_LONG", Message: fmt.Sprintf("รายละเอียด%sยาวเกินขีดจำกัดแม้ย่อแล้ว กรุณาย่อ%s", filmPositionLabel(&d, i), filmPromptLongest(sh))}
+			}
+			log.Printf("film: shot %s prompt shortened (level %d): %d → %d runes", sh.ID, brief.Squeeze, full, filmPromptRunes(&snap))
 		}
 		raw, e := json.Marshal(snap)
 		if e != nil {
@@ -1484,6 +1504,9 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 			mode = "continue"
 		}
 		sh.Video = &filmVideo{Status: "queued", JobID: jobID.String(), Hash: snap.Hash, ModelID: snap.ModelID, Seconds: sh.Seconds, Mode: mode, PointsCharged: cost, Draft: in.Draft}
+		if snap.VoiceFirst && !snap.Native && len(snap.Voices) > 0 {
+			sh.Video.DubDialogue = filmCopyLines(sh.Dialogue)
+		}
 		if e = filmEncode(ep, &d); e != nil {
 			return nil, e
 		}
