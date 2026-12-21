@@ -126,6 +126,8 @@ type FilmMusicRequest struct {
 // FilmRedubRequest re-dubs every finished clip whose characters' voices changed.
 type FilmRedubRequest struct {
 	IdempotencyKey string `json:"idempotencyKey,omitempty"`
+	// ShotID re-dubs only that shot, also when its voices are current (a new take of the voices).
+	ShotID string `json:"shotId,omitempty"`
 }
 
 // FilmExportRequest merges the episode's finished clips into one film.

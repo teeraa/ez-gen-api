@@ -185,6 +185,9 @@ func (f *FilmFacade) RequestRedub(c context.Context, projectID, user string, in 
 	if !f.redubAvailable() {
 		return dto.FilmEpisode{}, &DirectorError{Status: 503, Code: "VOICE_UNAVAILABLE", Message: "ระบบเสียงพากย์ยังไม่พร้อมใช้งาน"}
 	}
+	if in.ShotID != "" && !filmUUID(in.ShotID) {
+		return dto.FilmEpisode{}, directorInvalid("shotId")
+	}
 	hash := storyHash(struct {
 		Action, Project string
 		Input           req.FilmRedubRequest
@@ -199,16 +202,32 @@ func (f *FilmFacade) RequestRedub(c context.Context, projectID, user string, in 
 		jobs, changed := []models.FilmJob{}, false
 		for i := range d.Shots {
 			sh := &d.Shots[i]
-			v := sh.Video
-			if v == nil || v.Status != "succeeded" || !filmVideoFresh(v, sh, byID, s.Style) {
+			if in.ShotID != "" && sh.ID != in.ShotID {
 				continue
 			}
-			if st := filmVoiceStatus(v, sh, byID, s.Style); st != "outdated" && st != "failed" {
+			v := sh.Video
+			if v == nil || v.Status != "succeeded" || !filmVideoFresh(v, sh, byID, s.Style) {
+				if in.ShotID != "" {
+					return nil, &DirectorError{Status: 409, Code: "VIDEO_STALE", Message: "คลิปของช็อตนี้ไม่ตรงกับช็อตแล้ว ต้องสร้างวิดีโอใหม่ก่อน"}
+				}
 				continue
+			}
+			st := filmVoiceStatus(v, sh, byID, s.Style)
+			// One shot asked by name may also take a new take of voices that are current.
+			retake := in.ShotID != "" && st == "current" && v.RawKey != "" && v.VoiceHash != "" && v.VoiceHash != filmNoVoices && !v.Native
+			if st != "outdated" && st != "failed" && !retake {
+				if in.ShotID != "" {
+					return nil, &DirectorError{Status: 409, Code: "NOT_DUBBED", Message: "ช็อตนี้ไม่มีเสียงพากย์แยก (เสียงอยู่ในตัววิดีโอ) ต้องสร้างวิดีโอใหม่เพื่อเปลี่ยนเสียง"}
+				}
+				continue
+			}
+			if filmRedubActive(v.Redub) {
+				return nil, &DirectorError{Status: 409, Code: "REDUB_BUSY", Message: "กำลังอัปเดตเสียงของช็อตนี้อยู่"}
 			}
 			lines := filmVoiceLines(sh, byID)
 			want := filmLinesHash(lines)
-			if v.Ambience && len(v.Lines) == len(lines) {
+			// A new take keeps every line where it is now (where the lips say it).
+			if (v.Ambience || retake) && len(v.Lines) == len(lines) {
 				// The lines sit where the clip's lips say them (alignLines): new voices go there too.
 				for k := range lines {
 					lines[k].At = v.Lines[k].At
