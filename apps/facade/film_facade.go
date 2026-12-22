@@ -1053,6 +1053,20 @@ func filmValidateShots(in []req.FilmShotRequest, current []filmShot, elements ma
 			return nil, bad("shots.id", "ช็อตนี้ไม่ตรงกับข้อมูลล่าสุด กรุณาโหลดหน้าใหม่")
 		}
 		seen[sh.ID] = true
+		// Names cut short by a model ("@ปั้" for @ปั้น) are written in full; text that did not
+		// change keeps its hash, so a clip made from it never turns stale by this.
+		prevShot := old[sh.ID]
+		fix := func(now, before string) string {
+			if prevShot != nil && now == before {
+				return now
+			}
+			return filmFixMentions(now, elements)
+		}
+		if prevShot != nil {
+			sh.Action, sh.Camera, sh.Audio, sh.Blocking = fix(sh.Action, prevShot.Action), fix(sh.Camera, prevShot.Camera), fix(sh.Audio, prevShot.Audio), fix(sh.Blocking, prevShot.Blocking)
+		} else {
+			sh.Action, sh.Camera, sh.Audio, sh.Blocking = fix(sh.Action, ""), fix(sh.Camera, ""), fix(sh.Audio, ""), fix(sh.Blocking, "")
+		}
 		if sh.Seconds < filmMinSeconds || sh.Seconds > filmMaxSeconds {
 			return nil, bad("shots.seconds", fmt.Sprintf("ความยาวต้องอยู่ระหว่าง %d–%d วินาที", filmMinSeconds, filmMaxSeconds))
 		}
@@ -1150,6 +1164,13 @@ func filmValidateShots(in []req.FilmShotRequest, current []filmShot, elements ma
 		}
 		if sh.Cuts, ok = filmCutsFrom(r.Cuts, sh.Seconds); !ok {
 			return nil, bad("shots.cuts", "ช็อตย่อยในคลิปไม่ถูกต้อง (2–8 ช็อตย่อย และทุกช็อตย่อยต้องมีสิ่งที่เกิดขึ้น)")
+		}
+		for k := range sh.Cuts {
+			before := filmCut{}
+			if prevShot != nil && k < len(prevShot.Cuts) {
+				before = prevShot.Cuts[k]
+			}
+			sh.Cuts[k].Camera, sh.Cuts[k].Action = fix(sh.Cuts[k].Camera, before.Camera), fix(sh.Cuts[k].Action, before.Action)
 		}
 		if len(r.Dialogue) > filmMaxLines {
 			return nil, bad("shots.dialogue", fmt.Sprintf("บทพูดได้ไม่เกิน %d บรรทัด", filmMaxLines))

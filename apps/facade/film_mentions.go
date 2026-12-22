@@ -3,6 +3,7 @@ package facade
 import (
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ez-gen/ez-gen-api/apps/models"
 )
@@ -77,4 +78,71 @@ func filmAttachMentioned(sh *filmShot, elements map[string]*models.FilmElement) 
 		added = append(added, id)
 	}
 	return added
+}
+
+// filmFixMentions repairs element names a model cut short or garbled after @ or #: Thai names
+// often lose their last letter ("@ปั้" for ปั้น) or end in a broken character ("@ปั้?"). A
+// mention that already starts with a full name is left alone; otherwise the name sharing the
+// longest start with it is written in full, when at most two letters are missing and no other
+// name fits as well. Mentions that fit no name stay as written.
+func filmFixMentions(text string, elements map[string]*models.FilmElement) string {
+	if !strings.ContainsAny(text, "@#") {
+		return text
+	}
+	names := make([][]rune, 0, len(elements))
+	for _, el := range elements {
+		if el != nil && strings.TrimSpace(el.Name) != "" {
+			names = append(names, []rune(el.Name))
+		}
+	}
+	if len(names) == 0 {
+		return text
+	}
+	src := []rune(text)
+	var b strings.Builder
+	for i := 0; i < len(src); i++ {
+		b.WriteRune(src[i])
+		if src[i] != '@' && src[i] != '#' {
+			continue
+		}
+		rest := src[i+1:]
+		full, best, bestKept, tie := false, []rune(nil), 0, false
+		for _, n := range names {
+			kept := 0
+			for kept < len(n) && kept < len(rest) && rest[kept] == n[kept] {
+				kept++
+			}
+			if kept == len(n) {
+				full = true
+				break
+			}
+			missing := len(n) - kept
+			if kept < 2 || missing > 2 || kept*2 < len(n) {
+				continue
+			}
+			switch {
+			case best == nil || kept > bestKept:
+				best, bestKept, tie = n, kept, false
+			case kept == bestKept && len(n) != len(best):
+				// The shorter of two names cut at the same place is the likelier one.
+				if len(n) < len(best) {
+					best = n
+				}
+			case kept == bestKept:
+				tie = true
+			}
+		}
+		if full || best == nil || tie {
+			continue
+		}
+		// A broken character left where the cut happened goes with it. Letters glued on after the
+		// cut (Thai has no spaces) stay: they are the next word.
+		end := bestKept
+		if end < len(rest) && (rest[end] == '?' || rest[end] == utf8.RuneError) {
+			end++
+		}
+		b.WriteString(string(best))
+		i += end
+	}
+	return b.String()
 }

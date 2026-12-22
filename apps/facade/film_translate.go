@@ -153,7 +153,8 @@ func (f *FilmFacade) Translate(c context.Context, projectID, user string, in req
 	if total > filmTranslateMaxTotal {
 		return dto.FilmTranslation{}, &StoryFlowValidationError{Field: "texts", Message: "ข้อความรวมยาวเกินไป"}
 	}
-	if _, _, _, e := f.store.Episode(c, projectID, user); e != nil {
+	_, series, _, e := f.store.Episode(c, projectID, user)
+	if e != nil {
 		return dto.FilmTranslation{}, e
 	}
 	out := make([]string, len(in.Texts))
@@ -183,6 +184,15 @@ func (f *FilmFacade) Translate(c context.Context, projectID, user string, in req
 		for i, t := range in.Texts {
 			if out[i] == "" {
 				out[i], _ = filmTranslateCache.get(filmTranslateCacheTo(in.To, maxOf(i)), strings.TrimSpace(t))
+			}
+		}
+	}
+	// The translator sometimes cuts a Thai name short ("@ปั้" for @ปั้น): write names in full.
+	if series != nil {
+		if elements, e := f.store.Elements(c, series.ID.String(), user); e == nil {
+			byID := filmElementMap(elements)
+			for i := range out {
+				out[i] = filmFixMentions(out[i], byID)
 			}
 		}
 	}
