@@ -445,22 +445,22 @@ func filmShotHash(sh *filmShot, elements map[string]*models.FilmElement, style s
 	return base
 }
 
-// filmCutsFrom validates a shot's cuts: none, or 2..filmMaxCuts with an action each. Their times
-// are fitted to the shot's seconds (filmFitCutTimes), never rejected.
+// filmCutsFrom cleans a shot's cuts instead of refusing the save: segments without an action are
+// dropped, over-long camera or action text is clipped to its limit, segments past filmMaxCuts are
+// left out, and fewer than 2 segments mean one continuous shot (no cuts). Their times are fitted to
+// the shot's seconds (filmFitCutTimes). A planner answer or a translation that broke one of these
+// rules used to block saving the whole episode ("ช็อตย่อยในคลิปไม่ถูกต้อง").
 func filmCutsFrom(in []req.FilmCutRequest, seconds int) ([]filmCut, bool) {
-	if len(in) == 0 {
-		return nil, true
-	}
-	if len(in) < 2 || len(in) > filmMaxCuts {
-		return nil, false
-	}
 	out := make([]filmCut, 0, len(in))
 	for _, c := range in {
-		cut := filmCut{Camera: strings.TrimSpace(c.Camera), Action: strings.TrimSpace(c.Action), From: c.From, To: c.To, Same: c.Same && len(out) > 0}
-		if !filmBound(cut.Camera, 0, filmCutCameraMax) || !filmBound(cut.Action, 1, filmCutActionMax) {
-			return nil, false
+		action := directorClipRunes(strings.TrimSpace(c.Action), filmCutActionMax)
+		if action == "" || len(out) == filmMaxCuts {
+			continue
 		}
-		out = append(out, cut)
+		out = append(out, filmCut{Camera: directorClipRunes(strings.TrimSpace(c.Camera), filmCutCameraMax), Action: action, From: c.From, To: c.To, Same: c.Same && len(out) > 0})
+	}
+	if len(out) < 2 {
+		return nil, true
 	}
 	return filmFitCutTimes(out, seconds), true
 }

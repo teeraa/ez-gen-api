@@ -76,10 +76,18 @@ func TestFilmCutsValidation(t *testing.T) {
 	for i := range nine {
 		nine[i].Action = "x"
 	}
-	for _, bad := range [][]req.FilmCutRequest{{{Action: "one"}}, nine, {{Action: "a"}, {Action: "  "}}} {
-		if _, ok := filmCutsFrom(bad, 9); ok {
-			t.Fatalf("invalid cuts accepted: %d", len(bad))
+	// Broken cuts are cleaned, never a reason to refuse the save.
+	for _, one := range [][]req.FilmCutRequest{{{Action: "one"}}, {{Action: "a"}, {Action: "  "}}} {
+		if c, ok := filmCutsFrom(one, 9); !ok || c != nil {
+			t.Fatalf("a single usable segment is a plain shot: %v %v", c, ok)
 		}
+	}
+	if c, ok := filmCutsFrom(nine, 9); !ok || len(c) != filmMaxCuts {
+		t.Fatalf("segments past the limit are left out: %d %v", len(c), ok)
+	}
+	long := []req.FilmCutRequest{{Camera: strings.Repeat("c", filmCutCameraMax+50), Action: strings.Repeat("a", filmCutActionMax+50)}, {Action: "b"}}
+	if c, ok := filmCutsFrom(long, 9); !ok || len([]rune(c[0].Camera)) != filmCutCameraMax || len([]rune(c[0].Action)) != filmCutActionMax {
+		t.Fatal("over-long segment text is clipped")
 	}
 	if filmPlanCuts([]filmPlanCut{{Action: "only one"}, {Action: " "}}) != nil {
 		t.Fatal("the planner's single cut is just a shot")
