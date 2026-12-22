@@ -838,7 +838,7 @@ func (f *FilmFacade) planJob(c context.Context, j *models.FilmJob) error {
 	if in.Mode == filmPlanModeOps {
 		prompt = filmOpsPrompt(&in)
 	}
-	text, e := f.options.Analyzer.Analyze(c, in.Model, prompt)
+	text, e := f.filmAnalyze(c, in.Model, prompt)
 	if e != nil {
 		return f.planFail(c, j, "ผู้ช่วยวางเรื่องไม่สำเร็จ กรุณาลองใหม่", e)
 	}
@@ -1025,7 +1025,7 @@ func filmPlanBusyMessage(message string, cause error) string {
 // outlineJob answers the first request of an empty episode with a story outline to approve.
 func (f *FilmFacade) outlineJob(c context.Context, j *models.FilmJob, in *filmPlanJob) error {
 	prompt := filmOutlinePrompt(in)
-	text, e := f.options.Analyzer.Analyze(c, in.Model, prompt)
+	text, e := f.filmAnalyze(c, in.Model, prompt)
 	if e != nil {
 		return f.planFail(c, j, "ผู้ช่วยวางโครงเรื่องไม่สำเร็จ กรุณาลองใหม่", e)
 	}

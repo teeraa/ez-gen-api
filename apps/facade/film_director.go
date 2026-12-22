@@ -123,7 +123,7 @@ func (f *FilmFacade) directorPlanEnabled(in *filmPlanJob) bool {
 // filmAnalyzeJSON asks the planner and decodes its JSON answer, asking once more when the answer
 // is not valid JSON.
 func (f *FilmFacade) filmAnalyzeJSON(c context.Context, j *models.FilmJob, model, prompt string, out any) error {
-	text, e := f.options.Analyzer.Analyze(c, model, prompt)
+	text, e := f.filmAnalyze(c, model, prompt)
 	if e != nil {
 		return e
 	}
