@@ -190,7 +190,8 @@ func main() {
 		},
 	}))
 	shareHandler.RegisterPublicRoutes(publicV1)
-	handler.NewShowcaseHandler(facade.NewShowcaseFacade(showcaseRepo, storageClient)).RegisterPublicRoutes(publicV1)
+	showcaseFacade := facade.NewShowcaseFacade(showcaseRepo, storageClient)
+	handler.NewShowcaseHandler(showcaseFacade).RegisterPublicRoutes(publicV1)
 
 	// ── API v1 (/api/v1) ──────────────────────────────────────────────────────
 	// Public routes above are registered first, so they answer before JWTAuth runs.
@@ -247,6 +248,13 @@ func main() {
 	directorAnalyzer, directorAnalysisModel, directorStoryReady := directorStoryPlanner(cfg)
 	directorFacade := facade.NewDirectorFacade(repositories.NewDirectorRepository(database, cfg.MaxConcurrentJobsPerUser).SetMaxParallel(cfg.DirectorProjectParallel), studioRepo, storageClient, directorAnalyzer, modelark.NewImageClient(cfg.ArkImageAPIKey, cfg.ArkImageBaseURL, cfg.ArkImageModel), modelRegistry, modelark.NewClient(cfg.ArkAPIKey, cfg.ArkBaseURL), mediaFetcher, facade.DirectorOptions{Enabled: imageEnabled && directorStoryReady, AnalysisModel: directorAnalysisModel, ImageModel: imageModel, StoryPoints: cfg.DirectorStoryPoints, ImagePoints: cfg.DirectorImagePoints, VideoPoints: cfg.DirectorVideoPoints, DraftPoints: cfg.DirectorDraftPoints, MaxImageReferences: cfg.DirectorImageRefs, VideoHumanFaceMode: cfg.DirectorFaceMode, SampleBaseURL: cfg.DirectorSampleBaseURL, VideoEnabled: cfg.ArkAPIKey != "", ReferenceCheck: storage.Reachable, LookDescriber: directorLookDescriber(directorAnalyzer), Processor: videoProcessor, VideoFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchVideo(c, u, 300<<20) }, ImageFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchImage(c, u, 7<<20) }})
 	handler.NewDirectorHandler(directorFacade, cfg.RateLimitJobsPerMinute).RegisterRoutes(apiV1)
+	// Admin-set art-style pictures (admin Home menu) replace the default samples in capabilities.
+	var styleImages modelark.ImageGenerator
+	if imageEnabled {
+		styleImages = modelark.NewImageClient(cfg.ArkImageAPIKey, cfg.ArkImageBaseURL, cfg.ArkImageModel)
+	}
+	styleSampleFacade := facade.NewStyleSampleFacade(repositories.NewStyleSampleRepository(database), storageClient, styleImages)
+	directorFacade.WithStyleSamples(styleSampleFacade.URLs)
 	// ภาพยนตร์ (film menu): separate tables, routes and worker; shares the point wallet and prices.
 	translator, translateModel := filmTranslator(cfg)
 	filmFacade := facade.NewFilmFacade(repositories.NewFilmRepository(database), storageClient, modelark.NewImageClient(cfg.ArkImageAPIKey, cfg.ArkImageBaseURL, cfg.ArkImageModel), modelark.NewClient(cfg.ArkAPIKey, cfg.ArkBaseURL), mediaFetcher, facade.FilmOptions{Enabled: imageEnabled, ImageModel: imageModel, FaceDescriber: directorLookDescriber(directorAnalyzer), ImageFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchImage(c, u, 7<<20) }, FaceRecipe: cfg.FilmFaceRecipe, VideoHumanFaceMode: cfg.FilmFaceMode, ImagePoints: cfg.DirectorImagePoints, VideoPoints: cfg.DirectorVideoPoints, DraftPoints: cfg.DirectorDraftPoints, VideoEnabled: cfg.ArkAPIKey != "", ReferenceCheck: storage.Reachable, Processor: videoProcessor, Analyzer: directorAnalyzer, AnalysisModel: directorAnalysisModel, PlanPoints: cfg.DirectorStoryPoints, DirectorAgent: cfg.FilmDirectorAgent, DirectorAudit: cfg.FilmDirectorAudit, Translator: translator, TranslateModel: translateModel, VoiceFirst: true, Master: videoprocessing.MasterAudio, VideoFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchVideo(c, u, 300<<20) }, MusicFetch: func(c context.Context, u string) ([]byte, string, error) {
@@ -306,7 +314,11 @@ func main() {
 	handler.NewTikTokHandler(facade.NewTikTokFacade(tiktokClient, repositories.NewTikTokRepository(database), marketplaceRepo, marketplaceOptions.Jobs, cfg.JWTSecret)).RegisterRoutes(apiV1)
 
 	// Dashboard and cross-menu work library (/api/v1/overview): read-only counts and finished work.
-	handler.NewOverviewHandler(facade.NewOverviewFacade(repositories.NewOverviewRepository(database), storageClient)).RegisterRoutes(apiV1)
+	overviewRepo := repositories.NewOverviewRepository(database)
+	handler.NewOverviewHandler(facade.NewOverviewFacade(overviewRepo, storageClient)).RegisterRoutes(apiV1)
+
+	// Landing page curation for admins (/api/v1/admin/showcase): the role is read from users.role.
+	handler.NewShowcaseAdminHandler(facade.NewShowcaseAdminFacade(repositories.NewShowcaseAdminRepository(database), studioRepo, storageClient, showcaseFacade, overviewRepo.FilmEpisodes), styleSampleFacade).RegisterRoutes(apiV1)
 
 	// ── Background workers ────────────────────────────────────────────────────
 	ctx, cancel := context.WithCancel(context.Background())

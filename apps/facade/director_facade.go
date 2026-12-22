@@ -99,11 +99,34 @@ type DirectorFacade struct {
 	video    modelark.Client
 	fetcher  mediaFetcher
 	options  DirectorOptions
+	// styleSamples returns admin-set style pictures by style id (see StyleSampleFacade).
+	styleSamples func(context.Context) map[string]string
 }
 
 // A nil video client or fetcher leaves the storyboard usable and reports video as unavailable.
 func NewDirectorFacade(s directorStore, a storyFlowAssets, st mediaStorage, n modelark.StoryFlowAnalyzer, i modelark.ImageGenerator, r *modelark.Registry, v modelark.Client, fe mediaFetcher, o DirectorOptions) *DirectorFacade {
 	return &DirectorFacade{store: s, assets: a, storage: st, analyzer: n, images: i, registry: r, video: v, fetcher: fe, options: o}
+}
+
+// WithStyleSamples lets admin-set pictures replace the default style samples in capabilities.
+func (f *DirectorFacade) WithStyleSamples(samples func(context.Context) map[string]string) *DirectorFacade {
+	f.styleSamples = samples
+	return f
+}
+
+// CapabilitiesFor is Capabilities with the admin-set style pictures, for the capabilities endpoint.
+func (f *DirectorFacade) CapabilitiesFor(ctx context.Context) dto.DirectorCapabilities {
+	c := f.Capabilities()
+	if f.styleSamples == nil {
+		return c
+	}
+	samples := f.styleSamples(ctx)
+	for i := range c.Styles {
+		if u, ok := samples[c.Styles[i].Value]; ok {
+			c.Styles[i].SampleImageURL = u
+		}
+	}
+	return c
 }
 
 // Director offers explicit Seedance generations. They bypass the registry's ARK_DEFAULT_MODEL

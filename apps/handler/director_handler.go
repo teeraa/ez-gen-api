@@ -25,7 +25,7 @@ func NewDirectorHandler(facade *f.DirectorFacade, rate int) *DirectorHandler {
 }
 func (h *DirectorHandler) RegisterRoutes(r fiber.Router) {
 	g := r.Group("/director")
-	g.Get("/capabilities", func(c *fiber.Ctx) error { return utils.Success(c, 200, h.facade.Capabilities()) })
+	g.Get("/capabilities", func(c *fiber.Ctx) error { return utils.Success(c, 200, h.facade.CapabilitiesFor(c.Context())) })
 	g.Get("/points", func(c *fiber.Ctx) error {
 		v, e := h.facade.Points(c.Context(), productionUser(c))
 		if e != nil {

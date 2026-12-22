@@ -26,6 +26,17 @@ type ShowcaseRow struct {
 	FilmDocument []byte
 }
 
+// showcaseServable is when an item may be shown publicly. A job needs its owner's consent:
+// the owner curated it (an admin picking their own work) or keeps an active share link. A film
+// shot must be curated by its episode's owner. An uploaded file is the admin's own.
+const showcaseServable = `(si.job_id IS NOT NULL
+			AND j.deleted_at IS NULL AND j.status = ? AND j.output_media_key IS NOT NULL
+			AND (j.user_id = si.created_by OR EXISTS (SELECT 1 FROM video_shares vs
+				WHERE vs.job_id = j.id AND vs.user_id = j.user_id AND vs.revoked_at IS NULL)))
+		OR (si.film_project_id IS NOT NULL
+			AND dp.deleted_at IS NULL AND fe.project_id IS NOT NULL AND fe.user_id = si.created_by)
+		OR (si.media_key IS NOT NULL)`
+
 type ShowcaseRepository interface {
 	// ListPublic returns active items whose job succeeded, is not deleted, has a
 	// stored output and still has an active share link chosen by its owner, plus
@@ -44,22 +55,17 @@ func (r *showcaseRepository) ListPublic(ctx context.Context, limit int) ([]Showc
 	err := r.db.WithContext(ctx).
 		Table("showcase_items AS si").
 		Select(`si.id, si.title, si.slot, si.subtitle,
-			COALESCE(j.aspect_ratio, ds.aspect_ratio, '') AS aspect_ratio,
-			COALESCE(j.duration_seconds, 0) AS duration_seconds,
-			COALESCE(j.output_media_key, '') AS output_media_key, j.output_thumb_key, j.output_media_type,
+			COALESCE(j.aspect_ratio, ds.aspect_ratio, si.aspect_ratio, '') AS aspect_ratio,
+			COALESCE(j.duration_seconds, si.duration_seconds, 0) AS duration_seconds,
+			COALESCE(j.output_media_key, si.media_key, '') AS output_media_key, j.output_thumb_key,
+			COALESCE(j.output_media_type, si.media_type) AS output_media_type,
 			si.film_shot_id, fe.document AS film_document`).
 		Joins("LEFT JOIN video_generation_jobs j ON j.id = si.job_id").
 		Joins("LEFT JOIN director_projects dp ON dp.id = si.film_project_id").
 		Joins("LEFT JOIN director_series ds ON ds.id = dp.series_id").
 		Joins("LEFT JOIN film_episodes fe ON fe.project_id = si.film_project_id").
 		Where("si.is_active").
-		Where(`(si.job_id IS NOT NULL
-			AND j.deleted_at IS NULL AND j.status = ? AND j.output_media_key IS NOT NULL
-			AND EXISTS (SELECT 1 FROM video_shares vs
-				WHERE vs.job_id = j.id AND vs.user_id = j.user_id AND vs.revoked_at IS NULL))
-		OR (si.film_project_id IS NOT NULL
-			AND dp.deleted_at IS NULL AND fe.project_id IS NOT NULL AND fe.user_id = si.created_by)`,
-			models.JobStatusSucceeded).
+		Where(showcaseServable, models.JobStatusSucceeded).
 		Order("si.slot ASC, si.sort_order ASC, si.created_at DESC").
 		Limit(limit).
 		Scan(&rows).Error

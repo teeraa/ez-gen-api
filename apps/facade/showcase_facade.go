@@ -24,6 +24,8 @@ const (
 // ShowcaseFacade serves curated landing-page videos with short-lived signed URLs.
 type ShowcaseFacade interface {
 	List(ctx context.Context) ([]dto.ShowcaseItemDTO, error)
+	// Invalidate drops the cached list so an admin change shows on the next request.
+	Invalidate()
 }
 
 type showcaseStorage interface {
@@ -98,6 +100,12 @@ func (f *showcaseFacade) List(ctx context.Context) ([]dto.ShowcaseItemDTO, error
 		f.cacheTTL = showcaseEmptyCacheTTL
 	}
 	return items, nil
+}
+
+func (f *showcaseFacade) Invalidate() {
+	f.mu.Lock()
+	f.cached = nil
+	f.mu.Unlock()
 }
 
 // showcaseFilmClip finds a film-menu shot's finished clip in its episode document.
