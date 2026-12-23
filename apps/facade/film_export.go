@@ -58,22 +58,10 @@ type filmExportJob struct {
 	Music *filmMusic     `json:"music,omitempty"`
 	// Dubs match ClipKeys: a clip whose dialogue lines were moved is mixed again from its raw clip.
 	Dubs []*filmExportDub `json:"dubs,omitempty"`
-	// Finish grades the merged film (videoprocessing.FinishFilm for live-action styles).
-	Finish string `json:"finish,omitempty"`
 	// Blends match ClipKeys: the transition into each clip (film_blend.go); the first is empty.
 	Blends []filmBlend `json:"blends,omitempty"`
 	// Sounds match ClipKeys: the library sound under each clip (film_sound.go), or nil.
 	Sounds []*filmExportSound `json:"sounds,omitempty"`
-}
-
-// filmFinish is the post grade an episode's export gets: live-action styles are finished like
-// film (print look, halation, grain) so generated clips stop looking generated; drawn styles
-// keep their own colours.
-func filmFinish(style string) string {
-	if filmFilmed(style) {
-		return videoprocessing.FinishFilm
-	}
-	return ""
 }
 
 // filmExportClips lists the succeeded clips in shot order and the matching subtitle text.
@@ -221,7 +209,7 @@ func (f *FilmFacade) RequestExport(c context.Context, projectID, user string, in
 		if music != nil && f.options.MusicFetch == nil {
 			music = nil
 		}
-		raw, e := json.Marshal(filmExportJob{ClipKeys: keys, Captions: filmExportCaptions(&d), Burn: in.Subtitles, Resolution: filmExportResolution(&d, s.Resolution), Ratio: s.AspectRatio, Trims: filmExportTrims(&d), Music: music, Dubs: filmExportDubs(&d), Finish: filmFinish(s.Style), Blends: filmExportBlends(&d), Sounds: filmExportSounds(&d)})
+		raw, e := json.Marshal(filmExportJob{ClipKeys: keys, Captions: filmExportCaptions(&d), Burn: in.Subtitles, Resolution: filmExportResolution(&d, s.Resolution), Ratio: s.AspectRatio, Trims: filmExportTrims(&d), Music: music, Dubs: filmExportDubs(&d), Blends: filmExportBlends(&d), Sounds: filmExportSounds(&d)})
 		if e != nil {
 			return nil, e
 		}
@@ -398,14 +386,21 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 	}
 	// With mastering the music is mixed in the master pass, ducked under dialogue.
 	mergeMusic := music
-	if f.options.Master != nil {
+	mastered := f.options.Master != nil && len(music) > 0
+	if mastered {
 		mergeMusic = nil
 	}
 	// Library sounds are placed effects, mixed with the clips (never ducked like the music bed).
 	mergeTracks := append(append([]videoprocessing.AudioTrack{}, sfx...), mergeMusic...)
 	var data []byte
-	if len(clips) <= filmMergeBatch {
-		data, e = f.options.Processor.Merge(c, videoprocessing.MergeRequest{Clips: clips, OutputResolution: in.Resolution, OutputAspectRatio: in.Ratio, AudioVolume: 1, AudioTracks: mergeTracks, Finish: in.Finish, Subtitles: burn, Fast: true})
+	joined := false
+	if burn == "" {
+		data, joined = f.exportJoin(c, j, clips, mergeTracks, dir)
+	}
+	if joined {
+		// The clips' own picture, untouched.
+	} else if len(clips) <= filmMergeBatch {
+		data, e = f.options.Processor.Merge(c, videoprocessing.MergeRequest{Clips: clips, OutputResolution: in.Resolution, OutputAspectRatio: in.Ratio, AudioVolume: 1, AudioTracks: mergeTracks, Subtitles: burn, Fast: true})
 	} else {
 		parts := []videoprocessing.Clip{}
 		for start := 0; start < len(clips) && e == nil; start += filmMergeBatch {
@@ -414,7 +409,7 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 			// A batch starts with a plain clip; the transition into it joins the batches below.
 			batch := append([]videoprocessing.Clip(nil), clips[start:end]...)
 			batch[0].Transition, batch[0].TransitionDuration = "", 0
-			part, e = f.options.Processor.Merge(c, videoprocessing.MergeRequest{Clips: batch, OutputResolution: in.Resolution, OutputAspectRatio: in.Ratio, AudioVolume: 1, Finish: in.Finish, Fast: true})
+			part, e = f.options.Processor.Merge(c, videoprocessing.MergeRequest{Clips: batch, OutputResolution: in.Resolution, OutputAspectRatio: in.Ratio, AudioVolume: 1, Fast: true})
 			if e == nil {
 				path := filepath.Join(dir, fmt.Sprintf("part-%02d.mp4", start/filmMergeBatch))
 				if e = os.WriteFile(path, part, 0o600); e == nil {
@@ -429,7 +424,7 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 	if e != nil || len(data) == 0 {
 		return f.exportFail(c, j, "รวมภาพยนตร์ไม่สำเร็จ กรุณาลองใหม่", fmt.Errorf("merge %d clips: %v", len(clips), e))
 	}
-	if f.options.Master != nil {
+	if mastered {
 		if e = progress(80); e != nil {
 			return e
 		}
@@ -456,6 +451,26 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 	return f.exportState(c, j, "succeeded", func(x *filmExport) {
 		x.Status, x.Progress, x.Key, x.FailureMessage, x.Captions = "succeeded", 100, key, nil, len(cues) > 0
 	})
+}
+
+// filmJoin is replaced in tests so they need no ffmpeg.
+var filmJoin = videoprocessing.JoinCopy
+
+// exportJoin joins the clips as they are, without encoding the picture. It reports false when
+// something in the film needs the picture encoded (trims, transitions, clips of different sizes),
+// so the export merges it instead.
+func (f *FilmFacade) exportJoin(c context.Context, j *models.FilmJob, clips []videoprocessing.Clip, tracks []videoprocessing.AudioTrack, dir string) ([]byte, bool) {
+	path := filepath.Join(dir, "joined.mp4")
+	e := filmJoin(c, clips, tracks, path)
+	var data []byte
+	if e == nil {
+		data, e = os.ReadFile(path)
+	}
+	if e != nil {
+		log.Printf("film: export job=%s encodes the picture: %v", j.ID, e)
+		return nil, false
+	}
+	return data, len(data) > 0
 }
 
 // masterExport runs the audio master (Options.Master) over the merged film.

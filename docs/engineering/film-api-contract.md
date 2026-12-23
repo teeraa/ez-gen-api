@@ -95,6 +95,13 @@ clipCount, skipped, subtitles, failureMessage}`. `stale` is true when the set of
 changed after the export was made. Errors: 409 `EXPORT_BUSY`, 409 `VIDEO_INCOMPLETE` (no
 finished clip), 503 `EXPORT_UNAVAILABLE`.
 
+**Clips are joined as they are (2026-12-23).** The export copies every clip's picture without scaling,
+grading or encoding (`videoprocessing.JoinCopy`); only the audio is encoded, with library sounds and
+music mixed in. The film-look finish is gone, and the audio master below runs only when the episode has
+a music bed. The picture is encoded (`Merge`, as before, without a finish) only when it has to be: burned
+subtitles, trims, transitions, or clips that were not encoded alike (size, frame rate, H.264 settings).
+The API log then says why: `film: export job=… encodes the picture: …`.
+
 ## Voices and re-dubbing (2026-11-23, `migrations/041_film_redub.sql`)
 
 Every character in a shot needs a voice: `POST .../shots/:shot/video` (draft/full) → 422 `VOICE_REQUIRED`.
@@ -296,6 +303,7 @@ their own in the Skills menu.
 
 ## Export audio master (2026-11-25)
 
+- Since 2026-12-23 this runs only for episodes with a music bed.
 - After the merge, `FilmOptions.Master` (`videoprocessing.MasterAudio`, on in main.go) rewrites the
   film's audio; the video stream is copied, not re-encoded. The music bed is no longer mixed flat by
   the merge but in this pass, **ducked under dialogue**: a sidechain compressor keyed on the film's own

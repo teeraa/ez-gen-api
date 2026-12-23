@@ -3,8 +3,6 @@ package facade
 import (
 	"math"
 	"testing"
-
-	"github.com/ez-gen/ez-gen-api/apps/services/videoprocessing"
 )
 
 func TestFilmExportClips(t *testing.T) {
@@ -61,14 +59,6 @@ func TestFilmExportCaptionsUseDubbedTimesAndMovedLines(t *testing.T) {
 	got := filmExportCaptions(&d)
 	if len(got) != 2 || len(got[0]) != 1 || !got[0][0].Timed || got[0][0].At != 2 || got[1][0].Timed || got[1][0].Text != "สอง" {
 		t.Fatalf("captions %+v", got)
-	}
-}
-
-func TestFilmFinishByStyle(t *testing.T) {
-	for style, want := range map[string]string{"cinematic": videoprocessing.FinishFilm, "realistic": videoprocessing.FinishFilm, "anime": "", "": ""} {
-		if got := filmFinish(style); got != want {
-			t.Errorf("filmFinish(%q) = %q, want %q", style, got, want)
-		}
 	}
 }
 

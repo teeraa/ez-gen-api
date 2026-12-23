@@ -141,33 +141,16 @@ func (p *FFmpegProcessor) Merge(ctx context.Context, req MergeRequest) ([]byte, 
 		}
 		args = append(args, "-i", *req.AudioPath)
 	}
-	if len(req.AudioTracks) > 20 {
-		return nil, fmt.Errorf("too many audio tracks")
-	}
 	next := len(req.Clips)
 	if bg {
 		next++
 	}
-	tracks := []audioInput{}
-	for i, t := range req.AudioTracks {
-		if !finite(t.TrimStart) || !finite(t.TrimEnd) || !finite(t.At) || !finite(t.Volume) || t.TrimStart < 0 || t.TrimEnd <= t.TrimStart || t.At < 0 || t.Volume < 0 || t.Volume > 1 {
-			return nil, fmt.Errorf("audio track %d invalid timing or volume", i)
-		}
-		if !validFades(t.FadeIn, t.FadeOut, t.TrimEnd-t.TrimStart) {
-			return nil, fmt.Errorf("audio track %d invalid fade", i)
-		}
-		// Tracks with less than 1 ms left before the end would yield an empty atrim.
-		if total-t.At < minTimelineItem-1e-9 {
-			continue
-		}
-		info, e := probe(ctx, t.Path)
-		if e != nil || !info.Audio || t.TrimEnd > info.Duration+0.001 {
-			return nil, fmt.Errorf("audio track %d invalid source", i)
-		}
-		args = append(args, "-i", t.Path)
-		tracks = append(tracks, audioInput{index: next, track: t})
-		next++
+	trackArgs, tracks, e := trackInputs(ctx, req.AudioTracks, total, next)
+	if e != nil {
+		return nil, e
 	}
+	args = append(args, trackArgs...)
+	next += len(tracks)
 	parts := []string{}
 	for i, c := range req.Clips {
 		if c.Look.ZoomTo > 0 {
@@ -548,6 +531,34 @@ func audioFadeFilters(in, out, length float64) string {
 type audioInput struct {
 	index int
 	track AudioTrack
+}
+
+// trackInputs checks the timeline tracks and returns their input arguments, numbered from next.
+func trackInputs(ctx context.Context, list []AudioTrack, total float64, next int) ([]string, []audioInput, error) {
+	if len(list) > 20 {
+		return nil, nil, fmt.Errorf("too many audio tracks")
+	}
+	args, tracks := []string{}, []audioInput{}
+	for i, t := range list {
+		if !finite(t.TrimStart) || !finite(t.TrimEnd) || !finite(t.At) || !finite(t.Volume) || t.TrimStart < 0 || t.TrimEnd <= t.TrimStart || t.At < 0 || t.Volume < 0 || t.Volume > 1 {
+			return nil, nil, fmt.Errorf("audio track %d invalid timing or volume", i)
+		}
+		if !validFades(t.FadeIn, t.FadeOut, t.TrimEnd-t.TrimStart) {
+			return nil, nil, fmt.Errorf("audio track %d invalid fade", i)
+		}
+		// Tracks with less than 1 ms left before the end would yield an empty atrim.
+		if total-t.At < minTimelineItem-1e-9 {
+			continue
+		}
+		info, e := probe(ctx, t.Path)
+		if e != nil || !info.Audio || t.TrimEnd > info.Duration+0.001 {
+			return nil, nil, fmt.Errorf("audio track %d invalid source", i)
+		}
+		args = append(args, "-i", t.Path)
+		tracks = append(tracks, audioInput{index: next, track: t})
+		next++
+	}
+	return args, tracks, nil
 }
 
 // minTimelineItem is the shortest audio/text span rendered (1 ms).
