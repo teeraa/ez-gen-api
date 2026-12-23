@@ -157,12 +157,12 @@ func (h *FilmHandler) RegisterRoutes(r fiber.Router) {
 		v, e := h.facade.UpdateMusic(c.Context(), c.Params("id"), productionUser(c), in)
 		return respond(c, 200, v, e)
 	})
-	g.Put("/episodes/:id/shots/:shotId/sound", func(c *fiber.Ctx) error {
-		var in req.FilmShotSoundRequest
+	g.Put("/episodes/:id/sounds", func(c *fiber.Ctx) error {
+		var in req.FilmSoundRequest
 		if e := storyFlowBody(c, &in); e != nil {
 			return filmHTTPError(c, e)
 		}
-		v, e := h.facade.SetShotSound(c.Context(), c.Params("id"), c.Params("shotId"), productionUser(c), in)
+		v, e := h.facade.SetSound(c.Context(), c.Params("id"), productionUser(c), in)
 		return respond(c, 200, v, e)
 	})
 	g.Put("/episodes/:id/blend", func(c *fiber.Ctx) error {

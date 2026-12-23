@@ -273,7 +273,7 @@ type filmShot struct {
 	// export only, so it never makes the video stale.
 	Blend        string  `json:"blend,omitempty"`
 	BlendSeconds float64 `json:"blendSeconds,omitempty"`
-	// Sound is a library sound placed under the shot (film_sound.go); studio and export only.
+	// Sound is a library sound from when sounds belonged to shots; filmDecode moves it to Sounds.
 	Sound *filmShotSound `json:"sound,omitempty"`
 	Video *filmVideo     `json:"video,omitempty"`
 }
@@ -286,6 +286,8 @@ type filmDocument struct {
 	TargetSeconds int            `json:"targetSeconds,omitempty"`
 	Export        *filmExport    `json:"export,omitempty"`
 	Music         *filmMusic     `json:"music,omitempty"`
+	// Sounds are the library sounds on the film (film_sound.go).
+	Sounds []filmSound `json:"sounds,omitempty"`
 	// Drafts holds each shot's latest successful draft task, kept apart from the shot's video so a
 	// failed finalize can be retried. Provider task ids stay server-side.
 	Drafts map[string]filmDraft `json:"drafts,omitempty"`
@@ -374,6 +376,7 @@ func filmDecode(ep *models.FilmEpisode) (filmDocument, error) {
 	if d.Shots == nil {
 		d.Shots = []filmShot{}
 	}
+	filmAdoptShotSounds(&d)
 	return d, nil
 }
 
@@ -887,7 +890,7 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 	out.ExportAvailable = f.options.Processor != nil && f.options.VideoFetch != nil
 	out.RedubAvailable = f.redubAvailable()
 	if m := d.Music; m != nil {
-		out.Music = &dto.FilmMusic{Name: m.Name, Seconds: m.Seconds, Volume: m.Volume, Start: m.Start, TrimIn: m.TrimIn, Length: m.Length}
+		out.Music = &dto.FilmMusic{Name: m.Name, Seconds: m.Seconds, Volume: m.Volume, Start: m.Start, TrimIn: m.TrimIn, Length: m.Length, FadeIn: m.FadeIn, FadeOut: m.FadeOut}
 		if f.storage != nil {
 			u, t, e := signOptional(c, f.storage.SignedURL, m.Key, time.Hour)
 			if e != nil {
@@ -895,6 +898,9 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 			}
 			out.Music.URL, out.Music.ExpiresAt = u, t
 		}
+	}
+	if out.Sounds, e = f.soundsDTO(c, &d); e != nil {
+		return out, e
 	}
 	if x := d.Export; x != nil {
 		ex := &dto.FilmExport{Status: x.Status, Progress: x.Progress, ClipCount: x.ClipCount, Skipped: x.Skipped, Subtitles: x.Subtitles, FailureMessage: x.FailureMessage, Stale: x.Status == "succeeded" && x.Source != filmExportSourceOf(&d)}
@@ -935,11 +941,6 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 			lines = append(lines, dto.FilmLine{SpeakerID: l.SpeakerID, Line: l.Line, Delivery: l.Delivery, Emotion: l.Emotion, At: l.At})
 		}
 		item := dto.FilmShot{ID: sh.ID, Index: i, Seconds: sh.Seconds, Start: start, Transition: sh.Transition, CharacterIDs: filmNonNil(sh.CharacterIDs), LocationID: sh.LocationID, PropIDs: filmNonNil(sh.PropIDs), Action: sh.Action, Camera: sh.Camera, Dialogue: lines, Audio: sh.Audio, Blocking: sh.Blocking, Cuts: filmCutsDTO(sh.Cuts), TrimIn: sh.TrimIn, TrimOut: sh.TrimOut, LineAt: sh.LineAt, Blend: sh.Blend, BlendSeconds: sh.BlendSeconds}
-		snd, e := f.shotSoundDTO(c, sh.Sound)
-		if e != nil {
-			return out, e
-		}
-		item.Sound = snd
 		start += sh.Seconds
 		if v := sh.Video; v != nil {
 			hash := filmShotHash(sh, byID, s.Style)
@@ -1076,10 +1077,6 @@ func filmValidateShots(in []req.FilmShotRequest, current []filmShot, elements ma
 		}
 		if sh.LineAt, ok = filmLineAt(r.LineAt, sh.Seconds); !ok {
 			return nil, bad("shots.lineAt", "ตำแหน่งบทพูดบนไทม์ไลน์เกินความยาวช็อต")
-		}
-		// The library sound is set on its own endpoint; a shot save keeps it.
-		if prev := old[sh.ID]; prev != nil {
-			sh.Sound = prev.Sound
 		}
 		if sh.Blend, sh.BlendSeconds, ok = filmCleanBlend(r.Blend, r.BlendSeconds, true); !ok {
 			return nil, bad("shots.blend", fmt.Sprintf("เอฟเฟกต์รอยต่อไม่ถูกต้อง (ยาว %.1f–%.0f วินาที)", filmBlendMinSeconds, filmBlendMaxSeconds))

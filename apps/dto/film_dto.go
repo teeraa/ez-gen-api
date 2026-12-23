@@ -129,22 +129,18 @@ type FilmShot struct {
 	TrimOut      float64    `json:"trimOut"`
 	LineAt       []float64  `json:"lineAt"`
 	// Blend joins the previous clip to this one ("" = episode default, "none" = hard cut).
-	Blend        string  `json:"blend"`
-	BlendSeconds float64 `json:"blendSeconds"`
-	// Sound is a library sound played under the shot; nil when none.
-	Sound *FilmShotSound `json:"sound"`
-	Video *FilmShotVideo `json:"video"`
+	Blend        string         `json:"blend"`
+	BlendSeconds float64        `json:"blendSeconds"`
+	Video        *FilmShotVideo `json:"video"`
 }
 
-// FilmShotSound is a sound-library file (sound effect or music) placed under one shot.
-type FilmShotSound struct {
-	ID        string     `json:"id"`
-	Name      string     `json:"name"`
-	Kind      string     `json:"kind"`
-	Seconds   float64    `json:"seconds"`
-	Volume    float64    `json:"volume"`
-	URL       *string    `json:"url"`
-	ExpiresAt *time.Time `json:"expiresAt"`
+// FilmSound is a sound-library file (sound effect or music) placed on the film like the music track.
+// ID is this placement, SoundID the library sound.
+type FilmSound struct {
+	ID      string `json:"id"`
+	SoundID string `json:"soundId"`
+	Kind    string `json:"kind"`
+	FilmMusic
 }
 
 // FilmBlend is a shot transition: an xfade name and its length in seconds.
@@ -161,6 +157,8 @@ type FilmMusic struct {
 	Start     float64    `json:"start"`
 	TrimIn    float64    `json:"trimIn"`
 	Length    float64    `json:"length"`
+	FadeIn    *float64   `json:"fadeIn"`  // null = automatic
+	FadeOut   *float64   `json:"fadeOut"` // null = automatic
 	URL       *string    `json:"url"`
 	ExpiresAt *time.Time `json:"expiresAt"`
 }
@@ -205,6 +203,8 @@ type FilmEpisode struct {
 	Export           *FilmExport   `json:"export"`
 	ExportAvailable  bool          `json:"exportAvailable"`
 	Music            *FilmMusic    `json:"music"`
+	// Sounds are the library sounds on the film.
+	Sounds []FilmSound `json:"sounds"`
 	// Blend is the default transition between shots (PUT /film/episodes/:id/blend); nil = hard cuts.
 	Blend *FilmBlend `json:"blend"`
 	// RedubShots clips can take their characters' current voices for RedubPoints points.

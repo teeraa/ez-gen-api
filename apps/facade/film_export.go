@@ -60,8 +60,8 @@ type filmExportJob struct {
 	Dubs []*filmExportDub `json:"dubs,omitempty"`
 	// Blends match ClipKeys: the transition into each clip (film_blend.go); the first is empty.
 	Blends []filmBlend `json:"blends,omitempty"`
-	// Sounds match ClipKeys: the library sound under each clip (film_sound.go), or nil.
-	Sounds []*filmExportSound `json:"sounds,omitempty"`
+	// SoundTracks are the library sounds on the film (film_sound.go).
+	SoundTracks []filmSound `json:"soundTracks,omitempty"`
 }
 
 // filmExportClips lists the succeeded clips in shot order and the matching subtitle text.
@@ -209,7 +209,7 @@ func (f *FilmFacade) RequestExport(c context.Context, projectID, user string, in
 		if music != nil && f.options.MusicFetch == nil {
 			music = nil
 		}
-		raw, e := json.Marshal(filmExportJob{ClipKeys: keys, Captions: filmExportCaptions(&d), Burn: in.Subtitles, Resolution: filmExportResolution(&d, s.Resolution), Ratio: s.AspectRatio, Trims: filmExportTrims(&d), Music: music, Dubs: filmExportDubs(&d), Blends: filmExportBlends(&d), Sounds: filmExportSounds(&d)})
+		raw, e := json.Marshal(filmExportJob{ClipKeys: keys, Captions: filmExportCaptions(&d), Burn: in.Subtitles, Resolution: filmExportResolution(&d, s.Resolution), Ratio: s.AspectRatio, Trims: filmExportTrims(&d), Music: music, Dubs: filmExportDubs(&d), Blends: filmExportBlends(&d), SoundTracks: d.Sounds})
 		if e != nil {
 			return nil, e
 		}
@@ -287,7 +287,7 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 	filmLength := 0.0
 	// Transitions overlap clips, so every clip's kept length is needed to place them.
 	blended := filmBlended(in.Blends)
-	sounded := filmHasSounds(in.Sounds)
+	sounded := len(in.SoundTracks) > 0
 	measure := in.Music != nil || captioned || blended || sounded
 	kept := make([]float64, len(in.ClipKeys))
 	// Clips are fetched (and old dubbed clips re-mixed) a few at a time: one by one, a long film
@@ -372,7 +372,7 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 	if e != nil {
 		return f.exportFail(c, j, "โหลดเพลงประกอบไม่ได้ กรุณาลองใหม่", e)
 	}
-	sfx, e := f.exportSounds(c, in.Sounds, spans, dir)
+	sfx, e := f.exportSounds(c, in.SoundTracks, filmLength, dir)
 	if e != nil {
 		return f.exportFail(c, j, "โหลดเสียงประกอบจากคลังไม่ได้ กรุณาลองใหม่", e)
 	}
@@ -573,8 +573,28 @@ func (f *FilmFacade) exportRedub(c context.Context, x *filmExportDub, dir string
 	return f.mixLines(c, rawPath, lines, in.Resolution, in.Ratio, false, x.Ambience, true)
 }
 
-// filmMusicTrack cuts the song to its trimmed span and to the film: a short fade-in when the
-// song starts part-way, and a fade-out at its end.
+// filmMusicFades are the fades of a song that plays for play seconds. Unset ones are automatic: a
+// short fade-in when the song starts part-way, and up to 2 s out at its end. Fades longer than the
+// song together are shortened in proportion.
+func filmMusicFades(m *filmMusic, from, play float64) (float64, float64) {
+	in, out := 0.0, min(2, play/4)
+	if from > 0 {
+		in = min(0.5, play/4)
+	}
+	if m.FadeIn != nil {
+		in = *m.FadeIn
+	}
+	if m.FadeOut != nil {
+		out = *m.FadeOut
+	}
+	if in+out > play {
+		scale := play / (in + out)
+		in, out = in*scale, out*scale
+	}
+	return in, out
+}
+
+// filmMusicTrack cuts the song to its trimmed span and to the film, with its fades.
 func filmMusicTrack(m *filmMusic, seconds, film float64) (videoprocessing.AudioTrack, bool) {
 	from := min(max(0, m.TrimIn), seconds)
 	play := seconds - from
@@ -585,9 +605,7 @@ func filmMusicTrack(m *filmMusic, seconds, film float64) (videoprocessing.AudioT
 	if play < 0.1 {
 		return videoprocessing.AudioTrack{}, false
 	}
-	t := videoprocessing.AudioTrack{TrimStart: from, TrimEnd: from + play, At: m.Start, Volume: m.Volume, FadeOut: min(2, play/4)}
-	if from > 0 {
-		t.FadeIn = min(0.5, play/4)
-	}
+	t := videoprocessing.AudioTrack{TrimStart: from, TrimEnd: from + play, At: m.Start, Volume: m.Volume}
+	t.FadeIn, t.FadeOut = filmMusicFades(m, from, play)
 	return t, true
 }

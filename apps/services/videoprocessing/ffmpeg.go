@@ -533,9 +533,12 @@ type audioInput struct {
 	track AudioTrack
 }
 
+// MaxAudioTracks is how many timeline audio tracks one merge mixes.
+const MaxAudioTracks = 120
+
 // trackInputs checks the timeline tracks and returns their input arguments, numbered from next.
 func trackInputs(ctx context.Context, list []AudioTrack, total float64, next int) ([]string, []audioInput, error) {
-	if len(list) > 20 {
+	if len(list) > MaxAudioTracks {
 		return nil, nil, fmt.Errorf("too many audio tracks")
 	}
 	args, tracks := []string{}, []audioInput{}

@@ -39,7 +39,13 @@ type filmMusic struct {
 	// TrimIn skips the first seconds of the song; Length cuts how long it plays (0 = to the song's end).
 	TrimIn float64 `json:"trimIn,omitempty"`
 	Length float64 `json:"length,omitempty"`
+	// FadeIn and FadeOut are seconds, 0 = none; nil = automatic (see filmMusicFades).
+	FadeIn  *float64 `json:"fadeIn,omitempty"`
+	FadeOut *float64 `json:"fadeOut,omitempty"`
 }
+
+// filmMusicFadeMax is the longest fade the audio processor takes.
+const filmMusicFadeMax = 10.0
 
 type filmClipTrim struct {
 	In  float64 `json:"in,omitempty"`
@@ -138,14 +144,14 @@ func filmExportTrims(d *filmDocument) []filmClipTrim {
 func filmExportSourceOf(d *filmDocument) string {
 	base := filmExportSourceBase(d)
 	// Transitions join the hash only when used, so exports without them keep their hash.
-	blends, sounds := filmExportBlends(d), filmExportSounds(d)
+	blends := filmExportBlends(d)
 	switch {
-	case filmHasSounds(sounds):
+	case len(d.Sounds) > 0:
 		return storyHash(struct {
 			Base   string
 			Blends []filmBlend
-			Sounds []*filmExportSound
-		}{base, blends, sounds})
+			Sounds []filmSound
+		}{base, blends, d.Sounds})
 	case filmBlended(blends):
 		return storyHash(struct {
 			Base   string
@@ -261,7 +267,62 @@ func (f *FilmFacade) SetMusic(c context.Context, projectID, user, key, name stri
 	return f.GetEpisode(c, projectID, user)
 }
 
-// UpdateMusic changes the music volume or removes the track.
+// filmCheckMusicPatch checks the values of a music (or library sound) change.
+func filmCheckMusicPatch(in req.FilmMusicRequest) error {
+	if in.Volume != nil && (math.IsNaN(*in.Volume) || *in.Volume < 0 || *in.Volume > 1) {
+		return directorInvalid("volume")
+	}
+	if in.Start != nil && (math.IsNaN(*in.Start) || *in.Start < 0 || *in.Start > float64(filmTotalMax)) {
+		return directorInvalid("start")
+	}
+	if in.TrimIn != nil && (math.IsNaN(*in.TrimIn) || *in.TrimIn < 0 || *in.TrimIn > filmMusicMaxSeconds) {
+		return directorInvalid("trimIn")
+	}
+	if in.Length != nil && (math.IsNaN(*in.Length) || *in.Length < 0 || *in.Length > filmMusicMaxSeconds) {
+		return directorInvalid("length")
+	}
+	if in.FadeIn != nil && (math.IsNaN(*in.FadeIn) || *in.FadeIn < 0 || *in.FadeIn > filmMusicFadeMax) {
+		return directorInvalid("fadeIn")
+	}
+	if in.FadeOut != nil && (math.IsNaN(*in.FadeOut) || *in.FadeOut < 0 || *in.FadeOut > filmMusicFadeMax) {
+		return directorInvalid("fadeOut")
+	}
+	return nil
+}
+
+// filmPatchMusic applies a checked change to a track; places, cuts and fades are kept to 0.1 s.
+func filmPatchMusic(m *filmMusic, in req.FilmMusicRequest) error {
+	if in.Volume != nil {
+		m.Volume = math.Round(*in.Volume*100) / 100
+	}
+	if in.Start != nil {
+		m.Start = math.Round(*in.Start*10) / 10
+	}
+	if in.TrimIn != nil {
+		m.TrimIn = math.Round(*in.TrimIn*10) / 10
+	}
+	if in.Length != nil {
+		m.Length = math.Round(*in.Length*10) / 10
+	}
+	if in.FadeIn != nil {
+		v := math.Round(*in.FadeIn*10) / 10
+		m.FadeIn = &v
+	}
+	if in.FadeOut != nil {
+		v := math.Round(*in.FadeOut*10) / 10
+		m.FadeOut = &v
+	}
+	// At least half a second of the song stays audible.
+	if m.TrimIn > 0 && m.Seconds > 0 && m.TrimIn > m.Seconds-0.5 {
+		return directorInvalid("trimIn")
+	}
+	if m.Length > 0 && m.Length < 0.5 {
+		return directorInvalid("length")
+	}
+	return nil
+}
+
+// UpdateMusic changes the music volume, place, cut or fades, or removes the track.
 func (f *FilmFacade) UpdateMusic(c context.Context, projectID, user string, in req.FilmMusicRequest) (dto.FilmEpisode, error) {
 	if !filmUUID(projectID) {
 		return dto.FilmEpisode{}, ErrFilmNotFound
@@ -269,20 +330,11 @@ func (f *FilmFacade) UpdateMusic(c context.Context, projectID, user string, in r
 	if !filmUUID(in.IdempotencyKey) {
 		return dto.FilmEpisode{}, directorInvalid("idempotencyKey")
 	}
-	if !in.Remove && in.Volume == nil && in.Start == nil && in.TrimIn == nil && in.Length == nil {
+	if !in.Remove && in.Volume == nil && in.Start == nil && in.TrimIn == nil && in.Length == nil && in.FadeIn == nil && in.FadeOut == nil {
 		return dto.FilmEpisode{}, directorInvalid("volume")
 	}
-	if in.Volume != nil && (math.IsNaN(*in.Volume) || *in.Volume < 0 || *in.Volume > 1) {
-		return dto.FilmEpisode{}, directorInvalid("volume")
-	}
-	if in.Start != nil && (math.IsNaN(*in.Start) || *in.Start < 0 || *in.Start > float64(filmTotalMax)) {
-		return dto.FilmEpisode{}, directorInvalid("start")
-	}
-	if in.TrimIn != nil && (math.IsNaN(*in.TrimIn) || *in.TrimIn < 0 || *in.TrimIn > filmMusicMaxSeconds) {
-		return dto.FilmEpisode{}, directorInvalid("trimIn")
-	}
-	if in.Length != nil && (math.IsNaN(*in.Length) || *in.Length < 0 || *in.Length > filmMusicMaxSeconds) {
-		return dto.FilmEpisode{}, directorInvalid("length")
+	if e := filmCheckMusicPatch(in); e != nil {
+		return dto.FilmEpisode{}, e
 	}
 	hash := storyHash(struct {
 		Action, Project string
@@ -300,24 +352,8 @@ func (f *FilmFacade) UpdateMusic(c context.Context, projectID, user string, in r
 		case in.Remove:
 			d.Music = nil
 		default:
-			if in.Volume != nil {
-				d.Music.Volume = math.Round(*in.Volume*100) / 100
-			}
-			if in.Start != nil {
-				d.Music.Start = math.Round(*in.Start*10) / 10
-			}
-			if in.TrimIn != nil {
-				d.Music.TrimIn = math.Round(*in.TrimIn*10) / 10
-			}
-			if in.Length != nil {
-				d.Music.Length = math.Round(*in.Length*10) / 10
-			}
-			// At least half a second of the song stays audible.
-			if d.Music.Seconds > 0 && d.Music.TrimIn > d.Music.Seconds-0.5 {
-				return nil, directorInvalid("trimIn")
-			}
-			if d.Music.Length > 0 && d.Music.Length < 0.5 {
-				return nil, directorInvalid("length")
+			if e = filmPatchMusic(d.Music, in); e != nil {
+				return nil, e
 			}
 		}
 		return nil, filmEncode(ep, &d)

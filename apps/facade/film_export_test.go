@@ -78,3 +78,22 @@ func TestFilmMusicTrackTrimsAndCuts(t *testing.T) {
 		t.Fatal("music after the film should be dropped")
 	}
 }
+
+func TestFilmMusicFades(t *testing.T) {
+	v := func(f float64) *float64 { return &f }
+	for name, c := range map[string]struct {
+		m             filmMusic
+		film, in, out float64
+	}{
+		"automatic":            {filmMusic{}, 30, 0, 2},
+		"automatic, head cut":  {filmMusic{TrimIn: 5}, 30, 0.5, 2},
+		"chosen":               {filmMusic{TrimIn: 5, FadeIn: v(3), FadeOut: v(6)}, 30, 3, 6},
+		"none":                 {filmMusic{TrimIn: 5, FadeIn: v(0), FadeOut: v(0)}, 30, 0, 0},
+		"longer than the song": {filmMusic{FadeIn: v(9), FadeOut: v(3)}, 6, 4.5, 1.5},
+	} {
+		tr, ok := filmMusicTrack(&c.m, 120, c.film)
+		if !ok || math.Abs(tr.FadeIn-c.in) > 1e-9 || math.Abs(tr.FadeOut-c.out) > 1e-9 {
+			t.Errorf("%s: in %v out %v %v", name, tr.FadeIn, tr.FadeOut, ok)
+		}
+	}
+}

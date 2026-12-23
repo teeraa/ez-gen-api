@@ -120,7 +120,10 @@ type FilmMusicRequest struct {
 	// TrimIn skips the song's first seconds; Length cuts how long it plays (0 = to the song's end).
 	TrimIn *float64 `json:"trimIn,omitempty"`
 	Length *float64 `json:"length,omitempty"`
-	Remove bool     `json:"remove,omitempty"`
+	// FadeIn and FadeOut are seconds (0..10, 0 = none).
+	FadeIn  *float64 `json:"fadeIn,omitempty"`
+	FadeOut *float64 `json:"fadeOut,omitempty"`
+	Remove  bool     `json:"remove,omitempty"`
 }
 
 // FilmMusicCompleteRequest joins an upload's pieces (PUT .../music/chunks/:index?upload=) into
@@ -154,12 +157,18 @@ type FilmBlendRequest struct {
 	ResetShots     bool    `json:"resetShots,omitempty"`
 }
 
-// FilmShotSoundRequest puts a sound-library sound under a shot (SoundID), changes its volume
-// (0..1), or with Remove takes it away.
-type FilmShotSoundRequest struct {
+// FilmSoundRequest adds a sound-library sound to the film (SoundID, no TrackID), or changes, replaces
+// (SoundID) or removes the one placed as TrackID. The other fields are as in FilmMusicRequest.
+type FilmSoundRequest struct {
 	IdempotencyKey string   `json:"idempotencyKey,omitempty"`
+	TrackID        string   `json:"trackId,omitempty"`
 	SoundID        string   `json:"soundId,omitempty"`
 	Volume         *float64 `json:"volume,omitempty"`
+	Start          *float64 `json:"start,omitempty"`
+	TrimIn         *float64 `json:"trimIn,omitempty"`
+	Length         *float64 `json:"length,omitempty"`
+	FadeIn         *float64 `json:"fadeIn,omitempty"`
+	FadeOut        *float64 `json:"fadeOut,omitempty"`
 	Remove         bool     `json:"remove,omitempty"`
 }
 

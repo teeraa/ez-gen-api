@@ -471,3 +471,24 @@ Response `200`: `{ "to": "th", "texts": ["@มิว เดินไปที่
 - Limits: 400 texts, 2,000 characters each, 80,000 in total (`422 VALIDATION_ERROR`).
 - `503 TRANSLATE_UNAVAILABLE` without a planner; `502 TRANSLATE_FAILED` when the model fails.
 - Model: `FILM_TRANSLATE_MODEL`, else the planner model. Results are cached in the API process by text; a `to:"en"` result also remembers the user's Thai for the English it produced.
+
+## Music fades (2026-12-23)
+
+`PATCH /film/episodes/:id/music` also takes `fadeIn` and `fadeOut` (0 … 10 s, rounded to 0.1 s; 0 = none).
+`music.fadeIn` / `music.fadeOut` are null until they are set: automatic, as before (0.5 s in when the
+song's head is cut, up to 2 s out). Fades longer than the music together are shortened in proportion
+(`filmMusicFades`; the web's `musicFades` must match). A new song starts with automatic fades.
+
+## Library sounds on the film (2026-12-23)
+
+Library sounds belong to the episode, not to shots: `episode.sounds[]`, up to 100, each
+`{id, soundId, kind}` plus the fields of `music`. `id` is the placement; one library sound can be placed
+many times. `PUT /film/episodes/:id/sounds` replaces `PUT …/shots/:shotId/sound`:
+
+- add: `{soundId, start?, …}` (volume 0.8, whole file, 0.3 s fade-out unless given);
+- change: `{trackId, volume?, start?, trimIn?, length?, fadeIn?, fadeOut?}`, with the limits of the music;
+- replace the file: `{trackId, soundId}` keeps start, volume and fades; remove: `{trackId, remove: true}`.
+
+Sounds stay at their film time when shots move. Sounds stored on shots before this change are moved to the
+list when the document is read (`filmAdoptShotSounds`), where they were heard. The export places them like
+the music (`filmMusicTrack`) but does not duck them. They make an export stale, never a video.
