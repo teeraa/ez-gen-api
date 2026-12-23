@@ -97,6 +97,28 @@ func filmExportClips(d *filmDocument, byID map[string]*models.FilmElement) ([]st
 
 func filmExportSource(keys []string) string { return storyHash(keys) }
 
+// filmExportResolution is the size an export is made at: the series' resolution, but 720p (the
+// smallest the processor makes) when every clip is a 480p draft. Upscaling drafts to 1080p adds
+// no detail and made a draft export several times slower (every filter and the encode run on
+// 2.25 times the pixels).
+func filmExportResolution(d *filmDocument, series string) string {
+	drafts, clips := 0, 0
+	for i := range d.Shots {
+		v := d.Shots[i].Video
+		if v == nil || v.Status != "succeeded" || v.ClipKey == "" {
+			continue
+		}
+		clips++
+		if v.Draft {
+			drafts++
+		}
+	}
+	if clips > 0 && drafts == clips {
+		return "720p"
+	}
+	return series
+}
+
 // filmCaption is one dialogue line of an exported clip. Timed lines were generated (dubbed) and
 // play at At for Seconds from the clip start; other lines (native speech, clips made before
 // lines were kept) only have their text.
@@ -199,7 +221,7 @@ func (f *FilmFacade) RequestExport(c context.Context, projectID, user string, in
 		if music != nil && f.options.MusicFetch == nil {
 			music = nil
 		}
-		raw, e := json.Marshal(filmExportJob{ClipKeys: keys, Captions: filmExportCaptions(&d), Burn: in.Subtitles, Resolution: s.Resolution, Ratio: s.AspectRatio, Trims: filmExportTrims(&d), Music: music, Dubs: filmExportDubs(&d), Finish: filmFinish(s.Style), Blends: filmExportBlends(&d), Sounds: filmExportSounds(&d)})
+		raw, e := json.Marshal(filmExportJob{ClipKeys: keys, Captions: filmExportCaptions(&d), Burn: in.Subtitles, Resolution: filmExportResolution(&d, s.Resolution), Ratio: s.AspectRatio, Trims: filmExportTrims(&d), Music: music, Dubs: filmExportDubs(&d), Finish: filmFinish(s.Style), Blends: filmExportBlends(&d), Sounds: filmExportSounds(&d)})
 		if e != nil {
 			return nil, e
 		}
@@ -526,7 +548,8 @@ func (f *FilmFacade) exportRedub(c context.Context, x *filmExportDub, dir string
 	if len(lines) == 0 {
 		return raw, nil
 	}
-	return f.mixLines(c, rawPath, lines, in.Resolution, in.Ratio, false, x.Ambience)
+	// The re-mixed clip is encoded again by the merge: a quick encode at the export's size.
+	return f.mixLines(c, rawPath, lines, in.Resolution, in.Ratio, false, x.Ambience, true)
 }
 
 // filmMusicTrack cuts the song to its trimmed span and to the film: a short fade-in when the

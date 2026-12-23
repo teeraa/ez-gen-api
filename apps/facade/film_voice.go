@@ -436,7 +436,8 @@ func (f *FilmFacade) fitLines(c context.Context, user, shotID string, voices []f
 }
 
 // mixLines mixes placed lines over a clip file. At is seconds from the clip start.
-func (f *FilmFacade) mixLines(c context.Context, clipPath string, lines []filmDubbed, resolution, ratio string, draft, ambience bool) ([]byte, error) {
+// fast encodes with the quick preset: for intermediate clips that are encoded again (the export).
+func (f *FilmFacade) mixLines(c context.Context, clipPath string, lines []filmDubbed, resolution, ratio string, draft, ambience, fast bool) ([]byte, error) {
 	tracks := make([]videoprocessing.AudioTrack, 0, len(lines))
 	for _, l := range lines {
 		tracks = append(tracks, videoprocessing.AudioTrack{Path: l.Path, TrimEnd: l.Seconds, At: l.At, Volume: 1, FadeOut: math.Min(0.08, l.Seconds/4)})
@@ -462,7 +463,7 @@ func (f *FilmFacade) mixLines(c context.Context, clipPath string, lines []filmDu
 	}
 	data, e := f.options.Processor.Merge(c, videoprocessing.MergeRequest{
 		Clips: []videoprocessing.Clip{{Path: clipPath, Volume: &volume}}, OutputResolution: out, OutputAspectRatio: ratio,
-		AudioVolume: 1, AudioTracks: tracks,
+		AudioVolume: 1, AudioTracks: tracks, Fast: fast,
 	})
 	if e != nil || len(data) == 0 {
 		return nil, fmt.Errorf("%w: mix: %v", errFilmDubRetry, e)
@@ -497,7 +498,7 @@ func (f *FilmFacade) dubClip(c context.Context, user string, in *filmVideoJob, c
 	if end := lines[len(lines)-1].At + lines[len(lines)-1].Seconds; end > float64(in.Seconds)+0.05 {
 		log.Printf("film: shot=%s dubbed lines run %.1fs, longer than the %ds clip; the tail is cut", in.ShotID, end, in.Seconds)
 	}
-	out, e := f.mixLines(c, clipPath, lines, in.Resolution, in.Ratio, in.Draft, in.Ambience)
+	out, e := f.mixLines(c, clipPath, lines, in.Resolution, in.Ratio, in.Draft, in.Ambience, false)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -672,7 +673,7 @@ func (f *FilmFacade) mixStoredLines(c context.Context, in *filmVideoJob, lines [
 	if len(kept) == 0 {
 		return clip, nil
 	}
-	return f.mixLines(c, clipPath, kept, in.Resolution, in.Ratio, in.Draft, in.Ambience)
+	return f.mixLines(c, clipPath, kept, in.Resolution, in.Ratio, in.Draft, in.Ambience, false)
 }
 
 // recordTask stores the task state before the next paid or slow step.
