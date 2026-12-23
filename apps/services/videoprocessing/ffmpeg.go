@@ -78,6 +78,11 @@ func (p *FFmpegProcessor) Merge(ctx context.Context, req MergeRequest) ([]byte, 
 	starts := make([]float64, len(req.Clips))
 	hasAudio := make([]bool, len(req.Clips))
 	total := 0.0
+	// A quick merge of 24 fps clips stays at 24 fps; everything else is rendered at 30.
+	fps := 30
+	if req.Fast {
+		fps = 24
+	}
 	for i, c := range req.Clips {
 		if c.Volume != nil && (!finite(*c.Volume) || *c.Volume < 0 || *c.Volume > 1) {
 			return nil, fmt.Errorf("clip %d invalid audio volume", i)
@@ -114,6 +119,9 @@ func (p *FFmpegProcessor) Merge(ctx context.Context, req MergeRequest) ([]byte, 
 		starts[i] = total - c.TransitionDuration
 		total += durations[i] - c.TransitionDuration
 		hasAudio[i] = info.Audio
+		if math.Abs(info.FPS-24) > 0.1 || clipSpeed(c.Speed) != 1 || c.Look.ZoomTo > 0 {
+			fps = 30
+		}
 	}
 	if total > 1200 {
 		return nil, fmt.Errorf("export exceeds 20 minutes")
@@ -166,7 +174,7 @@ func (p *FFmpegProcessor) Merge(ctx context.Context, req MergeRequest) ([]byte, 
 			tail := fmt.Sprintf(",setsar=1,fps=30,format=yuv420p%s%s", lookFilter(c.Look), videoFadeFilters(c.FadeIn, c.FadeOut, durations[i]))
 			parts = append(parts, zoomingParts(fmt.Sprintf("[%d:v:0]", i), fmt.Sprintf("trim=start=%.6f:duration=%.6f,%s", c.TrimStart, sources[i], videoSpeedFilter(c.Speed)), c.Look, w, h, durations[i], tail, fmt.Sprintf("[v%d]", i), i)...)
 		} else {
-			parts = append(parts, fmt.Sprintf("[%d:v:0]trim=start=%.6f:duration=%.6f,%s,%s,setsar=1,fps=30,format=yuv420p%s%s[v%d]", i, c.TrimStart, sources[i], videoSpeedFilter(c.Speed), frameFilter(c.Look, w, h), lookFilter(c.Look), videoFadeFilters(c.FadeIn, c.FadeOut, durations[i]), i))
+			parts = append(parts, fmt.Sprintf("[%d:v:0]trim=start=%.6f:duration=%.6f,%s,%s,setsar=1,fps=%d,format=yuv420p%s%s[v%d]", i, c.TrimStart, sources[i], videoSpeedFilter(c.Speed), frameFilter(c.Look, w, h), fps, lookFilter(c.Look), videoFadeFilters(c.FadeIn, c.FadeOut, durations[i]), i))
 		}
 		if hasAudio[i] {
 			volume := 1.0
@@ -757,6 +765,7 @@ type mediaInfo struct {
 	Duration      float64
 	Width, Height int
 	Audio         bool
+	FPS           float64 // average frame rate of the first video stream; 0 = unknown
 }
 
 func probe(ctx context.Context, path string) (mediaInfo, error) {
@@ -772,6 +781,7 @@ func probe(ctx context.Context, path string) (mediaInfo, error) {
 		}
 		Streams []struct {
 			CodecType     string `json:"codec_type"`
+			FrameRate     string `json:"avg_frame_rate"`
 			Width, Height int
 		}
 	}
@@ -787,6 +797,7 @@ func probe(ctx context.Context, path string) (mediaInfo, error) {
 		if s.CodecType == "video" && info.Width == 0 {
 			info.Width = s.Width
 			info.Height = s.Height
+			info.FPS = frameRate(s.FrameRate)
 		}
 		if s.CodecType == "audio" {
 			info.Audio = true
@@ -794,6 +805,18 @@ func probe(ctx context.Context, path string) (mediaInfo, error) {
 	}
 	return info, nil
 }
+
+// frameRate reads ffprobe's "num/den" rate; 0 when it is missing or unusable.
+func frameRate(v string) float64 {
+	num, den, _ := strings.Cut(v, "/")
+	n, e1 := strconv.ParseFloat(num, 64)
+	d, e2 := strconv.ParseFloat(den, 64)
+	if e1 != nil || e2 != nil || n <= 0 || d <= 0 {
+		return 0
+	}
+	return n / d
+}
+
 func probeDuration(ctx context.Context, path string) (float64, error) {
 	i, e := probe(ctx, path)
 	return i.Duration, e

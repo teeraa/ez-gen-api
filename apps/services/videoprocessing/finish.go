@@ -30,9 +30,12 @@ const (
 func validFinish(finish string) bool { return finish == "" || finish == FinishFilm }
 
 // finishParts writes the look's LUT into dir and returns filter graph parts that read label
-// in and write label out at w×h. The LUT runs on packed rgb24 (same 8-bit result as planar,
-// about twice as fast) and the halation branch is shrunk before its curves and blur: same glow,
-// a fraction of the cost.
+// in and write label out at w×h. Grading used to be most of an export's time, so only the LUT
+// runs on full-size RGB: float planar, which FFmpeg 5 and newer grade with AVX2 in about half
+// the time of 8-bit (FFmpeg 4 has no such path and is slower). The halation is worked out on
+// a quarter-size copy: the glow is screened there, the change it made (grainextract) is
+// enlarged and added (grainmerge) to the full-size yuv420p picture. Sharpness comes from the
+// full-size picture, so the result matches a full-size screen to within the grain.
 func finishParts(finish, in, out, dir string, w, h int) ([]string, error) {
 	if finish != FinishFilm {
 		return nil, fmt.Errorf("unknown finish %q", finish)
@@ -43,8 +46,12 @@ func finishParts(finish, in, out, dir string, w, h int) ([]string, error) {
 	}
 	hw, hh := max(2, w/8*2), max(2, h/8*2)
 	return []string{
-		fmt.Sprintf("%sformat=rgb24,lut3d=file='%s':interp=tetrahedral,format=gbrp,split=2[fbase][fhl]", in, lut),
-		fmt.Sprintf("[fhl]scale=%d:%d,curves=all='0/0 0.72/0 1/1',gblur=sigma=3,colorchannelmixer=rr=1:gg=0.35:bb=0.12,scale=%d:%d[fhalo]", hw, hh, w, h),
-		fmt.Sprintf("[fbase][fhalo]blend=all_mode=screen:all_opacity=%.2f,unsharp=5:5:-0.35:5:5:0,format=yuv420p,noise=c0s=%d:c0f=t+u%s", filmHalation, filmGrain, out),
+		fmt.Sprintf("%sformat=gbrpf32,lut3d=file='%s':interp=tetrahedral,format=yuv420p,split=2[fbase][fsm]", in, lut),
+		fmt.Sprintf("[fsm]scale=%d:%d,format=gbrp,split=3[fhl][fs1][fs2]", hw, hh),
+		"[fhl]curves=all='0/0 0.72/0 1/1',gblur=sigma=3,colorchannelmixer=rr=1:gg=0.35:bb=0.12[fglow]",
+		fmt.Sprintf("[fs1][fglow]blend=all_mode=screen:all_opacity=%.2f,format=yuv444p[flit]", filmHalation),
+		"[fs2]format=yuv444p[fplain]",
+		fmt.Sprintf("[flit][fplain]blend=all_mode=grainextract,scale=%d:%d:flags=bilinear,format=yuv420p[fhalo]", w, h),
+		fmt.Sprintf("[fbase][fhalo]blend=all_mode=grainmerge,unsharp=5:5:-0.35:5:5:0,noise=c0s=%d:c0f=t+u%s", filmGrain, out),
 	}, nil
 }

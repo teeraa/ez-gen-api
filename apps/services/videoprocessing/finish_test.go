@@ -22,7 +22,7 @@ func TestFinishPartsOrderAndLabels(t *testing.T) {
 		t.Fatal(e)
 	}
 	graph := strings.Join(parts, ";")
-	for _, want := range []string{"[cv]format=rgb24,lut3d=file='" + filepath.Join(d, "film_print.cube") + "'", "[fhl]scale=320:180,curves", "scale=1280:720[fhalo]", "blend=all_mode=screen", "noise=c0s=9:c0f=t+u[fv]"} {
+	for _, want := range []string{"[cv]format=gbrpf32,lut3d=file='" + filepath.Join(d, "film_print.cube") + "'", "[fsm]scale=320:180,", "blend=all_mode=screen", "scale=1280:720:flags=bilinear,format=yuv420p[fhalo]", "[fbase][fhalo]blend=all_mode=grainmerge", "noise=c0s=9:c0f=t+u[fv]"} {
 		if !strings.Contains(graph, want) {
 			t.Errorf("finish graph lacks %q: %s", want, graph)
 		}
