@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"io"
+	"strconv"
 	"time"
 
 	f "github.com/ez-gen/ez-gen-api/apps/facade"
@@ -126,6 +127,26 @@ func (h *FilmHandler) RegisterRoutes(r fiber.Router) {
 			return filmHTTPError(c, &f.DirectorError{Status: 422, Code: "VALIDATION_ERROR", Message: "อ่านไฟล์เพลงไม่ได้"})
 		}
 		v, e := h.facade.SetMusic(c.Context(), c.Params("id"), productionUser(c), c.FormValue("idempotencyKey"), file.Filename, data)
+		return respond(c, 200, v, e)
+	})
+	// Songs over the web host's request limit come in pieces, then one complete call.
+	g.Put("/episodes/:id/music/chunks/:index", func(c *fiber.Ctx) error {
+		index, e := strconv.Atoi(c.Params("index"))
+		if e != nil {
+			return filmHTTPError(c, &f.DirectorError{Status: 422, Code: "VALIDATION_ERROR", Message: "ส่วนของไฟล์ไม่ถูกต้อง"})
+		}
+		if len(c.Body()) > f.FilmMusicChunkMax {
+			return utils.Error(c, fiber.StatusRequestEntityTooLarge, "FILE_TOO_LARGE", "ส่วนของไฟล์ใหญ่เกินกำหนด", nil)
+		}
+		v, e := h.facade.PutMusicChunk(c.Context(), c.Params("id"), productionUser(c), c.Query("upload"), index, append([]byte(nil), c.Body()...))
+		return respond(c, 200, v, e)
+	})
+	g.Post("/episodes/:id/music/complete", rate, func(c *fiber.Ctx) error {
+		var in req.FilmMusicCompleteRequest
+		if e := storyFlowBody(c, &in); e != nil {
+			return filmHTTPError(c, e)
+		}
+		v, e := h.facade.CompleteMusicUpload(c.Context(), c.Params("id"), productionUser(c), in)
 		return respond(c, 200, v, e)
 	})
 	g.Patch("/episodes/:id/music", func(c *fiber.Ctx) error {

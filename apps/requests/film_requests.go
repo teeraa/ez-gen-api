@@ -123,6 +123,15 @@ type FilmMusicRequest struct {
 	Remove bool     `json:"remove,omitempty"`
 }
 
+// FilmMusicCompleteRequest joins an upload's pieces (PUT .../music/chunks/:index?upload=) into
+// the episode's music track.
+type FilmMusicCompleteRequest struct {
+	IdempotencyKey string `json:"idempotencyKey,omitempty"`
+	UploadID       string `json:"uploadId"`
+	Total          int    `json:"total"`
+	Name           string `json:"name"`
+}
+
 // FilmRedubRequest re-dubs every finished clip whose characters' voices changed.
 type FilmRedubRequest struct {
 	IdempotencyKey string `json:"idempotencyKey,omitempty"`
