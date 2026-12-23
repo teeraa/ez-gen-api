@@ -563,6 +563,12 @@ func (f *FilmFacade) exportRedub(c context.Context, x *filmExportDub, dir string
 	if len(lines) == 0 {
 		return raw, nil
 	}
+	// Only the sound changes: keep the raw clip's picture as it is when it can be copied.
+	volume, mixed := filmLineClipVolume(x.Ambience), filepath.Join(dir, fmt.Sprintf("mixed-%03d.mp4", n))
+	if e = filmJoin(c, []videoprocessing.Clip{{Path: rawPath, Volume: &volume}}, filmLineTracks(c, rawPath, lines), mixed); e == nil {
+		return os.ReadFile(mixed)
+	}
+	log.Printf("film: export clip %d encodes the picture for its lines: %v", n+1, e)
 	// The re-mixed clip is encoded again by the merge: a quick encode at the export's size.
 	return f.mixLines(c, rawPath, lines, in.Resolution, in.Ratio, false, x.Ambience, true)
 }

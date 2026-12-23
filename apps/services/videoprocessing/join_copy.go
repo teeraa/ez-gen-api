@@ -40,7 +40,10 @@ func JoinCopy(ctx context.Context, clips []Clip, tracks []AudioTrack, dst string
 	lengths, sound := make([]float64, len(clips)), make([]bool, len(clips))
 	total := 0.0
 	for i, c := range clips {
-		if c.Volume != nil || c.TrimStart != 0 || c.TrimEnd != 0 || clipSpeed(c.Speed) != 1 || c.FadeIn != 0 || c.FadeOut != 0 || c.Look != (ClipLook{}) || c.Transition != "" {
+		if c.Volume != nil && (!finite(*c.Volume) || *c.Volume < 0 || *c.Volume > 1) {
+			return fmt.Errorf("clip %d invalid audio volume", i)
+		}
+		if c.TrimStart != 0 || c.TrimEnd != 0 || clipSpeed(c.Speed) != 1 || c.FadeIn != 0 || c.FadeOut != 0 || c.Look != (ClipLook{}) || c.Transition != "" {
 			return fmt.Errorf("%w: clip %d is edited", ErrNotCopyable, i)
 		}
 		s, seconds, audio, e := probeCopy(ctx, c.Path)
@@ -74,7 +77,11 @@ func JoinCopy(ctx context.Context, clips []Clip, tracks []AudioTrack, dst string
 		fmt.Fprintf(&list, "file '%s'\nduration %.6f\n", strings.ReplaceAll(path, "'", `'\''`), lengths[i])
 		args = append(args, "-i", c.Path)
 		if sound[i] {
-			parts = append(parts, fmt.Sprintf("[%d:a:0]aresample=48000:async=1:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=%.6f[a%d]", i+1, lengths[i], i))
+			volume := 1.0
+			if c.Volume != nil {
+				volume = *c.Volume
+			}
+			parts = append(parts, fmt.Sprintf("[%d:a:0]aresample=48000:async=1:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=%.6f,apad,atrim=duration=%.6f[a%d]", i+1, volume, lengths[i], i))
 		} else {
 			parts = append(parts, fmt.Sprintf("anullsrc=r=48000:cl=stereo,atrim=duration=%.6f[a%d]", lengths[i], i))
 		}

@@ -551,8 +551,11 @@ func trackInputs(ctx context.Context, list []AudioTrack, total float64, next int
 			continue
 		}
 		info, e := probe(ctx, t.Path)
-		if e != nil || !info.Audio || t.TrimEnd > info.Duration+0.001 {
-			return nil, nil, fmt.Errorf("audio track %d invalid source", i)
+		if e != nil {
+			return nil, nil, fmt.Errorf("audio track %d invalid source: %w", i, e)
+		}
+		if !info.Audio || t.TrimEnd > info.Duration+0.001 {
+			return nil, nil, fmt.Errorf("audio track %d invalid source: audio %v, lasts %.3fs, needed until %.3fs", i, info.Audio, info.Duration, t.TrimEnd)
 		}
 		args = append(args, "-i", t.Path)
 		tracks = append(tracks, audioInput{index: next, track: t})

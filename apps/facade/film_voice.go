@@ -438,29 +438,12 @@ func (f *FilmFacade) fitLines(c context.Context, user, shotID string, voices []f
 // mixLines mixes placed lines over a clip file. At is seconds from the clip start.
 // fast encodes with the quick preset: for intermediate clips that are encoded again (the export).
 func (f *FilmFacade) mixLines(c context.Context, clipPath string, lines []filmDubbed, resolution, ratio string, draft, ambience, fast bool) ([]byte, error) {
-	tracks := make([]videoprocessing.AudioTrack, 0, len(lines))
-	for _, l := range lines {
-		tracks = append(tracks, videoprocessing.AudioTrack{Path: l.Path, TrimEnd: l.Seconds, At: l.At, Volume: 1, FadeOut: math.Min(0.08, l.Seconds/4)})
-	}
-	if dir := filepath.Dir(clipPath); len(lines) > 0 {
-		// A quiet room tone keeps the shot from dead silence: everywhere when the clip's own sound
-		// is muted, and under the lines of an ambience clip, whose sound is turned right down there.
-		if length, e := videoprocessing.MediaDuration(c, clipPath); e == nil && length > 0 {
-			tone := filepath.Join(dir, "room-tone.wav")
-			if e = os.WriteFile(tone, filmRoomTone(length, filmRoomToneDb), 0o600); e == nil {
-				tracks = append(tracks, videoprocessing.AudioTrack{Path: tone, TrimEnd: length, Volume: 1, FadeIn: 0.05, FadeOut: 0.05})
-			}
-		}
-	}
+	tracks := filmLineTracks(c, clipPath, lines)
 	out := "720p"
 	if resolution == "1080p" && !draft {
 		out = "1080p"
 	}
-	volume := filmDubClipVolume
-	if ambience {
-		// The clip's own sound is the scene's ambience and effects (its speech already turned down).
-		volume = 1
-	}
+	volume := filmLineClipVolume(ambience)
 	data, e := f.options.Processor.Merge(c, videoprocessing.MergeRequest{
 		Clips: []videoprocessing.Clip{{Path: clipPath, Volume: &volume}}, OutputResolution: out, OutputAspectRatio: ratio,
 		AudioVolume: 1, AudioTracks: tracks, Fast: fast,
@@ -469,6 +452,41 @@ func (f *FilmFacade) mixLines(c context.Context, clipPath string, lines []filmDu
 		return nil, fmt.Errorf("%w: mix: %v", errFilmDubRetry, e)
 	}
 	return data, nil
+}
+
+// filmLineClipVolume is the clip's own sound level under dubbed lines.
+func filmLineClipVolume(ambience bool) float64 {
+	if ambience {
+		// The clip's own sound is the scene's ambience and effects (its speech already turned down).
+		return 1
+	}
+	return filmDubClipVolume
+}
+
+// filmLineTracks are the audio tracks of a dubbed clip: its lines, and a quiet room tone. A stored
+// line whose file measures shorter than its recorded length plays to the file's end.
+func filmLineTracks(c context.Context, clipPath string, lines []filmDubbed) []videoprocessing.AudioTrack {
+	tracks := make([]videoprocessing.AudioTrack, 0, len(lines)+1)
+	for i, l := range lines {
+		// A file that cannot be measured is left for the mix to report.
+		if d, e := videoprocessing.AudioDuration(c, l.Path); e == nil && l.Seconds > d {
+			log.Printf("film: line %d is recorded as %.3fs but its file lasts %.3fs; playing the file's length", i, l.Seconds, d)
+			l.Seconds = d
+		}
+		tracks = append(tracks, videoprocessing.AudioTrack{Path: l.Path, TrimEnd: l.Seconds, At: l.At, Volume: 1, FadeOut: math.Min(0.08, l.Seconds/4)})
+	}
+	if len(lines) > 0 {
+		// A quiet room tone keeps the shot from dead silence: everywhere when the clip's own sound
+		// is muted, and under the lines of an ambience clip, whose sound is turned right down there.
+		if length, e := videoprocessing.MediaDuration(c, clipPath); e == nil && length > 0 {
+			// Named after the clip: an export mixes several clips of one folder at the same time.
+			tone := clipPath + ".room-tone.wav"
+			if e = os.WriteFile(tone, filmRoomTone(length, filmRoomToneDb), 0o600); e == nil {
+				tracks = append(tracks, videoprocessing.AudioTrack{Path: tone, TrimEnd: length, Volume: 1, FadeIn: 0.05, FadeOut: 0.05})
+			}
+		}
+	}
+	return tracks
 }
 
 // dubClip generates the job's voice lines and mixes them over the clip. It returns the mixed clip
