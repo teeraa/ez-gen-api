@@ -18,6 +18,7 @@ import (
 type StudioHandler struct {
 	facade        *f.StudioFacade
 	jobsPerMinute int
+	human         humanVerifier
 }
 
 func NewStudioHandler(facade *f.StudioFacade, jobsPerMinute int) *StudioHandler {
@@ -26,10 +27,18 @@ func NewStudioHandler(facade *f.StudioFacade, jobsPerMinute int) *StudioHandler 
 	}
 	return &StudioHandler{facade: facade, jobsPerMinute: jobsPerMinute}
 }
+
+// WithHumanCheck asks for a Turnstile token on the password sign-in and sign-up forms. Google sign-in
+// has Google's own checks.
+func (h *StudioHandler) WithHumanCheck(v humanVerifier) *StudioHandler {
+	h.human = v
+	return h
+}
 func (h *StudioHandler) RegisterAuth(r fiber.Router) {
 	perIP, perEmail := authLimiters()
-	r.Post("/auth/register", perIP, h.register)
-	r.Post("/auth/login", perIP, perEmail, h.login)
+	r.Post("/auth/register", perIP, humanCheck(h.human, "signup", false), h.register)
+	// Before perEmail, so that scripts failing the check cannot lock an owner out of their account.
+	r.Post("/auth/login", perIP, humanCheck(h.human, "login", true), perEmail, h.login)
 	r.Post("/auth/google", perIP, h.google)
 	r.Get("/auth/options", func(c *fiber.Ctx) error { return utils.Success(c, 200, h.facade.AuthOptions()) })
 }

@@ -10,10 +10,12 @@ type UserDTO struct {
 	HasPassword bool `json:"hasPassword"`
 }
 
-// AuthOptionsDTO is what the sign-in pages offer; Google is nil when it is not set up.
+// AuthOptionsDTO is what the sign-in pages offer; Google is nil and TurnstileSiteKey empty when they
+// are not set up.
 type AuthOptionsDTO struct {
-	PasswordSignup bool              `json:"passwordSignup"`
-	Google         *GoogleOptionsDTO `json:"google"`
+	PasswordSignup   bool              `json:"passwordSignup"`
+	Google           *GoogleOptionsDTO `json:"google"`
+	TurnstileSiteKey string            `json:"turnstileSiteKey"`
 }
 type GoogleOptionsDTO struct {
 	ClientID    string `json:"clientId"`

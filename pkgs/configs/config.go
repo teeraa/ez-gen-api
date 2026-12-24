@@ -157,6 +157,9 @@ type Config struct {
 	// Their email is never checked; AUTH_PASSWORD_SIGNUP=false makes new accounts Google only. Without
 	// Google they are always open.
 	PasswordSignup bool
+	// Cloudflare Turnstile (human check on the password sign-in and sign-up forms). Both empty = off.
+	TurnstileSiteKey   string
+	TurnstileSecretKey string
 
 	// TikTok for Developers app (Login Kit + Content Posting API). All three empty turns the
 	// "send to TikTok" feature off. The redirect URL must match one registered on the app.
@@ -278,6 +281,8 @@ func Load() *Config {
 		GoogleClientSecret: strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
 		GoogleRedirectURL:  strings.TrimSpace(os.Getenv("GOOGLE_REDIRECT_URL")),
 		PasswordSignup:     getEnv("AUTH_PASSWORD_SIGNUP", "true") == "true",
+		TurnstileSiteKey:   strings.TrimSpace(os.Getenv("TURNSTILE_SITE_KEY")),
+		TurnstileSecretKey: strings.TrimSpace(os.Getenv("TURNSTILE_SECRET_KEY")),
 
 		TikTokClientKey:          strings.TrimSpace(os.Getenv("TIKTOK_CLIENT_KEY")),
 		TikTokClientSecret:       strings.TrimSpace(os.Getenv("TIKTOK_CLIENT_SECRET")),

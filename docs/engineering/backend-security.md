@@ -248,3 +248,6 @@ with active security response.
   Signing out only removes this browser's cookie.
 - `GET /api/v1/auth/options` (public) tells the web what to offer.
 - Migration `062_google_signin` must run **before** this API version starts.
+- **Human check** (Cloudflare Turnstile, `TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY`): password sign-in and
+  sign-up need `turnstileToken` in the body, made for that form. It runs before the per-email limit, so failed
+  checks do not lock an account. If Cloudflare cannot answer, sign-in goes on and sign-up answers 503.

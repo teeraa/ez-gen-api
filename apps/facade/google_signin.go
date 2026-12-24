@@ -38,9 +38,15 @@ func (f *StudioFacade) WithGoogle(g googleSignIn, passwordSignup bool) *StudioFa
 	return f
 }
 
+// WithTurnstile tells the sign-in pages to show the human check with this (public) site key.
+func (f *StudioFacade) WithTurnstile(siteKey string) *StudioFacade {
+	f.turnstileSiteKey = siteKey
+	return f
+}
+
 // AuthOptions tells the sign-in pages what is offered. Nothing in it is secret.
 func (f *StudioFacade) AuthOptions() dto.AuthOptionsDTO {
-	out := dto.AuthOptionsDTO{PasswordSignup: !f.passwordSignupClosed}
+	out := dto.AuthOptionsDTO{PasswordSignup: !f.passwordSignupClosed, TurnstileSiteKey: f.turnstileSiteKey}
 	if f.google != nil && f.google.Configured() {
 		out.Google = &dto.GoogleOptionsDTO{ClientID: f.google.ClientID(), RedirectURL: f.google.RedirectURL()}
 	}

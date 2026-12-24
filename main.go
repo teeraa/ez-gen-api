@@ -24,6 +24,7 @@ import (
 	"github.com/ez-gen/ez-gen-api/apps/services/seedaudio"
 	"github.com/ez-gen/ez-gen-api/apps/services/storage"
 	"github.com/ez-gen/ez-gen-api/apps/services/tiktok"
+	"github.com/ez-gen/ez-gen-api/apps/services/turnstile"
 	"github.com/ez-gen/ez-gen-api/apps/services/videoprocessing"
 	"github.com/ez-gen/ez-gen-api/apps/utils"
 	"github.com/ez-gen/ez-gen-api/middlewares"
@@ -205,7 +206,11 @@ func main() {
 	}
 	studioFacade := facade.NewStudioFacade(studioRepo, jobRepo, uploadRepo, storageClient, cfg.JWTSecret, time.Duration(cfg.JWTExpiryHours)*time.Hour, imageModel, cfg.MaxConcurrentJobsPerUser).WithReferenceAnalysisModel(cfg.ArkReferenceAnalysisModel).
 		WithGoogle(google.New(google.Config{ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret, RedirectURL: cfg.GoogleRedirectURL}), cfg.PasswordSignup)
-	studioHandler := handler.NewStudioHandler(studioFacade, cfg.RateLimitJobsPerMinute)
+	humanCheck := turnstile.New(turnstile.Config{SiteKey: cfg.TurnstileSiteKey, SecretKey: cfg.TurnstileSecretKey})
+	if humanCheck.Configured() {
+		studioFacade.WithTurnstile(humanCheck.SiteKey())
+	}
+	studioHandler := handler.NewStudioHandler(studioFacade, cfg.RateLimitJobsPerMinute).WithHumanCheck(humanCheck)
 	studioHandler.RegisterAuth(app.Group(apiPrefix))
 	apiV1 := app.Group(apiPrefix, middlewares.JWTAuth(cfg.JWTSecret, studioFacade.SessionValid))
 	studioHandler.RegisterRoutes(apiV1)

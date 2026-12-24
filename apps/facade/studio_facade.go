@@ -39,6 +39,7 @@ type StudioFacade struct {
 	voices                 characterVoiceResolver
 	google                 googleSignIn
 	passwordSignupClosed   bool
+	turnstileSiteKey       string
 	sessions               *sessionCache
 }
 
