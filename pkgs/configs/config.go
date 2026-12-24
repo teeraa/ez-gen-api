@@ -153,9 +153,14 @@ type Config struct {
 	GoogleClientID     string
 	GoogleClientSecret string
 	GoogleRedirectURL  string
+	// Log in with Facebook (Meta app with Facebook Login). All three empty turns it off. The redirect
+	// URL is <web origin>/api/auth/facebook/callback and must be registered on the app.
+	FacebookAppID       string
+	FacebookAppSecret   string
+	FacebookRedirectURL string
 	// PasswordSignup keeps new accounts with an email and password open next to Google (the default).
-	// Their email is never checked; AUTH_PASSWORD_SIGNUP=false makes new accounts Google only. Without
-	// Google they are always open.
+	// Their email is never checked; AUTH_PASSWORD_SIGNUP=false leaves new accounts to Google and Facebook.
+	// Without Google they are always open.
 	PasswordSignup bool
 	// Cloudflare Turnstile (human check on the password sign-in and sign-up forms). Both empty = off.
 	TurnstileSiteKey   string
@@ -276,13 +281,16 @@ func Load() *Config {
 
 		CORSAllowedOrigins: getEnv("CORS_ALLOWED_ORIGINS", "http://localhost:3000"),
 
-		PublicWebBaseURL:   getEnv("PUBLIC_WEB_BASE_URL", "http://localhost:3000"),
-		GoogleClientID:     strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
-		GoogleClientSecret: strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
-		GoogleRedirectURL:  strings.TrimSpace(os.Getenv("GOOGLE_REDIRECT_URL")),
-		PasswordSignup:     getEnv("AUTH_PASSWORD_SIGNUP", "true") == "true",
-		TurnstileSiteKey:   strings.TrimSpace(os.Getenv("TURNSTILE_SITE_KEY")),
-		TurnstileSecretKey: strings.TrimSpace(os.Getenv("TURNSTILE_SECRET_KEY")),
+		PublicWebBaseURL:    getEnv("PUBLIC_WEB_BASE_URL", "http://localhost:3000"),
+		GoogleClientID:      strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
+		GoogleClientSecret:  strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
+		GoogleRedirectURL:   strings.TrimSpace(os.Getenv("GOOGLE_REDIRECT_URL")),
+		FacebookAppID:       strings.TrimSpace(os.Getenv("FACEBOOK_APP_ID")),
+		FacebookAppSecret:   strings.TrimSpace(os.Getenv("FACEBOOK_APP_SECRET")),
+		FacebookRedirectURL: strings.TrimSpace(os.Getenv("FACEBOOK_REDIRECT_URL")),
+		PasswordSignup:      getEnv("AUTH_PASSWORD_SIGNUP", "true") == "true",
+		TurnstileSiteKey:    strings.TrimSpace(os.Getenv("TURNSTILE_SITE_KEY")),
+		TurnstileSecretKey:  strings.TrimSpace(os.Getenv("TURNSTILE_SECRET_KEY")),
 
 		TikTokClientKey:          strings.TrimSpace(os.Getenv("TIKTOK_CLIENT_KEY")),
 		TikTokClientSecret:       strings.TrimSpace(os.Getenv("TIKTOK_CLIENT_SECRET")),

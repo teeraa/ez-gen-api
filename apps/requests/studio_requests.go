@@ -13,6 +13,11 @@ type GoogleSignInRequest struct {
 	CodeVerifier string `json:"codeVerifier" validate:"required,min=43,max=128"`
 	Nonce        string `json:"nonce" validate:"required,min=16,max=128"`
 }
+
+// FacebookSignInRequest finishes a Facebook sign-in with the code Facebook returned.
+type FacebookSignInRequest struct {
+	Code string `json:"code" validate:"required,max=2048"`
+}
 type ChangePasswordRequest struct {
 	CurrentPassword string `json:"currentPassword" validate:"required,min=10,max=72"`
 	NewPassword     string `json:"newPassword" validate:"required,min=10,max=72"`

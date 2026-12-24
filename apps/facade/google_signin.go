@@ -50,6 +50,9 @@ func (f *StudioFacade) AuthOptions() dto.AuthOptionsDTO {
 	if f.google != nil && f.google.Configured() {
 		out.Google = &dto.GoogleOptionsDTO{ClientID: f.google.ClientID(), RedirectURL: f.google.RedirectURL()}
 	}
+	if f.facebook != nil && f.facebook.Configured() {
+		out.Facebook = &dto.FacebookOptionsDTO{AppID: f.facebook.AppID(), RedirectURL: f.facebook.RedirectURL()}
+	}
 	return out
 }
 
@@ -101,8 +104,8 @@ func (f *StudioFacade) googleUser(c context.Context, id *google.Identity) (*mode
 	if u.GoogleSub != nil || !id.Authoritative {
 		return nil, ErrGoogleNotLinked
 	}
-	// Nobody checked who made an account with a password. It may have been someone else, waiting for
-	// the owner of the email: their password and their sign-ins end here.
+	// Nobody checked who made an account with a password or Facebook. It may have been someone else,
+	// waiting for the owner of the email: their password, Facebook link and sign-ins end here.
 	u, e = f.repo.LinkGoogle(c, u.ID.String(), id.Subject, u.EmailVerifiedAt == nil)
 	if e != nil {
 		return nil, mapRepoErr(e)

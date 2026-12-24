@@ -28,8 +28,8 @@ func NewStudioHandler(facade *f.StudioFacade, jobsPerMinute int) *StudioHandler 
 	return &StudioHandler{facade: facade, jobsPerMinute: jobsPerMinute}
 }
 
-// WithHumanCheck asks for a Turnstile token on the password sign-in and sign-up forms. Google sign-in
-// has Google's own checks.
+// WithHumanCheck asks for a Turnstile token on the password sign-in and sign-up forms. Google and
+// Facebook sign-in have their own checks.
 func (h *StudioHandler) WithHumanCheck(v humanVerifier) *StudioHandler {
 	h.human = v
 	return h
@@ -40,6 +40,7 @@ func (h *StudioHandler) RegisterAuth(r fiber.Router) {
 	// Before perEmail, so that scripts failing the check cannot lock an owner out of their account.
 	r.Post("/auth/login", perIP, humanCheck(h.human, "login", true), perEmail, h.login)
 	r.Post("/auth/google", perIP, h.google)
+	r.Post("/auth/facebook", perIP, h.facebook)
 	r.Get("/auth/options", func(c *fiber.Ctx) error { return utils.Success(c, 200, h.facade.AuthOptions()) })
 }
 
@@ -122,7 +123,7 @@ func (h *StudioHandler) auth(c *fiber.Ctx, register bool) error {
 	}
 	d, e := h.facade.Authenticate(c.Context(), r, register)
 	if errors.Is(e, f.ErrSignupClosed) {
-		return utils.Error(c, 403, "SIGNUP_CLOSED", "สมัครสมาชิกใหม่ได้ด้วยบัญชี Google เท่านั้น", nil)
+		return utils.Error(c, 403, "SIGNUP_CLOSED", "ปิดรับสมัครด้วยรหัสผ่านแล้ว กรุณาสมัครด้วยปุ่มอื่นในหน้าสมัครสมาชิก", nil)
 	}
 	if e != nil {
 		return studioError(c, e)
@@ -154,6 +155,28 @@ func (h *StudioHandler) google(c *fiber.Ctx) error {
 		return utils.Error(c, 409, "GOOGLE_NOT_LINKED", "อีเมลนี้มีบัญชีอยู่แล้วและผูกกับ Google บัญชีนี้ไม่ได้ กรุณาเข้าสู่ระบบด้วยวิธีเดิม", nil)
 	}
 	log.Printf("auth: google sign-in failed: %v", e)
+	return studioError(c, e)
+}
+func (h *StudioHandler) facebook(c *fiber.Ctx) error {
+	var r req.FacebookSignInRequest
+	if parseStudio(c, &r) != nil {
+		return utils.Error(c, 400, "VALIDATION_ERROR", "ข้อมูลไม่ถูกต้อง กรุณาเข้าสู่ระบบด้วย Facebook อีกครั้ง", nil)
+	}
+	d, e := h.facade.FacebookSignIn(c.Context(), r.Code)
+	switch {
+	case e == nil:
+		c.Set("Cache-Control", "no-store")
+		return utils.Success(c, 200, d)
+	case errors.Is(e, f.ErrFacebookUnavailable):
+		return utils.Error(c, 503, "FACEBOOK_UNAVAILABLE", "ยังไม่ได้เปิดใช้การเข้าสู่ระบบด้วย Facebook", nil)
+	case errors.Is(e, f.ErrFacebookRejected):
+		return utils.Error(c, 401, "FACEBOOK_REJECTED", "ยืนยันตัวตนกับ Facebook ไม่สำเร็จ กรุณาลองอีกครั้ง", nil)
+	case errors.Is(e, f.ErrFacebookNoEmail):
+		return utils.Error(c, 403, "FACEBOOK_NO_EMAIL", "ไม่ได้รับอีเมลจาก Facebook กรุณาอนุญาตให้แชร์อีเมล หรือใช้วิธีอื่น", nil)
+	case errors.Is(e, f.ErrFacebookNotLinked):
+		return utils.Error(c, 409, "FACEBOOK_NOT_LINKED", "อีเมลนี้มีบัญชีอยู่แล้ว กรุณาเข้าสู่ระบบด้วยวิธีเดิม", nil)
+	}
+	log.Printf("auth: facebook sign-in failed: %v", e)
 	return studioError(c, e)
 }
 func (h *StudioHandler) register(c *fiber.Ctx) error { return h.auth(c, true) }

@@ -18,6 +18,7 @@ import (
 	"github.com/ez-gen/ez-gen-api/apps/repositories"
 	"github.com/ez-gen/ez-gen-api/apps/services/claude"
 	"github.com/ez-gen/ez-gen-api/apps/services/editorai"
+	"github.com/ez-gen/ez-gen-api/apps/services/facebook"
 	"github.com/ez-gen/ez-gen-api/apps/services/gemini"
 	"github.com/ez-gen/ez-gen-api/apps/services/google"
 	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
@@ -212,7 +213,8 @@ func main() {
 		imageModel = cfg.ArkImageModel
 	}
 	studioFacade := facade.NewStudioFacade(studioRepo, jobRepo, uploadRepo, storageClient, cfg.JWTSecret, time.Duration(cfg.JWTExpiryHours)*time.Hour, imageModel, cfg.MaxConcurrentJobsPerUser).WithReferenceAnalysisModel(cfg.ArkReferenceAnalysisModel).
-		WithGoogle(google.New(google.Config{ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret, RedirectURL: cfg.GoogleRedirectURL}), cfg.PasswordSignup)
+		WithGoogle(google.New(google.Config{ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret, RedirectURL: cfg.GoogleRedirectURL}), cfg.PasswordSignup).
+		WithFacebook(facebook.New(facebook.Config{AppID: cfg.FacebookAppID, AppSecret: cfg.FacebookAppSecret, RedirectURL: cfg.FacebookRedirectURL}))
 	humanCheck := turnstile.New(turnstile.Config{SiteKey: cfg.TurnstileSiteKey, SecretKey: cfg.TurnstileSecretKey})
 	if humanCheck.Configured() {
 		studioFacade.WithTurnstile(humanCheck.SiteKey())

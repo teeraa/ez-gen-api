@@ -6,19 +6,24 @@ type UserDTO struct {
 	DisplayName string `json:"displayName"`
 	Plan        string `json:"plan"`
 	Role        string `json:"role"`
-	// HasPassword is false for accounts that only sign in with Google.
+	// HasPassword is false for accounts that only sign in with Google or Facebook.
 	HasPassword bool `json:"hasPassword"`
 }
 
-// AuthOptionsDTO is what the sign-in pages offer; Google is nil and TurnstileSiteKey empty when they
-// are not set up.
+// AuthOptionsDTO is what the sign-in pages offer; Google and Facebook are nil and TurnstileSiteKey
+// empty when they are not set up.
 type AuthOptionsDTO struct {
-	PasswordSignup   bool              `json:"passwordSignup"`
-	Google           *GoogleOptionsDTO `json:"google"`
-	TurnstileSiteKey string            `json:"turnstileSiteKey"`
+	PasswordSignup   bool                `json:"passwordSignup"`
+	Google           *GoogleOptionsDTO   `json:"google"`
+	Facebook         *FacebookOptionsDTO `json:"facebook"`
+	TurnstileSiteKey string              `json:"turnstileSiteKey"`
 }
 type GoogleOptionsDTO struct {
 	ClientID    string `json:"clientId"`
+	RedirectURL string `json:"redirectUrl"`
+}
+type FacebookOptionsDTO struct {
+	AppID       string `json:"appId"`
 	RedirectURL string `json:"redirectUrl"`
 }
 type AuthDTO struct {

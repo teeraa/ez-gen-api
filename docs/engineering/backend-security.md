@@ -239,6 +239,11 @@ with active security response.
 - **Google**: the web starts the flow (`/api/auth/google/start`: state, nonce, PKCE verifier in an httpOnly
   cookie) and hands the code to `POST /api/v1/auth/google`. The API exchanges it (`apps/services/google`),
   checks issuer, audience, expiry and nonce, and finds the user by `google_sub`, never by email alone.
+- **Facebook**: same start and callback on the web (`/api/auth/facebook/...`, state in an httpOnly cookie), code
+  to `POST /api/v1/auth/facebook`. The API redeems it with the app secret (`apps/services/facebook`), reads id,
+  name and email, and does not keep the token. The user is found by `facebook_id` only. Facebook does not say
+  whether an email is verified, so an email that already has an account is refused, never linked, and
+  `email_verified_at` stays NULL. If the email's owner later comes with Google, the link drops `facebook_id`.
 - **Linking by email** happens only for mailboxes Google runs (Gmail, Workspace). An account whose email was
   never verified loses its password and all sign-ins when it is linked: whoever made it may not be the owner.
 - **Sign-up** with a password stays open next to Google; `AUTH_PASSWORD_SIGNUP=false` closes it while Google is
@@ -247,7 +252,7 @@ with active security response.
   `JWTAuth` checks it with a 30 s cache, so another API process may accept an ended token for up to 30 s.
   Signing out only removes this browser's cookie.
 - `GET /api/v1/auth/options` (public) tells the web what to offer.
-- Migration `062_google_signin` must run **before** this API version starts.
+- Migrations `062_google_signin` and `063_facebook_signin` must run **before** this API version starts.
 - **Human check** (Cloudflare Turnstile, `TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY`): password sign-in and
   sign-up need `turnstileToken` in the body, made for that form. It runs before the per-email limit, so failed
   checks do not lock an account. If Cloudflare cannot answer, sign-in goes on and sign-up answers 503.

@@ -38,6 +38,7 @@ type StudioFacade struct {
 	referenceAnalysisModel string
 	voices                 characterVoiceResolver
 	google                 googleSignIn
+	facebook               facebookSignIn
 	passwordSignupClosed   bool
 	turnstileSiteKey       string
 	sessions               *sessionCache

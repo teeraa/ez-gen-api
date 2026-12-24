@@ -19,7 +19,9 @@ type StudioRepository interface {
 	// UpdatePassword stores the new hash and ends every sign-in made before it.
 	UpdatePassword(context.Context, string, string) error
 	UserByGoogleSub(context.Context, string) (*models.User, error)
-	// LinkGoogle ties a Google account to a user; reset also drops their password and sign-ins.
+	UserByFacebookID(context.Context, string) (*models.User, error)
+	// LinkGoogle ties a Google account to a user; reset also drops their password, Facebook link and
+	// sign-ins.
 	LinkGoogle(ctx context.Context, id, sub string, reset bool) (*models.User, error)
 	SessionVersion(context.Context, string) (int, error)
 	SaveAsset(context.Context, *models.LibraryAsset) error
@@ -80,10 +82,17 @@ func (r *studioRepository) UserByGoogleSub(c context.Context, sub string) (*mode
 	}
 	return &u, nil
 }
+func (r *studioRepository) UserByFacebookID(c context.Context, id string) (*models.User, error) {
+	var u models.User
+	if e := r.db.WithContext(c).Where("facebook_id = ?", id).First(&u).Error; e != nil {
+		return nil, studioErr(e)
+	}
+	return &u, nil
+}
 func (r *studioRepository) LinkGoogle(c context.Context, id, sub string, reset bool) (*models.User, error) {
 	fields := map[string]any{"google_sub": sub, "email_verified_at": gorm.Expr("COALESCE(email_verified_at, now())")}
 	if reset {
-		fields["password_hash"], fields["session_version"] = nil, gorm.Expr("session_version + 1")
+		fields["password_hash"], fields["facebook_id"], fields["session_version"] = nil, nil, gorm.Expr("session_version + 1")
 	}
 	// Only an account without a Google account yet: a link is never replaced.
 	res := r.db.WithContext(c).Model(&models.User{}).Where("id = ? AND google_sub IS NULL", id).Updates(fields)

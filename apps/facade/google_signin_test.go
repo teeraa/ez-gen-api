@@ -45,6 +45,9 @@ func (r *usersFake) find(ok func(*models.User) bool) (*models.User, error) {
 func (r *usersFake) UserByGoogleSub(_ context.Context, sub string) (*models.User, error) {
 	return r.find(func(u *models.User) bool { return u.GoogleSub != nil && *u.GoogleSub == sub })
 }
+func (r *usersFake) UserByFacebookID(_ context.Context, id string) (*models.User, error) {
+	return r.find(func(u *models.User) bool { return u.FacebookID != nil && *u.FacebookID == id })
+}
 func (r *usersFake) UserByEmail(_ context.Context, email string) (*models.User, error) {
 	return r.find(func(u *models.User) bool { return u.Email == email })
 }
@@ -64,7 +67,7 @@ func (r *usersFake) LinkGoogle(c context.Context, id, sub string, reset bool) (*
 	now := time.Now()
 	u.GoogleSub, u.EmailVerifiedAt = &sub, &now
 	if reset {
-		u.PasswordHash, u.SessionVersion = nil, u.SessionVersion+1
+		u.PasswordHash, u.FacebookID, u.SessionVersion = nil, nil, u.SessionVersion+1
 	}
 	return u, nil
 }
