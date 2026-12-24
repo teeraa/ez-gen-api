@@ -6,6 +6,18 @@ type UserDTO struct {
 	DisplayName string `json:"displayName"`
 	Plan        string `json:"plan"`
 	Role        string `json:"role"`
+	// HasPassword is false for accounts that only sign in with Google.
+	HasPassword bool `json:"hasPassword"`
+}
+
+// AuthOptionsDTO is what the sign-in pages offer; Google is nil when it is not set up.
+type AuthOptionsDTO struct {
+	PasswordSignup bool              `json:"passwordSignup"`
+	Google         *GoogleOptionsDTO `json:"google"`
+}
+type GoogleOptionsDTO struct {
+	ClientID    string `json:"clientId"`
+	RedirectURL string `json:"redirectUrl"`
 }
 type AuthDTO struct {
 	AccessToken string  `json:"accessToken"`

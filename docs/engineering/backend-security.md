@@ -233,3 +233,18 @@ with active security response.
 | Object storage access control | High | Signed URLs vs ACL per-object |
 | Admin / internal route protection | Medium | Service token strategy TBD |
 | Database connection security (TLS) | Medium | Verify `sslmode=require` in production |
+
+## Sign-in (2026-12-24)
+
+- **Google**: the web starts the flow (`/api/auth/google/start`: state, nonce, PKCE verifier in an httpOnly
+  cookie) and hands the code to `POST /api/v1/auth/google`. The API exchanges it (`apps/services/google`),
+  checks issuer, audience, expiry and nonce, and finds the user by `google_sub`, never by email alone.
+- **Linking by email** happens only for mailboxes Google runs (Gmail, Workspace). An account whose email was
+  never verified loses its password and all sign-ins when it is linked: whoever made it may not be the owner.
+- **Sign-up** with a password stays open next to Google; `AUTH_PASSWORD_SIGNUP=false` closes it while Google is
+  configured. The email of such an account is not checked.
+- **Ending sign-ins**: tokens carry `sv` (`users.session_version`). A password change or a link raises it.
+  `JWTAuth` checks it with a 30 s cache, so another API process may accept an ended token for up to 30 s.
+  Signing out only removes this browser's cookie.
+- `GET /api/v1/auth/options` (public) tells the web what to offer.
+- Migration `062_google_signin` must run **before** this API version starts.

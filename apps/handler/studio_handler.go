@@ -9,6 +9,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/limiter"
 	"github.com/google/uuid"
+	"log"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -29,6 +30,8 @@ func (h *StudioHandler) RegisterAuth(r fiber.Router) {
 	perIP, perEmail := authLimiters()
 	r.Post("/auth/register", perIP, h.register)
 	r.Post("/auth/login", perIP, perEmail, h.login)
+	r.Post("/auth/google", perIP, h.google)
+	r.Get("/auth/options", func(c *fiber.Ctx) error { return utils.Success(c, 200, h.facade.AuthOptions()) })
 }
 
 // authLimiters returns a per-visitor-IP limit for sign-in and sign-up, and a per-email
@@ -109,6 +112,9 @@ func (h *StudioHandler) auth(c *fiber.Ctx, register bool) error {
 		return utils.Error(c, 400, "VALIDATION_ERROR", "กรุณากรอกอีเมลให้ถูกต้อง และใช้รหัสผ่านอย่างน้อย 10 ตัวอักษร โดยมีขนาดไม่เกิน 72 ไบต์", nil)
 	}
 	d, e := h.facade.Authenticate(c.Context(), r, register)
+	if errors.Is(e, f.ErrSignupClosed) {
+		return utils.Error(c, 403, "SIGNUP_CLOSED", "สมัครสมาชิกใหม่ได้ด้วยบัญชี Google เท่านั้น", nil)
+	}
 	if e != nil {
 		return studioError(c, e)
 	}
@@ -118,6 +124,28 @@ func (h *StudioHandler) auth(c *fiber.Ctx, register bool) error {
 	}
 	c.Set("Cache-Control", "no-store")
 	return utils.Success(c, status, d)
+}
+func (h *StudioHandler) google(c *fiber.Ctx) error {
+	var r req.GoogleSignInRequest
+	if parseStudio(c, &r) != nil {
+		return utils.Error(c, 400, "VALIDATION_ERROR", "ข้อมูลไม่ถูกต้อง กรุณาเข้าสู่ระบบด้วย Google อีกครั้ง", nil)
+	}
+	d, e := h.facade.GoogleSignIn(c.Context(), r.Code, r.CodeVerifier, r.Nonce)
+	switch {
+	case e == nil:
+		c.Set("Cache-Control", "no-store")
+		return utils.Success(c, 200, d)
+	case errors.Is(e, f.ErrGoogleUnavailable):
+		return utils.Error(c, 503, "GOOGLE_UNAVAILABLE", "ยังไม่ได้เปิดใช้การเข้าสู่ระบบด้วย Google", nil)
+	case errors.Is(e, f.ErrGoogleRejected):
+		return utils.Error(c, 401, "GOOGLE_REJECTED", "ยืนยันตัวตนกับ Google ไม่สำเร็จ กรุณาลองอีกครั้ง", nil)
+	case errors.Is(e, f.ErrGoogleUnverified):
+		return utils.Error(c, 403, "GOOGLE_EMAIL_UNVERIFIED", "บัญชี Google นี้ยังไม่ได้ยืนยันอีเมล", nil)
+	case errors.Is(e, f.ErrGoogleNotLinked):
+		return utils.Error(c, 409, "GOOGLE_NOT_LINKED", "อีเมลนี้มีบัญชีอยู่แล้วและผูกกับ Google บัญชีนี้ไม่ได้ กรุณาเข้าสู่ระบบด้วยวิธีเดิม", nil)
+	}
+	log.Printf("auth: google sign-in failed: %v", e)
+	return studioError(c, e)
 }
 func (h *StudioHandler) register(c *fiber.Ctx) error { return h.auth(c, true) }
 func (h *StudioHandler) login(c *fiber.Ctx) error    { return h.auth(c, false) }
@@ -136,8 +164,13 @@ func (h *StudioHandler) changePassword(c *fiber.Ctx) error {
 		}
 		return studioError(c, e)
 	}
+	// The change ended every sign-in, this one too: hand back a new one.
+	d, e := h.facade.RenewSession(c.Context(), c.Locals("userID").(string))
+	if e != nil {
+		return studioError(c, e)
+	}
 	c.Set("Cache-Control", "no-store")
-	return utils.Success(c, 200, fiber.Map{})
+	return utils.Success(c, 200, d)
 }
 func (h *StudioHandler) me(c *fiber.Ctx) error {
 	d, e := h.facade.Me(c.Context(), c.Locals("userID").(string))

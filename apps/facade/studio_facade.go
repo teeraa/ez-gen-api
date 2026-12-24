@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -36,10 +37,13 @@ type StudioFacade struct {
 	maxJobs                int64
 	referenceAnalysisModel string
 	voices                 characterVoiceResolver
+	google                 googleSignIn
+	passwordSignupClosed   bool
+	sessions               *sessionCache
 }
 
 func NewStudioFacade(r repo.StudioRepository, j repo.JobRepository, u repo.UploadRepository, s mediaStorage, secret string, expiry time.Duration, imageModel string, max int) *StudioFacade {
-	return &StudioFacade{repo: r, jobs: j, uploads: u, storage: s, secret: secret, expiry: expiry, imageModel: imageModel, maxJobs: int64(max)}
+	return &StudioFacade{repo: r, jobs: j, uploads: u, storage: s, secret: secret, expiry: expiry, imageModel: imageModel, maxJobs: int64(max), sessions: &sessionCache{}}
 }
 
 // WithCharacterVoices enables binding Voice-menu voices to character assets.
@@ -58,12 +62,23 @@ func (f *StudioFacade) WithReferenceAnalysisModel(model string) *StudioFacade {
 	return f
 }
 func UserView(u *models.User) dto.UserDTO {
-	return dto.UserDTO{ID: u.ID.String(), Email: u.Email, DisplayName: u.DisplayName, Plan: u.Plan, Role: u.Role}
+	return dto.UserDTO{ID: u.ID.String(), Email: u.Email, DisplayName: u.DisplayName, Plan: u.Plan, Role: u.Role, HasPassword: u.PasswordHash != nil}
 }
+
+// noAccountHash is checked when an email has no account or no password, so that answer takes as long
+// as a wrong password and does not tell which emails are registered.
+var noAccountHash = sync.OnceValue(func() []byte {
+	h, _ := bcrypt.GenerateFromPassword([]byte("no account has this password"), bcrypt.DefaultCost)
+	return h
+})
+
 func (f *StudioFacade) Authenticate(c context.Context, r requests.AuthRequest, register bool) (*dto.AuthDTO, error) {
 	email := strings.ToLower(strings.TrimSpace(r.Email))
 	var u *models.User
 	if register {
+		if f.passwordSignupClosed {
+			return nil, ErrSignupClosed
+		}
 		hash, e := bcrypt.GenerateFromPassword([]byte(r.Password), bcrypt.DefaultCost)
 		if e != nil {
 			return nil, ErrValidation
@@ -81,23 +96,35 @@ func (f *StudioFacade) Authenticate(c context.Context, r requests.AuthRequest, r
 		u, e = f.repo.UserByEmail(c, email)
 		if e != nil {
 			if errors.Is(e, repo.ErrNotFound) {
+				_ = bcrypt.CompareHashAndPassword(noAccountHash(), []byte(r.Password))
 				return nil, ErrUnauthorized
 			}
 			return nil, e
 		}
-		if u.PasswordHash == nil || bcrypt.CompareHashAndPassword([]byte(*u.PasswordHash), []byte(r.Password)) != nil {
+		if u.PasswordHash == nil {
+			_ = bcrypt.CompareHashAndPassword(noAccountHash(), []byte(r.Password))
+			return nil, ErrUnauthorized
+		}
+		if bcrypt.CompareHashAndPassword([]byte(*u.PasswordHash), []byte(r.Password)) != nil {
 			return nil, ErrUnauthorized
 		}
 	}
+	return f.issueSession(u)
+}
+
+// issueSession signs an access token for the user at their current session version.
+func (f *StudioFacade) issueSession(u *models.User) (*dto.AuthDTO, error) {
 	now := time.Now()
 	exp := now.Add(f.expiry)
-	claims := jwt.MapClaims{"sub": u.ID.String(), "plan": u.Plan, "role": u.Role, "iat": now.Unix(), "exp": exp.Unix()}
+	claims := jwt.MapClaims{"sub": u.ID.String(), "plan": u.Plan, "role": u.Role, "sv": u.SessionVersion, "iat": now.Unix(), "exp": exp.Unix()}
 	token, e := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(f.secret))
 	if e != nil {
 		return nil, e
 	}
 	return &dto.AuthDTO{AccessToken: token, ExpiresAt: exp.UTC().Format(time.RFC3339), User: UserView(u)}, nil
 }
+
+// ChangePassword also ends every sign-in made before it, the caller's included (see RenewSession).
 func (f *StudioFacade) ChangePassword(c context.Context, userID, current, next string) error {
 	u, e := f.repo.UserByID(c, userID)
 	if e != nil {
@@ -110,7 +137,11 @@ func (f *StudioFacade) ChangePassword(c context.Context, userID, current, next s
 	if e != nil {
 		return ErrValidation
 	}
-	return mapRepoErr(f.repo.UpdatePassword(c, userID, string(hash)))
+	if e = f.repo.UpdatePassword(c, userID, string(hash)); e != nil {
+		return mapRepoErr(e)
+	}
+	f.sessions.forget(userID)
+	return nil
 }
 func (f *StudioFacade) Me(c context.Context, user string) (*dto.UserDTO, error) {
 	u, e := f.repo.UserByID(c, user)

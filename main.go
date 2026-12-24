@@ -19,6 +19,7 @@ import (
 	"github.com/ez-gen/ez-gen-api/apps/services/claude"
 	"github.com/ez-gen/ez-gen-api/apps/services/editorai"
 	"github.com/ez-gen/ez-gen-api/apps/services/gemini"
+	"github.com/ez-gen/ez-gen-api/apps/services/google"
 	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
 	"github.com/ez-gen/ez-gen-api/apps/services/seedaudio"
 	"github.com/ez-gen/ez-gen-api/apps/services/storage"
@@ -202,10 +203,11 @@ func main() {
 	if imageEnabled {
 		imageModel = cfg.ArkImageModel
 	}
-	studioFacade := facade.NewStudioFacade(studioRepo, jobRepo, uploadRepo, storageClient, cfg.JWTSecret, time.Duration(cfg.JWTExpiryHours)*time.Hour, imageModel, cfg.MaxConcurrentJobsPerUser).WithReferenceAnalysisModel(cfg.ArkReferenceAnalysisModel)
+	studioFacade := facade.NewStudioFacade(studioRepo, jobRepo, uploadRepo, storageClient, cfg.JWTSecret, time.Duration(cfg.JWTExpiryHours)*time.Hour, imageModel, cfg.MaxConcurrentJobsPerUser).WithReferenceAnalysisModel(cfg.ArkReferenceAnalysisModel).
+		WithGoogle(google.New(google.Config{ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret, RedirectURL: cfg.GoogleRedirectURL}), cfg.PasswordSignup)
 	studioHandler := handler.NewStudioHandler(studioFacade, cfg.RateLimitJobsPerMinute)
 	studioHandler.RegisterAuth(app.Group(apiPrefix))
-	apiV1 := app.Group(apiPrefix, middlewares.JWTAuth(cfg.JWTSecret))
+	apiV1 := app.Group(apiPrefix, middlewares.JWTAuth(cfg.JWTSecret, studioFacade.SessionValid))
 	studioHandler.RegisterRoutes(apiV1)
 	facade.ConfigureJobPipeline(jobFacade, studioRepo)
 	pipelineRepo := repositories.NewPipelineRepository(database, cfg.MaxConcurrentJobsPerUser)

@@ -16,7 +16,12 @@ type StudioRepository interface {
 	CreateUser(context.Context, *models.User) error
 	UserByEmail(context.Context, string) (*models.User, error)
 	UserByID(context.Context, string) (*models.User, error)
+	// UpdatePassword stores the new hash and ends every sign-in made before it.
 	UpdatePassword(context.Context, string, string) error
+	UserByGoogleSub(context.Context, string) (*models.User, error)
+	// LinkGoogle ties a Google account to a user; reset also drops their password and sign-ins.
+	LinkGoogle(ctx context.Context, id, sub string, reset bool) (*models.User, error)
+	SessionVersion(context.Context, string) (int, error)
 	SaveAsset(context.Context, *models.LibraryAsset) error
 	Asset(context.Context, string, string) (*models.LibraryAsset, error)
 	Assets(context.Context, string, string, string, int, int) ([]models.LibraryAsset, int64, error)
@@ -59,7 +64,7 @@ func (r *studioRepository) UserByID(c context.Context, id string) (*models.User,
 	return &u, nil
 }
 func (r *studioRepository) UpdatePassword(c context.Context, id string, hash string) error {
-	res := r.db.WithContext(c).Model(&models.User{}).Where("id = ?", id).Update("password_hash", hash)
+	res := r.db.WithContext(c).Model(&models.User{}).Where("id = ?", id).Updates(map[string]any{"password_hash": hash, "session_version": gorm.Expr("session_version + 1")})
 	if res.Error != nil {
 		return studioErr(res.Error)
 	}
@@ -67,6 +72,35 @@ func (r *studioRepository) UpdatePassword(c context.Context, id string, hash str
 		return ErrNotFound
 	}
 	return nil
+}
+func (r *studioRepository) UserByGoogleSub(c context.Context, sub string) (*models.User, error) {
+	var u models.User
+	if e := r.db.WithContext(c).Where("google_sub = ?", sub).First(&u).Error; e != nil {
+		return nil, studioErr(e)
+	}
+	return &u, nil
+}
+func (r *studioRepository) LinkGoogle(c context.Context, id, sub string, reset bool) (*models.User, error) {
+	fields := map[string]any{"google_sub": sub, "email_verified_at": gorm.Expr("COALESCE(email_verified_at, now())")}
+	if reset {
+		fields["password_hash"], fields["session_version"] = nil, gorm.Expr("session_version + 1")
+	}
+	// Only an account without a Google account yet: a link is never replaced.
+	res := r.db.WithContext(c).Model(&models.User{}).Where("id = ? AND google_sub IS NULL", id).Updates(fields)
+	if res.Error != nil {
+		return nil, studioErr(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return nil, ErrConflict
+	}
+	return r.UserByID(c, id)
+}
+func (r *studioRepository) SessionVersion(c context.Context, id string) (int, error) {
+	var u models.User
+	if e := r.db.WithContext(c).Select("id", "session_version").Where("id = ?", id).First(&u).Error; e != nil {
+		return 0, studioErr(e)
+	}
+	return u.SessionVersion, nil
 }
 func (r *studioRepository) SaveAsset(c context.Context, a *models.LibraryAsset) error {
 	var e error

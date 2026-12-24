@@ -1,5 +1,7 @@
 package models
 
+import "time"
+
 type User struct {
 	Base
 	PasswordHash *string `json:"-"`
@@ -7,6 +9,12 @@ type User struct {
 	Email        string  `gorm:"uniqueIndex;not null"`
 	DisplayName  string
 	Plan         string `gorm:"not null;default:'free'"`
+	// GoogleSub is Google's id of the linked account; EmailVerifiedAt is when the email was proven to
+	// be the user's (nil for accounts made with a password).
+	GoogleSub       *string
+	EmailVerifiedAt *time.Time
+	// SessionVersion is in every access token; raising it ends all earlier sign-ins.
+	SessionVersion int `gorm:"not null;default:0"`
 }
 
 func (User) TableName() string { return "users" }

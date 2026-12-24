@@ -5,6 +5,14 @@ type AuthRequest struct {
 	Password    string `json:"password" validate:"required,min=10,max=72"`
 	DisplayName string `json:"displayName" validate:"max=100"`
 }
+
+// GoogleSignInRequest finishes a Google sign-in: the code Google returned, and the PKCE verifier and
+// nonce the web server made for this attempt.
+type GoogleSignInRequest struct {
+	Code         string `json:"code" validate:"required,max=2048"`
+	CodeVerifier string `json:"codeVerifier" validate:"required,min=43,max=128"`
+	Nonce        string `json:"nonce" validate:"required,min=16,max=128"`
+}
 type ChangePasswordRequest struct {
 	CurrentPassword string `json:"currentPassword" validate:"required,min=10,max=72"`
 	NewPassword     string `json:"newPassword" validate:"required,min=10,max=72"`

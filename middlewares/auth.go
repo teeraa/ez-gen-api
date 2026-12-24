@@ -1,6 +1,8 @@
 package middlewares
 
 import (
+	"context"
+	"log"
 	"strings"
 
 	"github.com/ez-gen/ez-gen-api/apps/utils"
@@ -11,10 +13,16 @@ import (
 
 type JWTClaims struct {
 	Plan string `json:"plan"`
+	// SessionVersion is the user's version when the token was issued; 0 in tokens from before versions.
+	SessionVersion int `json:"sv"`
 	jwt.RegisteredClaims
 }
 
-func JWTAuth(secret string) fiber.Handler {
+// SessionCheck reports whether a user's token of this session version still counts.
+type SessionCheck func(ctx context.Context, userID string, version int) (bool, error)
+
+// JWTAuth accepts valid access tokens; checks can also refuse tokens whose sign-in was ended.
+func JWTAuth(secret string, checks ...SessionCheck) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		authHeader := c.Get("Authorization")
 		if !strings.HasPrefix(authHeader, "Bearer ") {
@@ -40,6 +48,17 @@ func JWTAuth(secret string) fiber.Handler {
 		userID := claims.Subject
 		if _, err := uuid.Parse(userID); err != nil {
 			return respondUnauthorized(c)
+		}
+
+		for _, check := range checks {
+			ok, err := check(c.Context(), userID, claims.SessionVersion)
+			if err != nil {
+				log.Printf("auth: %v", err)
+				return utils.Error(c, fiber.StatusServiceUnavailable, "AUTH_UNAVAILABLE", "ตรวจสอบการเข้าสู่ระบบไม่ได้ กรุณาลองอีกครั้ง", nil)
+			}
+			if !ok {
+				return respondUnauthorized(c)
+			}
 		}
 
 		c.Locals("userID", userID)
