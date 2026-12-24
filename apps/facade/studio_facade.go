@@ -153,7 +153,7 @@ func (f *StudioFacade) Me(c context.Context, user string) (*dto.UserDTO, error) 
 	return &v, nil
 }
 func (f *StudioFacade) Capabilities() dto.ImageCapabilitiesDTO {
-	d := dto.ImageCapabilitiesDTO{Categories: []string{"character", "product"}, Enabled: f.imageModel != "", Model: "character-image", AspectRatios: []string{"1:1", "3:4", "4:3", "16:9", "9:16"}, SupportsReferenceImage: f.imageModel != ""}
+	d := dto.ImageCapabilitiesDTO{Categories: []string{"character", "product"}, Enabled: f.imageModel != "", Model: "character-image", AspectRatios: []string{"1:1", "3:4", "4:3", "16:9", "9:16"}, SupportsReferenceImage: f.imageModel != "", PointsPerImage: imagePointPrice()}
 	d.CharacterReferenceMode = "image_to_image"
 	d.SupportsCharacterReferenceImage = f.imageModel != ""
 	if !d.SupportsCharacterReferenceImage {

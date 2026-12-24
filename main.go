@@ -193,6 +193,13 @@ func main() {
 	}))
 	shareHandler.RegisterPublicRoutes(publicV1)
 	showcaseFacade := facade.NewShowcaseFacade(showcaseRepo, storageClient)
+	facade.WithShowcasePosters(showcaseFacade, storageClient, func(c context.Context, u string) ([]byte, string, error) { return storage.FetchVideo(c, u, 300<<20) }, videoProcessor.ExtractPoster)
+	// Fill the list (and start missing covers) before the first visitor asks for it.
+	go func() {
+		if _, e := showcaseFacade.List(context.Background()); e != nil {
+			log.Printf("[showcase] warm up: %v", e)
+		}
+	}()
 	handler.NewShowcaseHandler(showcaseFacade).RegisterPublicRoutes(publicV1)
 
 	// ── API v1 (/api/v1) ──────────────────────────────────────────────────────

@@ -61,4 +61,6 @@ type ImageCapabilitiesDTO struct {
 	AspectRatios                        []string `json:"aspectRatios"`
 	SupportsReferenceImage              bool     `json:"supportsReferenceImage"`
 	UnavailableReason                   *string  `json:"unavailableReason"`
+	// PointsPerImage is what one image costs; 0 = free.
+	PointsPerImage int `json:"pointsPerImage"`
 }

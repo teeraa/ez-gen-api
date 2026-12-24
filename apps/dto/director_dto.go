@@ -159,6 +159,19 @@ type DirectorSummary struct {
 	SeriesID            *string    `json:"seriesId"`
 	EpisodeNumber       *int       `json:"episodeNumber"`
 	EpisodeTitle        *string    `json:"episodeTitle"`
+	// Film is set for film-menu episodes, whose work is not in the story and storyboard fields.
+	Film *FilmProgress `json:"film,omitempty"`
+}
+
+// FilmProgress is how far a film episode is.
+type FilmProgress struct {
+	Shots    int  `json:"shots"`
+	Ready    int  `json:"ready"`
+	Working  int  `json:"working"`
+	Failed   int  `json:"failed"`
+	Planning bool `json:"planning"`
+	Outline  bool `json:"outline"`
+	Exported bool `json:"exported"`
 }
 type DirectorList struct {
 	Items []DirectorSummary `json:"items"`

@@ -227,6 +227,19 @@ WHERE f.user_id = ? ORDER BY f.updated_at DESC`, user).Scan(&rows).Error
 	return rows, wrapErr("overview film episodes", e)
 }
 
+// RecentFilmEpisodes returns the most recently changed episodes that have a finished clip or film.
+func (r *OverviewRepository) RecentFilmEpisodes(ctx context.Context, user uuid.UUID, limit int) ([]OverviewFilmEpisode, error) {
+	var rows []OverviewFilmEpisode
+	e := r.db.WithContext(ctx).Raw(`SELECT f.project_id::text AS project_id, s.id::text AS series_id, s.name AS series_name,
+  p.episode_number AS episode_number, p.episode_title AS episode_title, f.document AS document, f.updated_at AS updated_at
+FROM film_episodes f
+JOIN director_projects p ON p.id = f.project_id AND p.deleted_at IS NULL
+JOIN director_series s ON s.id = p.series_id AND s.deleted_at IS NULL
+WHERE f.user_id = ? AND (f.document @> '{"shots":[{"video":{"status":"succeeded"}}]}' OR f.document @> '{"export":{"status":"succeeded"}}')
+ORDER BY f.updated_at DESC LIMIT ?`, user, limit).Scan(&rows).Error
+	return rows, wrapErr("overview recent film episodes", e)
+}
+
 func (r *OverviewRepository) Voices(ctx context.Context, user uuid.UUID, search string, limit, offset int) ([]OverviewMedia, int64, error) {
 	where := `FROM voice_generations WHERE user_id = ? AND deleted_at IS NULL AND (? = '' OR text ILIKE ?)`
 	like := "%" + search + "%"

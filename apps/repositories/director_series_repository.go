@@ -36,6 +36,19 @@ type DirectorSeriesStats struct {
 	// finished clip frame and ElementCover a reference image of the series (a location first).
 	EpisodeCovers map[uuid.UUID]string
 	ElementCover  string
+	// Films is how far each film episode is, read from its film document.
+	Films map[uuid.UUID]FilmEpisodeProgress
+}
+
+// FilmEpisodeProgress counts a film episode's shots by the state of their clip.
+type FilmEpisodeProgress struct {
+	Shots    int
+	Ready    int
+	Working  int
+	Failed   int
+	Planning bool // the assistant is writing the story
+	Outline  bool // an outline waits for approval
+	Exported bool // the clips were joined into a film
 }
 
 type DirectorSeriesContext struct {
@@ -158,11 +171,20 @@ func (r *DirectorRepository) filmCovers(c context.Context, user string, seriesID
 		SeriesID  uuid.UUID
 		ProjectID uuid.UUID
 		FrameKey  string
+		FilmEpisodeProgress
 	}
-	e := r.db.WithContext(c).Raw(`SELECT p.series_id, p.id AS project_id,
- (SELECT shot.v#>>'{video,frameKey}' FROM jsonb_array_elements(coalesce(fe.document->'shots','[]'::jsonb)) WITH ORDINALITY AS shot(v,i)
+	e := r.db.WithContext(c).Raw(`SELECT p.series_id, p.id AS project_id, n.*,
+ coalesce(fe.document#>>'{plan,status}','') IN ('queued','processing') AS planning,
+ coalesce(fe.document->>'outline','')<>'' AS outline,
+ coalesce(fe.document#>>'{export,status}','')='succeeded' AS exported,
+ (SELECT shot.v#>>'{video,frameKey}' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(fe.document->'shots')='array' THEN fe.document->'shots' ELSE '[]'::jsonb END) WITH ORDINALITY AS shot(v,i)
   WHERE shot.v#>>'{video,status}'='succeeded' AND coalesce(shot.v#>>'{video,frameKey}','')<>'' ORDER BY shot.i LIMIT 1) AS frame_key
 FROM film_episodes fe JOIN director_projects p ON p.id=fe.project_id
+CROSS JOIN LATERAL (SELECT count(*) AS shots,
+  count(*) FILTER (WHERE s.v#>>'{video,status}'='succeeded') AS ready,
+  count(*) FILTER (WHERE s.v#>>'{video,status}' IN ('queued','processing')) AS working,
+  count(*) FILTER (WHERE s.v#>>'{video,status}' IN ('failed','needs_attention')) AS failed
+ FROM jsonb_array_elements(CASE WHEN jsonb_typeof(fe.document->'shots')='array' THEN fe.document->'shots' ELSE '[]'::jsonb END) AS s(v)) n
 WHERE p.user_id=? AND p.series_id IN ? AND p.deleted_at IS NULL
 ORDER BY p.series_id, p.episode_number`, user, seriesIDs).Scan(&frames).Error
 	if e != nil {
@@ -182,7 +204,9 @@ ORDER BY series_id, (kind='location') DESC, created_at`, user, seriesIDs).Scan(&
 		st := out[f.SeriesID]
 		if st.EpisodeCovers == nil {
 			st.EpisodeCovers = map[uuid.UUID]string{}
+			st.Films = map[uuid.UUID]FilmEpisodeProgress{}
 		}
+		st.Films[f.ProjectID] = f.FilmEpisodeProgress
 		if f.FrameKey != "" {
 			st.EpisodeCovers[f.ProjectID] = f.FrameKey
 			if st.CoverKey == "" {

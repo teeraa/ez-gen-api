@@ -21,7 +21,9 @@ const (
 	overviewSignTTL     = time.Hour
 	overviewSamples     = 4
 	overviewSignWorkers = 8
-	overviewMaxLimit    = 50
+	// overviewQueryWorkers bounds the dashboard queries running at once.
+	overviewQueryWorkers = 6
+	overviewMaxLimit     = 50
 )
 
 // Library kinds served here; the library's own assets (character, video, prop) keep /assets.
@@ -176,27 +178,60 @@ func (f *OverviewFacade) Dashboard(c context.Context, user string) (dto.Overview
 	if e != nil {
 		return dto.OverviewDTO{}, ErrValidation
 	}
-	type menu struct {
+	// The database is a network hop away, so the queries run side by side (a few at a time, to leave
+	// connections for other requests) instead of one after another.
+	c, cancel := context.WithCancel(c)
+	defer cancel()
+	var (
+		wg      sync.WaitGroup
+		once    sync.Once
+		failure error
+		sem     = make(chan struct{}, overviewQueryWorkers)
+	)
+	run := func(query func() error) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if e := query(); e != nil {
+				once.Do(func() { failure = e; cancel() })
+			}
+		}()
+	}
+
+	menus := []struct {
 		key    string
 		counts func(context.Context, uuid.UUID) ([]repo.OverviewStatusCount, error)
+	}{{"image", f.repo.ImageCounts}, {"video", f.repo.VideoCounts}, {"film", f.repo.FilmCounts}, {"voice", f.repo.VoiceCounts}, {"marketplace", f.repo.ProductCounts}}
+	counts := make([][]repo.OverviewStatusCount, len(menus))
+	for i := range menus {
+		run(func() (e error) { counts[i], e = menus[i].counts(c, uid); return e })
 	}
+	var shops int64
+	var images, videos, chars, voices, products []repo.OverviewMedia
+	var eps []repo.OverviewFilmEpisode
+	run(func() (e error) { shops, e = f.repo.ShopCount(c, uid); return e })
+	run(func() (e error) { images, e = f.repo.RecentImages(c, uid, overviewSamples); return e })
+	run(func() (e error) { videos, e = f.repo.RecentVideos(c, uid, overviewSamples); return e })
+	run(func() (e error) { eps, e = f.repo.RecentFilmEpisodes(c, uid, overviewSamples); return e })
+	run(func() (e error) { chars, _, e = f.repo.FilmCharacters(c, uid, "", overviewSamples, 0); return e })
+	run(func() (e error) { voices, _, e = f.repo.Voices(c, uid, "", overviewSamples, 0); return e })
+	run(func() (e error) { products, _, e = f.repo.Products(c, uid, "", overviewSamples, 0); return e })
+	wg.Wait()
 	out := dto.OverviewDTO{Menus: []dto.OverviewMenuDTO{}}
-	for _, m := range []menu{{"image", f.repo.ImageCounts}, {"video", f.repo.VideoCounts}, {"film", f.repo.FilmCounts}, {"voice", f.repo.VoiceCounts}} {
-		rows, e := m.counts(c, uid)
-		if e != nil {
-			return out, e
+	if failure != nil {
+		return out, failure
+	}
+	for i, m := range menus {
+		if m.key == "marketplace" {
+			market := overviewProducts(counts[i])
+			market.Extra = shops
+			out.Menus = append(out.Menus, market)
+			continue
 		}
-		out.Menus = append(out.Menus, overviewMenu(m.key, rows))
+		out.Menus = append(out.Menus, overviewMenu(m.key, counts[i]))
 	}
-	rows, e := f.repo.ProductCounts(c, uid)
-	if e != nil {
-		return out, e
-	}
-	market := overviewProducts(rows)
-	if market.Extra, e = f.repo.ShopCount(c, uid); e != nil {
-		return out, e
-	}
-	out.Menus = append(out.Menus, market)
 
 	// Samples of every menu are signed together, so the page waits for one batch of URLs.
 	var all []dto.OverviewItemDTO
@@ -206,42 +241,18 @@ func (f *OverviewFacade) Dashboard(c context.Context, user string) (dto.Overview
 		spans = append(spans, [2]int{len(all), len(all) + len(items)})
 		all, keys = append(all, items...), append(keys, k...)
 	}
-	images, e := f.repo.RecentImages(c, uid, overviewSamples)
-	if e != nil {
-		return out, e
-	}
 	add(overviewItems(images, "image", "image", func(repo.OverviewMedia) string { return "/studio/images" }))
-	videos, e := f.repo.RecentVideos(c, uid, overviewSamples)
-	if e != nil {
-		return out, e
-	}
 	add(overviewItems(videos, "video", "video", func(repo.OverviewMedia) string { return "/studio" }))
-	eps, e := f.repo.FilmEpisodes(c, uid)
-	if e != nil {
-		return out, e
-	}
 	films, filmKeys := overviewFilmVideos(eps, "")
 	if len(films) > overviewSamples {
 		films, filmKeys = films[:overviewSamples], filmKeys[:overviewSamples]
 	}
-	if len(films) < overviewSamples {
-		chars, _, e := f.repo.FilmCharacters(c, uid, "", overviewSamples-len(films), 0)
-		if e != nil {
-			return out, e
-		}
-		ci, ck := overviewItems(chars, "film_character", "image", overviewHrefFilm)
+	if missing := min(overviewSamples-len(films), len(chars)); missing > 0 {
+		ci, ck := overviewItems(chars[:missing], "film_character", "image", overviewHrefFilm)
 		films, filmKeys = append(films, ci...), append(filmKeys, ck...)
 	}
 	add(films, filmKeys)
-	voices, _, e := f.repo.Voices(c, uid, "", overviewSamples, 0)
-	if e != nil {
-		return out, e
-	}
 	add(overviewItems(voices, "voice", "audio", func(repo.OverviewMedia) string { return "/studio/voice" }))
-	products, _, e := f.repo.Products(c, uid, "", overviewSamples, 0)
-	if e != nil {
-		return out, e
-	}
 	add(overviewItems(products, "product", "image", overviewHrefProduct))
 
 	f.sign(c, all, keys)

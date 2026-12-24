@@ -19,6 +19,7 @@ const (
 	showcaseCacheTTL = 10 * time.Minute
 	// An empty list is usually "not curated yet"; recheck soon so new items appear quickly.
 	showcaseEmptyCacheTTL = 30 * time.Second
+	showcaseSignWorkers   = 8
 )
 
 // ShowcaseFacade serves curated landing-page videos with short-lived signed URLs.
@@ -36,6 +37,7 @@ type showcaseFacade struct {
 	repo    repositories.ShowcaseRepository
 	storage showcaseStorage
 	now     func() time.Time
+	posters *showcasePosters
 
 	mu       sync.Mutex
 	cached   []dto.ShowcaseItemDTO
@@ -58,48 +60,73 @@ func (f *showcaseFacade) List(ctx context.Context) ([]dto.ShowcaseItemDTO, error
 	if err != nil {
 		return nil, fmt.Errorf("list showcase: %w", err)
 	}
+	// Every item needs one or two signed URLs from the storage service: sign side by side, so a cold
+	// list answers before the web app gives up and shows its illustrated cards.
+	signed := make([]*dto.ShowcaseItemDTO, len(rows))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, showcaseSignWorkers)
+	for i := range rows {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			signed[i] = f.item(ctx, rows[i])
+		}()
+	}
+	wg.Wait()
 	items := make([]dto.ShowcaseItemDTO, 0, len(rows))
-	for _, row := range rows {
-		if row.FilmShotID != nil {
-			key, seconds, ok := showcaseFilmClip(row.FilmDocument, *row.FilmShotID)
-			if !ok {
-				log.Printf("[showcase] film item=%s shot=%s has no finished clip", row.ID, *row.FilmShotID)
-				continue
-			}
-			row.OutputMediaKey, row.DurationSeconds, row.OutputThumbKey, row.OutputMediaType = key, seconds, nil, nil
+	for _, item := range signed {
+		if item != nil {
+			items = append(items, *item)
 		}
-		// Provider URLs expire within a day and would leak BytePlus links.
-		if isProviderURL(row.OutputMediaKey) {
-			continue
-		}
-		mediaURL, expiresAt, err := f.storage.SignedURL(ctx, row.OutputMediaKey, signedURLTTL)
-		if err != nil {
-			log.Printf("[showcase] sign media item=%s: %v", row.ID, err)
-			continue
-		}
-		item := dto.ShowcaseItemDTO{
-			ID:          row.ID.String(),
-			Title:       row.Title,
-			Slot:        row.Slot,
-			MediaType:   strValOrDefault(row.OutputMediaType, "video"),
-			Subtitle:    row.Subtitle,
-			MediaURL:    mediaURL,
-			AspectRatio: row.AspectRatio,
-			Duration:    row.DurationSeconds,
-			ExpiresAt:   expiresAt.UTC().Format(time.RFC3339),
-		}
-		if row.OutputThumbKey != nil && !isProviderURL(*row.OutputThumbKey) {
-			if thumb, _, err := f.storage.SignedURL(ctx, *row.OutputThumbKey, signedURLTTL); err == nil {
-				item.ThumbnailURL = &thumb
-			}
-		}
-		items = append(items, item)
 	}
 	f.cached, f.cachedAt, f.cacheTTL = items, f.now(), showcaseCacheTTL
 	if len(items) == 0 {
 		f.cacheTTL = showcaseEmptyCacheTTL
 	}
 	return items, nil
+}
+
+// item signs one row's media and cover; nil when it cannot be shown.
+func (f *showcaseFacade) item(ctx context.Context, row repositories.ShowcaseRow) *dto.ShowcaseItemDTO {
+	if row.FilmShotID != nil {
+		key, seconds, ok := showcaseFilmClip(row.FilmDocument, *row.FilmShotID)
+		if !ok {
+			log.Printf("[showcase] film item=%s shot=%s has no finished clip", row.ID, *row.FilmShotID)
+			return nil
+		}
+		row.OutputMediaKey, row.DurationSeconds, row.OutputThumbKey, row.OutputMediaType = key, seconds, nil, nil
+	}
+	// Provider URLs expire within a day and would leak BytePlus links.
+	if isProviderURL(row.OutputMediaKey) {
+		return nil
+	}
+	mediaURL, expiresAt, err := f.storage.SignedURL(ctx, row.OutputMediaKey, signedURLTTL)
+	if err != nil {
+		log.Printf("[showcase] sign media item=%s: %v", row.ID, err)
+		return nil
+	}
+	item := &dto.ShowcaseItemDTO{
+		ID:          row.ID.String(),
+		Title:       row.Title,
+		Slot:        row.Slot,
+		MediaType:   strValOrDefault(row.OutputMediaType, "video"),
+		Subtitle:    row.Subtitle,
+		MediaURL:    mediaURL,
+		AspectRatio: row.AspectRatio,
+		Duration:    row.DurationSeconds,
+		ExpiresAt:   expiresAt.UTC().Format(time.RFC3339),
+	}
+	if row.OutputThumbKey != nil && !isProviderURL(*row.OutputThumbKey) {
+		if thumb, _, err := f.storage.SignedURL(ctx, *row.OutputThumbKey, signedURLTTL); err == nil {
+			item.ThumbnailURL = &thumb
+		}
+	}
+	if item.ThumbnailURL == nil && showcaseMediaType(row.OutputMediaType) == "video" && f.posters != nil {
+		item.ThumbnailURL = f.posters.url(ctx, row.OutputMediaKey)
+	}
+	return item
 }
 
 func (f *showcaseFacade) Invalidate() {

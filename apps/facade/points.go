@@ -96,6 +96,14 @@ func refundPoints(ctx context.Context, user, feature, ref string) {
 	}
 }
 
+// imagePointPrice is what one image costs now; 0 while charging is off.
+func imagePointPrice() int {
+	if points == nil {
+		return 0
+	}
+	return max(0, pointPrices.Image)
+}
+
 const insufficientPointsMessage = "พอยต์ไม่เพียงพอ กรุณาเติมพอยต์ก่อนลองใหม่"
 
 func imagePointRef(user, idempotencyKey string) string { return user + ":" + idempotencyKey }

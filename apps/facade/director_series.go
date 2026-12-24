@@ -273,6 +273,10 @@ func (f *DirectorFacade) GetSeries(c context.Context, id, user string) (dto.Dire
 		if e != nil {
 			return out, e
 		}
+		if p, ok := st.Films[episodes[i].ID]; ok {
+			film := dto.FilmProgress(p)
+			sum.Film = &film
+		}
 		// Film episodes have no storyboard images: use the first clip frame, else a series element.
 		if sum.CoverImageURL == nil {
 			key := st.EpisodeCovers[episodes[i].ID]
