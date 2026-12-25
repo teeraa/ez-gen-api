@@ -205,6 +205,10 @@ type filmVideo struct {
 	// SourceFrameKey is the previous clip's last frame a "continue" clip started on; a new previous
 	// clip makes this one stale because the cut no longer matches.
 	SourceFrameKey string `json:"sourceFrameKey,omitempty"`
+	// Start says how a "continue" clip really began: filmStartFrame (on the previous clip's last
+	// frame), filmStartLoose (that frame only as a reference image, for shots with voice audio) or
+	// filmStartReference (the frame was refused and the clip was made from references alone).
+	Start string `json:"start,omitempty"`
 
 	// RawKey is the provider's clip before dubbing; ClipKey is RawKey plus the voices of VoiceHash.
 	// Both are empty on clips made before dubbing was kept apart ("legacy").
@@ -317,6 +321,8 @@ type filmDraft struct {
 
 	// SourceFrameKey carries a continuation draft's starting frame over to its full clip.
 	SourceFrameKey string `json:"sourceFrameKey,omitempty"`
+	// Start carries how the continuation draft began (filmVideo.Start) over to its full clip.
+	Start string `json:"start,omitempty"`
 	// Silent drafts were made without provider audio; the full clip inherits that.
 	Silent bool `json:"silent,omitempty"`
 	// Lines are the draft's dubbed lines; its full clip keeps them, so the lips stay in sync.
@@ -947,7 +953,7 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 			fresh := filmVideoFresh(v, sh, byID, s.Style)
 			// A clip whose dubbed lines play over the provider's own speech needs a new (silent) video.
 			overlap := v.Status == "succeeded" && filmVoiceOverlap(v, sh, byID, s.Style)
-			video := &dto.FilmShotVideo{Status: v.Status, Progress: v.Progress, ModelID: v.ModelID, Seconds: v.Seconds, Mode: v.Mode, PointsCharged: v.PointsCharged, PointsRefunded: v.PointsRefunded, Stale: v.Status == "succeeded" && (!fresh || overlap || filmSourceChanged(d.Shots, i)), Draft: v.Draft, Speech: filmSpeechLabel(v)}
+			video := &dto.FilmShotVideo{Status: v.Status, Progress: v.Progress, ModelID: v.ModelID, Seconds: v.Seconds, Mode: v.Mode, PointsCharged: v.PointsCharged, PointsRefunded: v.PointsRefunded, Stale: v.Status == "succeeded" && (!fresh || overlap || filmSourceChanged(d.Shots, i)), Draft: v.Draft, Speech: filmSpeechLabel(v), Start: v.Start}
 			video.Voice = filmVoiceStatus(v, sh, byID, s.Style)
 			if video.Voice == "failed" && v.Redub != nil {
 				video.VoiceMessage = v.Redub.FailureMessage
@@ -1296,6 +1302,10 @@ type filmVideoJob struct {
 	// Native (experimental): the provider speaks the lines itself, with each speaker's generated
 	// line as a voice-timbre sample, and its own audio is kept (no dub over it).
 	Native bool `json:"native,omitempty"`
+	// DubOver: a continued shot with dialogue. The provider takes no audio next to a first frame,
+	// so the clip starts on the previous frame without audio and the lines (made first, their times
+	// in the prompt) are mixed over it, whatever the episode's speech mode.
+	DubOver bool `json:"dubOver,omitempty"`
 	// Edit and EditKey (edit mode): the instruction and the clip edited (reference video 1).
 	Edit    string `json:"edit,omitempty"`
 	EditKey string `json:"editKey,omitempty"`
@@ -1389,7 +1399,7 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 			}
 			jobID := uuid.New()
 			cost := filmVideoCost(f.options.VideoPoints, sh.Seconds) + filmVoicePoints(snap.Voices)
-			sh.Video = &filmVideo{Status: "queued", JobID: jobID.String(), Hash: snap.Hash, ModelID: snap.ModelID, Seconds: sh.Seconds, Mode: "finalize", PointsCharged: cost, SourceFrameKey: draft.SourceFrameKey}
+			sh.Video = &filmVideo{Status: "queued", JobID: jobID.String(), Hash: snap.Hash, ModelID: snap.ModelID, Seconds: sh.Seconds, Mode: "finalize", PointsCharged: cost, SourceFrameKey: draft.SourceFrameKey, Start: draft.Start}
 			if len(draft.Lines) > 0 && !draft.Native {
 				// The draft matched the shot as it is now (filmFinalizable), dialogue included.
 				sh.Video.DubDialogue = filmCopyLines(sh.Dialogue)
@@ -1466,11 +1476,7 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 		if len(refs) > limit {
 			return nil, &DirectorError{Status: 409, Code: "TOO_MANY_REFERENCES", Message: fmt.Sprintf("ช็อตนี้ใช้ภาพอ้างอิง %d ภาพ (ตัวละคร สถานที่และของ) แต่ %s รับได้ %d ภาพ กรุณาเลือก Seedance 2.5 หรือลดองค์ประกอบในช็อต", len(refs), filmModelLabel(modelID), limit)}
 		}
-		if sh.Transition == "continue" && i > 0 && f.options.VoiceFirst && len(dub) > 0 && len(refs) >= limit {
-			// A continued shot with dialogue sends the previous clip's last frame as one more
-			// reference image; without room for it the shot would silently lose its continuity.
-			return nil, &DirectorError{Status: 409, Code: "TOO_MANY_REFERENCES", Message: fmt.Sprintf("ช็อตต่อเนื่องที่มีบทพูดใช้ตัวละคร สถานที่และของรวมกันได้ไม่เกิน %d อย่างกับโมเดลนี้ กรุณาลดองค์ประกอบในช็อตนี้ หรือเปลี่ยนเป็น \"เปลี่ยนมุมกล้อง (ฉากเดิม)\"", limit-1)}
-		}
+		dubOver := sh.Transition == "continue" && i > 0 && len(dub) > 0
 		// Shots with dubbed lines are made without provider audio: the provider voices dialogue even
 		// when told not to, and its speech would play over the dubbed voices.
 		snap := filmVideoJob{ShotID: sh.ID, Hash: filmShotHash(sh, byID, s.Style), ModelID: directorCanonicalVideoModel(modelID), ProviderModel: model.ProviderModelID, Ratio: s.AspectRatio, Resolution: directorVideoResolution(s.Resolution, model), Seconds: sh.Seconds, Filmed: filmed, Transition: sh.Transition, ReferencePrompt: filmReferencePrompt(&brief), Refs: refs, Audio: model.SupportsAudio && (len(sh.Dialogue) > 0 || sh.Audio != "") && len(dub) == 0, Draft: in.Draft, QueuedAt: time.Now().UTC(), Voices: dub}
@@ -1478,7 +1484,8 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 			snap.PrevShotID = d.Shots[i-1].ID
 			snap.ContinuePrompt = filmContinuePrompt(&brief)
 		}
-		if f.options.VoiceFirst && len(dub) > 0 {
+		snap.DubOver = dubOver
+		if f.options.VoiceFirst && len(dub) > 0 && !dubOver {
 			// Voice first: the lines are generated before the video and sent as audio 1.
 			snap.PlainReferencePrompt, snap.PlainContinuePrompt = snap.ReferencePrompt, snap.ContinuePrompt
 			brief.AudioRef, brief.Native = true, in.Speech == "native"
@@ -1487,7 +1494,7 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 				snap.ContinuePrompt = filmContinuePrompt(&brief)
 			}
 		}
-		if in.Speech == "native" && len(dub) > 0 && !snap.Native {
+		if in.Speech == "native" && len(dub) > 0 && !snap.Native && !dubOver {
 			// Never fall back to another speech method silently.
 			return nil, &DirectorError{Status: 409, Code: "NATIVE_SPEECH_UNAVAILABLE", Message: "ระบบยังไม่เปิดโหมดเสียงในตัว ยังสร้างช็อตที่มีบทพูดไม่ได้"}
 		}
@@ -1522,7 +1529,7 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 			mode = "continue"
 		}
 		sh.Video = &filmVideo{Status: "queued", JobID: jobID.String(), Hash: snap.Hash, ModelID: snap.ModelID, Seconds: sh.Seconds, Mode: mode, PointsCharged: cost, Draft: in.Draft}
-		if snap.VoiceFirst && !snap.Native && len(snap.Voices) > 0 {
+		if (snap.VoiceFirst || snap.DubOver) && !snap.Native && len(snap.Voices) > 0 {
 			sh.Video.DubDialogue = filmCopyLines(sh.Dialogue)
 		}
 		if e = filmEncode(ep, &d); e != nil {

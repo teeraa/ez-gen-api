@@ -415,6 +415,17 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 		}
 	}
 	audioRef = audioRef && task.DialogueKey != ""
+	if in.DubOver && len(in.Voices) > 0 && len(task.OwnedLines) == 0 && in.DraftTaskID == "" {
+		// Dub over (continued dialogue shot): the lines are made first only to time the mouths; the
+		// clip starts on the previous frame without audio and the lines are mixed over it.
+		if e := f.prepareDialogue(c, j, in, task); e != nil {
+			if errors.Is(e, errFilmDubRetry) && time.Since(in.QueuedAt) <= filmDubRetryWindow {
+				log.Printf("film: job=%s shot=%s dialogue retry: %v", j.ID, in.ShotID, e)
+				return f.wait(c, j, task, filmVideoRetry)
+			}
+			return f.videoFail(c, j, in, true, "VOICE_FAILED", "สร้างเสียงพากย์ของตัวละครไม่สำเร็จ กรุณาลองใหม่ หรือเปลี่ยนเสียงของตัวละคร", e)
+		}
+	}
 	referencePrompt, continuePrompt := in.ReferencePrompt, in.ContinuePrompt
 	if !audioRef && in.PlainReferencePrompt != "" {
 		referencePrompt, continuePrompt = in.PlainReferencePrompt, in.PlainContinuePrompt
@@ -433,8 +444,8 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 			}
 		}
 	}
-	if audioRef && !in.Native && len(task.OwnedLines) > 0 {
-		// Separate dub: the lines exist with their times, so the picture is told exactly when each
+	if (audioRef || in.DubOver) && !in.Native && len(task.OwnedLines) > 0 {
+		// Separate dub (and dub over): the lines exist with their times, so the picture is told exactly when each
 		// mouth moves; the same times place the lines in the mix, so lips and voice start together.
 		timing := filmDubTiming(task.OwnedLines, in.Seconds)
 		if p := referencePrompt + "\n" + timing; filmValidatePrompt(p) == nil {
@@ -498,8 +509,10 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 		task.FirstFrameKey = prev.FrameKey
 		if audioRef {
 			// Voice audio is only accepted next to reference images, never with a first frame (the
-			// provider refused every continued shot with dialogue). So a continued dialogue shot is
-			// sent in reference mode: the shot's references plus the previous clip's last frame as the
+			// provider refused every continued shot with dialogue; retested 2026-12-24: http 400
+			// "first/last frame content cannot be mixed with reference media content"). Queued shots
+			// now dub over instead (filmVideoJob.DubOver); this path serves jobs queued before that, sent
+			// in reference mode: the shot's references plus the previous clip's last frame as the
 			// final reference image, which the prompt says to start from.
 			voiceContinue = true
 			frameNo := len(in.Refs) + 1
@@ -819,6 +832,9 @@ func (f *FilmFacade) storeVideo(c context.Context, j *models.FilmJob, in *filmVi
 		if task.Mode == "continue" {
 			v.SourceFrameKey = task.FirstFrameKey
 		}
+		if in.Transition == "continue" && in.DraftTaskID == "" {
+			v.Start = filmContinueStart(task)
+		}
 		v.FailureCode, v.FailureMessage, v.CanRetry = nil, nil, false
 		v.RawKey, v.VoiceHash, v.Redub, v.Silent, v.Lines, v.Mix = task.OwnedRawKey, filmLinesHash(in.Voices), nil, !in.Audio && !task.AudioRef, task.OwnedLines, filmMixVersion
 		// Moved line positions belonged to the previous clip's lines.
@@ -843,7 +859,7 @@ func (f *FilmFacade) storeVideo(c context.Context, j *models.FilmJob, in *filmVi
 			if d.Drafts == nil {
 				d.Drafts = map[string]filmDraft{}
 			}
-			d.Drafts[in.ShotID] = filmDraft{TaskID: task.TaskID, Provider: in.ProviderModel, ModelID: in.ModelID, Hash: in.Hash, Seconds: in.Seconds, CreatedAt: task.SubmittedAt, SourceFrameKey: v.SourceFrameKey, Silent: !in.Audio && !task.AudioRef, Lines: task.OwnedLines, Native: task.Native}
+			d.Drafts[in.ShotID] = filmDraft{TaskID: task.TaskID, Provider: in.ProviderModel, ModelID: in.ModelID, Hash: in.Hash, Seconds: in.Seconds, CreatedAt: task.SubmittedAt, SourceFrameKey: v.SourceFrameKey, Start: v.Start, Silent: !in.Audio && !task.AudioRef, Lines: task.OwnedLines, Native: task.Native}
 		} else {
 			delete(d.Drafts, in.ShotID)
 		}
@@ -853,6 +869,23 @@ func (f *FilmFacade) storeVideo(c context.Context, j *models.FilmJob, in *filmVi
 
 // filmVoiceContinueLine tells a continued dialogue shot (sent in reference mode) to start from the
 // previous clip's last frame, given as reference image n.
+const (
+	filmStartFrame     = "frame"
+	filmStartLoose     = "loose"
+	filmStartReference = "reference"
+)
+
+// filmContinueStart says how a continued shot's clip began (see filmVideo.Start).
+func filmContinueStart(task *filmVideoTask) string {
+	switch {
+	case task.Fallback || task.Mode != "continue":
+		return filmStartReference
+	case task.AudioRef:
+		return filmStartLoose
+	}
+	return filmStartFrame
+}
+
 func filmVoiceContinueLine(n int) string {
-	return fmt.Sprintf("Image %d is not a subject: it is the final frame of the previous shot. This clip starts from exactly that moment, with the same camera framing and angle, the same people in the same places and postures, the same props in the same hands and the same light, and continues it without a jump, reset, cut or new establishing shot. Use Image %d only for where everyone is and how the frame looks; identities and costumes come from the other reference images.", n, n)
+	return fmt.Sprintf("Image %d is not a subject: it is the final frame of the previous shot. This clip starts from exactly that moment, with the same camera framing and angle, the same people in the same places and postures, the same props in the same hands and the same light, and continues it without a jump, reset, cut or new establishing shot. Never mirror or flip it: whoever is on the left of Image %d stays on the left, everyone keeps facing the same way, and the camera keeps the same distance, height and lens (no zoom in or out at the start). Use Image %d only for where everyone is and how the frame looks; identities and costumes come from the other reference images.", n, n, n)
 }

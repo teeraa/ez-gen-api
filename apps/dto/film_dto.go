@@ -62,6 +62,10 @@ type FilmShotVideo struct {
 	// Mode is "reference" (built from element images), "continue" (from the previous clip's last
 	// frame) or "finalize" (the full clip rendered from this shot's draft).
 	Mode string `json:"mode"`
+	// Start, on a continued shot: "frame" (starts exactly on the previous clip's last frame),
+	// "loose" (that frame was only a reference image, so framing can drift) or "reference" (the
+	// frame was refused; no continuity). Empty on other shots and on clips made before it was kept.
+	Start string `json:"start,omitempty"`
 	// Draft marks a 480p preview; CanFinalize means it can still be turned into the full clip.
 	Draft          bool `json:"draft"`
 	CanFinalize    bool `json:"canFinalize"`

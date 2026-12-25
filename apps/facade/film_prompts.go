@@ -479,7 +479,7 @@ func filmContinuePrompt(b *filmBrief) string {
 	if filmHardCuts(b.Shot.Cuts) > 1 {
 		w.WriteString("Image 1 is the exact first frame of this clip and the final frame of the previous shot: the first shot of the sequence below starts on it unchanged and continues its motion; after that, hard-cut to each next shot as written.\n")
 	} else {
-		w.WriteString("Image 1 is the exact first frame of this clip and the final frame of the previous shot: start on it unchanged and continue its motion naturally, without a jump, reset or new establishing shot. Keep the camera's existing direction and speed constant from the first frame (no ease-in, no stop, no new camera move), unless the camera line below says static.\n")
+		w.WriteString("Image 1 is the exact first frame of this clip and the final frame of the previous shot: start on it unchanged and continue its motion naturally, without a jump, reset or new establishing shot. Never mirror or flip the frame: everyone stays on the same side and faces the same way, at the same camera distance and lens. Keep the camera's existing direction and speed constant from the first frame (no ease-in, no stop, no new camera move), unless the camera line below says static.\n")
 	}
 	w.WriteString(filmShotLead(b))
 	w.WriteString(filmBlockingLines(b))

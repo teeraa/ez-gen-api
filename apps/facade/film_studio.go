@@ -134,10 +134,18 @@ func filmExportTrims(d *filmDocument) []filmClipTrim {
 		if v == nil || v.Status != "succeeded" || v.ClipKey == "" {
 			continue
 		}
-		out = append(out, filmClipTrim{In: d.Shots[i].TrimIn, Out: d.Shots[i].TrimOut})
+		t := filmClipTrim{In: d.Shots[i].TrimIn, Out: d.Shots[i].TrimOut}
+		if v.Start == filmStartFrame && t.In < filmContinueSkip {
+			// The clip's first frame is the previous clip's last one: shown twice, the join hitches.
+			t.In = filmContinueSkip
+		}
+		out = append(out, t)
 	}
 	return out
 }
+
+// filmContinueSkip is one frame at 24 fps: what an exact continuation skips at its start.
+const filmContinueSkip = 1.0 / 24
 
 // filmExportSourceOf identifies what an export is built from: the clips, plus trims and music once
 // either is used (an episode with neither keeps the hash older exports were stored with).
