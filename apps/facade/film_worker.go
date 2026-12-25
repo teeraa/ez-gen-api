@@ -286,8 +286,10 @@ type filmVideoTask struct {
 	Mode          string    `json:"mode,omitempty"`
 	FirstFrameKey string    `json:"firstFrameKey,omitempty"`
 	// Fallback is set when a realistic last frame was rejected and the shot is re-sent from references.
-	Fallback      bool   `json:"fallback,omitempty"`
-	OwnedVideoKey string `json:"ownedVideoKey,omitempty"`
+	Fallback bool `json:"fallback,omitempty"`
+	// SetFrameKeys are the scene frames an angle shot was sent with (film_set_frames.go).
+	SetFrameKeys  []string `json:"setFrameKeys,omitempty"`
+	OwnedVideoKey string   `json:"ownedVideoKey,omitempty"`
 	// OwnedRawKey is the clip before dubbing, kept so voices can change later without a new video.
 	OwnedRawKey string `json:"ownedRawKey,omitempty"`
 	// OwnedLines are the generated dialogue lines stored next to the clip. With voice first they
@@ -448,6 +450,9 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 		// Separate dub (and dub over): the lines exist with their times, so the picture is told exactly when each
 		// mouth moves; the same times place the lines in the mix, so lips and voice start together.
 		timing := filmDubTiming(task.OwnedLines, in.Seconds)
+		if in.Guide {
+			timing = filmGuideTiming(task.OwnedLines, in.Seconds)
+		}
 		if p := referencePrompt + "\n" + timing; filmValidatePrompt(p) == nil {
 			referencePrompt = p
 		}
@@ -458,7 +463,7 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 		}
 	}
 	// Dialogue shots ask for no provider audio explicitly (the provider speaks lines otherwise).
-	request := modelark.CreateTaskRequest{Model: in.ProviderModel, Ratio: in.Ratio, DurationSeconds: int64(in.Seconds), Resolution: in.Resolution, GenerateAudio: in.Audio, NoAudio: !in.Audio && len(in.Voices) > 0, ReturnLastFrame: true}
+	request := modelark.CreateTaskRequest{Model: in.ProviderModel, Ratio: in.Ratio, DurationSeconds: int64(in.Seconds), Resolution: in.Resolution, GenerateAudio: in.Audio || in.Guide, NoAudio: !in.Audio && !in.Guide && len(in.Voices) > 0, ReturnLastFrame: true}
 	task.Mode = "reference"
 	// voiceContinue: a continued shot with voice audio, sent in reference mode (see below).
 	voiceContinue := false
@@ -542,7 +547,25 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 			}
 		}
 	} else {
-		request.Content = []modelark.ContentItem{{Type: modelark.ContentTypeText, Text: referencePrompt}}
+		prompt, setFrames := referencePrompt, []string{}
+		if set := filmSetShots(d, index); in.Transition == "angle" && !task.Fallback && len(set) > 0 {
+			if filmActive(set[0].Video) && time.Since(in.QueuedAt) <= filmSetFrameWait {
+				return f.wait(c, j, task, filmVideoPoll)
+			}
+			setFrames = filmSetFrames(d, index, filmModelMaxReferences(in.ProviderModel)-len(in.Refs))
+			if len(setFrames) > 0 {
+				if p := prompt + "\n" + filmSetLine(len(in.Refs)+1, len(setFrames)); filmValidatePrompt(p) == nil {
+					prompt = p
+				} else {
+					setFrames = nil
+				}
+			}
+			if len(setFrames) == 0 {
+				log.Printf("film: job=%s shot=%s angle shot sent without a frame of its scene (previous shot has no clip, or no room)", j.ID, in.ShotID)
+			}
+		}
+		task.SetFrameKeys = setFrames
+		request.Content = []modelark.ContentItem{{Type: modelark.ContentTypeText, Text: prompt}}
 		for _, ref := range in.Refs {
 			u, _, e := f.storage.SignedURL(c, ref.Key, time.Hour)
 			if e == nil && f.options.ReferenceCheck != nil {
@@ -550,6 +573,13 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 			}
 			if e != nil {
 				return f.videoFail(c, j, in, true, "REFERENCE_UNAVAILABLE", "เปิดภาพอ้างอิงของ "+ref.Label+" ไม่ได้ กรุณาลองใหม่", e)
+			}
+			request.Content = append(request.Content, modelark.ContentItem{Type: modelark.ContentTypeImageURL, URL: u, Role: modelark.RoleReferenceImage})
+		}
+		for _, key := range setFrames {
+			u, _, e := f.storage.SignedURL(c, key, time.Hour)
+			if e != nil {
+				return f.videoFail(c, j, in, true, "REFERENCE_UNAVAILABLE", "เปิดเฟรมของช็อตก่อนหน้าไม่ได้ กรุณาลองใหม่", e)
 			}
 			request.Content = append(request.Content, modelark.ContentItem{Type: modelark.ContentTypeImageURL, URL: u, Role: modelark.RoleReferenceImage})
 		}
@@ -621,6 +651,10 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 		if definitive && task.Mode == "continue" && in.Filmed && code == "PROVIDER_IMAGE_REJECTED" {
 			return f.fallback(c, j, in, task)
 		}
+		if definitive && len(task.SetFrameKeys) > 0 && code == "PROVIDER_IMAGE_REJECTED" {
+			log.Printf("film: job=%s shot=%s scene frames refused, sending again without them", j.ID, in.ShotID)
+			return f.fallback(c, j, in, task)
+		}
 		if diag.HTTPStatus == 429 || code == "PROVIDER_RATE_LIMIT" {
 			// Rate limited: nothing was created, so the same request is sent again later. Treating it
 			// as a refused audio reference silently turned native and voice-first shots into dubs.
@@ -657,7 +691,8 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 }
 
 // fallback re-sends a realistic continuation from references after the provider rejected the
-// previous clip's last frame (it contains a realistic face). It runs once per job.
+// previous clip's last frame (it contains a realistic face), or an angle shot without its scene
+// frames when those were rejected. It runs once per job.
 func (f *FilmFacade) fallback(c context.Context, j *models.FilmJob, in *filmVideoJob, task *filmVideoTask) error {
 	if task.Fallback {
 		return f.videoFail(c, j, in, true, "PROVIDER_IMAGE_REJECTED", "บริการปฏิเสธภาพอ้างอิงของช็อตนี้", nil)
@@ -694,6 +729,10 @@ func (f *FilmFacade) pollVideo(c context.Context, j *models.FilmJob, in *filmVid
 		if task.Mode == "continue" && in.Filmed && result.ErrorCode == "PROVIDER_IMAGE_REJECTED" {
 			return f.fallback(c, j, in, task)
 		}
+		if len(task.SetFrameKeys) > 0 && result.ErrorCode == "PROVIDER_IMAGE_REJECTED" {
+			log.Printf("film: job=%s shot=%s scene frames refused, sending again without them", j.ID, in.ShotID)
+			return f.fallback(c, j, in, task)
+		}
 		if task.AudioRef && !task.NativeRetried {
 			// A task with voice audio is retried once exactly as it was; it never drops the audio and
 			// dubs afterwards on its own (lips would not match). A second failure is reported.
@@ -723,9 +762,9 @@ func (f *FilmFacade) pollVideo(c context.Context, j *models.FilmJob, in *filmVid
 		// Separate dub: the provider made the scene's sound too; its own copy of the lines is turned
 		// down where it heard them, and the rest is kept as the clip's ambience under the dub.
 		ambience := false
-		if task.AudioRef && !in.Native && len(task.OwnedLines) > 0 && f.options.Processor != nil {
+		if (task.AudioRef || in.Guide) && !in.Native && len(task.OwnedLines) > 0 && f.options.Processor != nil {
 			// Lines move to where the clip actually says them; leaked speech elsewhere is turned down.
-			aligned, leaks := f.alignLines(c, data, task.OwnedLines, in.Seconds)
+			aligned, leaks := f.alignLines(c, data, task.OwnedLines, in.Seconds, in.Guide)
 			task.OwnedLines = aligned
 			data, ambience = f.duckSpeech(c, data, task.OwnedLines, leaks...)
 		} else if in.DraftTaskID != "" && in.Audio && !in.Native && len(task.OwnedLines) > 0 && f.options.Processor != nil {
@@ -836,7 +875,7 @@ func (f *FilmFacade) storeVideo(c context.Context, j *models.FilmJob, in *filmVi
 			v.Start = filmContinueStart(task)
 		}
 		v.FailureCode, v.FailureMessage, v.CanRetry = nil, nil, false
-		v.RawKey, v.VoiceHash, v.Redub, v.Silent, v.Lines, v.Mix = task.OwnedRawKey, filmLinesHash(in.Voices), nil, !in.Audio && !task.AudioRef, task.OwnedLines, filmMixVersion
+		v.RawKey, v.VoiceHash, v.Redub, v.Silent, v.Lines, v.Mix = task.OwnedRawKey, filmLinesHash(in.Voices), nil, !in.Audio && !task.AudioRef && !in.Guide, task.OwnedLines, filmMixVersion
 		// Moved line positions belonged to the previous clip's lines.
 		sh.LineAt = nil
 		if v.RawKey == "" && len(in.Voices) == 0 {
@@ -859,7 +898,7 @@ func (f *FilmFacade) storeVideo(c context.Context, j *models.FilmJob, in *filmVi
 			if d.Drafts == nil {
 				d.Drafts = map[string]filmDraft{}
 			}
-			d.Drafts[in.ShotID] = filmDraft{TaskID: task.TaskID, Provider: in.ProviderModel, ModelID: in.ModelID, Hash: in.Hash, Seconds: in.Seconds, CreatedAt: task.SubmittedAt, SourceFrameKey: v.SourceFrameKey, Start: v.Start, Silent: !in.Audio && !task.AudioRef, Lines: task.OwnedLines, Native: task.Native}
+			d.Drafts[in.ShotID] = filmDraft{TaskID: task.TaskID, Provider: in.ProviderModel, ModelID: in.ModelID, Hash: in.Hash, Seconds: in.Seconds, CreatedAt: task.SubmittedAt, SourceFrameKey: v.SourceFrameKey, Start: v.Start, Silent: !in.Audio && !task.AudioRef && !in.Guide, Lines: task.OwnedLines, Native: task.Native}
 		} else {
 			delete(d.Drafts, in.ShotID)
 		}

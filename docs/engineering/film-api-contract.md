@@ -492,3 +492,25 @@ many times. `PUT /film/episodes/:id/sounds` replaces `PUT …/shots/:shotId/soun
 Sounds stay at their film time when shots move. Sounds stored on shots before this change are moved to the
 list when the document is read (`filmAdoptShotSounds`), where they were heard. The export places them like
 the music (`filmMusicTrack`) but does not duck them. They make an export stale, never a video.
+
+## Same set across angle cuts, no unasked push in (2026-12-25)
+
+- `transition: "angle"` shots are sent with real frames of their scene as the last `reference_image`s:
+  the previous shot's last frame, then the scene's opening shot's (`film_set_frames.go`, prompt block
+  `[Same set]`). They are never a first frame and never change a clip's hash or staleness.
+- An angle shot therefore waits for the previous shot's clip while it is being made (up to 45 minutes),
+  so shots of one scene are made in order; scenes still run in parallel. With no finished previous clip,
+  or no room under the model's image limit, it is sent as before, without frames (logged).
+- If the provider refuses the frames (`PROVIDER_IMAGE_REJECTED`), the shot is sent once more without them.
+- Planner and video prompts: the default camera is static, long takes included. Push in, zoom, pan, arc and
+  other moves are written only when the user or a chosen skill asks. A camera text that names no move is
+  locked (`filmStillCamera`); one with a move gets `filmNoPushIn` (that move only, nothing back and forth).
+
+## Continued shots with dialogue: the model says the lines (2026-12-25)
+
+- A `continue` shot cannot send voice audio next to its first frame. Its clip used to be made silent
+  (`generate_audio: false`) with the dub laid at planned times, so mouths moved without the words.
+- Now (`filmVideoJob.guide`, models with audio) the provider says the lines itself on the first frame; the
+  character's dub is moved onto that speech (`alignLines`: envelope match, else the nearest start of
+  speech) and the provider's voice is turned down under it, as in the separate-dub flow.
+- The dub keeps its own pace, so long lines can still end a little before or after the lips.

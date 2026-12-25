@@ -102,3 +102,9 @@ func filmPlanLineStarts(lines []req.FilmLineRequest, speakers []string, cuts []r
 		end = lines[i].At + d
 	}
 }
+
+// filmGuideTiming is filmDubTiming for a clip whose lines the provider says itself (filmVideoJob.Guide):
+// the same windows, without an audio track the model never gets.
+func filmGuideTiming(lines []filmDubLine, seconds int) string {
+	return strings.Replace(filmDubTiming(lines, seconds), "Speech timing of audio 1", "Speech timing", 1)
+}

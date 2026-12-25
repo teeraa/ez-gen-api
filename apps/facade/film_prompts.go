@@ -82,6 +82,9 @@ type filmBrief struct {
 	// Native (with AudioRef): each speaker's audio is only a voice sample; the provider speaks the
 	// lines itself and its audio is kept.
 	Native bool
+	// Guide (a continued shot with dubbed lines): no audio can be sent next to the first frame, so the
+	// provider says the lines itself and the dub is laid on its speech; lips then form the real words.
+	Guide bool
 	// Scene is the bible entry of the shot's scene (nil when the episode has none).
 	Scene *filmScene
 	// After is how the previous shot of the scene ended, for an angle cut.
@@ -154,7 +157,7 @@ func filmStyleLine(b *filmBrief) string {
 
 // filmAnimeMotion keeps anime clips moving like a theatrical anime film instead of a still
 // illustration slowly zoomed: the video model otherwise animates an anime frame stiffly.
-const filmAnimeMotion = "Animation: fluid theatrical anime motion at full frame rate with smooth in-betweens, never a frozen frame or a slow zoom on a still image; hair, clothing, light and particles keep moving; the camera travels through layered 2.5D depth (foreground elements, characters, painted background with parallax); sparks, glows, light trails, water and fire are hand-drawn anime effects animation with bloom; line art stays crisp and faces stay on-model in motion, no smeared or melting features."
+const filmAnimeMotion = "Animation: fluid theatrical anime motion at full frame rate with smooth in-betweens, never a frozen frame or a slow zoom on a still image; hair, clothing, light and particles keep moving; the scene has layered 2.5D depth (foreground elements, characters, painted background, with parallax when the camera moves); sparks, glows, light trails, water and fire are hand-drawn anime effects animation with bloom; line art stays crisp and faces stay on-model in motion, no smeared or melting features."
 
 func filmCharacterName(el *models.FilmElement) string { return "@" + el.Name }
 
@@ -225,10 +228,13 @@ func filmSequence(b *filmBrief) string {
 			label += fmt.Sprintf(" [%s-%s s]", filmSecs(c.From), filmSecs(c.To))
 		}
 		lock := ""
-		if filmStaticCamera(cam) {
+		if cam != "" && filmStillCamera(cam) {
 			lock = " Camera locked off for this shot."
 		}
 		fmt.Fprintf(&w, "%s: %s %s%s\n", label, cam, filmText(b, c.Action), lock)
+	}
+	if !filmShotAsksPushIn(b.Shot) {
+		w.WriteString(filmNoPushIn + "\n")
 	}
 	return w.String()
 }
@@ -242,13 +248,19 @@ func filmShotLead(b *filmBrief) string {
 	}
 	cam := filmText(b, b.Shot.Camera)
 	if cam == "" {
-		return ""
+		return "CAMERA: " + filmLockedCamera + "\n"
 	}
 	lock := ""
-	if filmStaticCamera(cam) {
+	if filmStillCamera(cam) {
 		lock = " " + filmLockedCamera
 	} else if !b.Filmed && b.Style == "anime" {
 		lock = " " + filmAnimeParallax
+	}
+	if !filmStillCamera(cam) && !filmShotAsksPushIn(b.Shot) {
+		lock += " " + filmNoPushIn
+	}
+	if lock != "" && !strings.HasSuffix(cam, ".") {
+		cam += "."
 	}
 	return "SHOT (follow exactly): " + cam + lock + " Keep this camera position and angle even though the reference images face the camera; faces are seen from the angle written here, not head-on, and the place is seen from this camera, not from the angle of its reference image.\n"
 }
@@ -351,12 +363,32 @@ func filmPerformance(b *filmBrief, w *strings.Builder) {
 		w.WriteString("- Facial expression and body language match the emotion heard in audio 1. Nobody in the clip says any words aloud: the voices come only from audio 1, added in editing.\n")
 		w.WriteString("- The clip's own sound is only the scene's natural ambience and sound effects (room tone, weather, footsteps, objects, movement); no speech, voices, breathing lines, singing, humming or music: audio 1 is added in editing.\n")
 	}
+	guided := b.Guide && !b.AudioRef && len(b.Dubbed) > 0
+	if guided {
+		w.WriteString("- The speakers really say their lines aloud in clear natural Thai, strictly as written, in this order, each word articulated by that speaker's own lips, with no added, removed or repeated words:\n")
+		n := 0
+		for _, l := range sh.Dialogue {
+			if !b.Dubbed[l.SpeakerID] {
+				continue
+			}
+			n++
+			spoke[l.SpeakerID] = true
+			when := ""
+			if l.At > 0 {
+				when = fmt.Sprintf(" (starting at %.1f s)", l.At)
+			}
+			fmt.Fprintf(w, "  %d. %s%s says %s\n", n, names[l.SpeakerID], when, filmThaiLine(b, l.Line))
+			filmSilentDirection(b, w, "     ", l)
+		}
+		w.WriteString(filmSpokenOnly)
+		w.WriteString("- Under the voices only the scene's natural ambience and sound effects; no music, no singing, no other voices.\n")
+	}
 	if len(b.Dubbed) > 0 {
 		w.WriteString(filmSpeechStyle)
 	}
 	voiced := false
 	for _, l := range sh.Dialogue {
-		if b.AudioRef && b.Dubbed[l.SpeakerID] {
+		if (b.AudioRef || guided) && b.Dubbed[l.SpeakerID] {
 			continue
 		}
 		spoke[l.SpeakerID] = true
@@ -376,7 +408,7 @@ func filmPerformance(b *filmBrief, w *strings.Builder) {
 	if voiced {
 		w.WriteString(filmSpokenOnly)
 	}
-	if len(b.Dubbed) > 0 && !b.AudioRef {
+	if len(b.Dubbed) > 0 && !b.AudioRef && !guided {
 		w.WriteString("- Audio contains only ambience, sound effects and music for the dubbed lines; no audible human speech from dubbed characters.\n")
 	}
 	if len(sh.Dialogue) > 0 {

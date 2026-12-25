@@ -1303,9 +1303,13 @@ type filmVideoJob struct {
 	// line as a voice-timbre sample, and its own audio is kept (no dub over it).
 	Native bool `json:"native,omitempty"`
 	// DubOver: a continued shot with dialogue. The provider takes no audio next to a first frame,
-	// so the clip starts on the previous frame without audio and the lines (made first, their times
-	// in the prompt) are mixed over it, whatever the episode's speech mode.
+	// so the clip starts on the previous frame without a voice reference and the lines (made first, their
+	// times in the prompt) are mixed over it, whatever the episode's speech mode.
 	DubOver bool `json:"dubOver,omitempty"`
+	// Guide (with DubOver): the provider says the lines itself, so the lips form the real words; the
+	// lines are then moved onto its speech, which is turned down under them. Jobs queued before it
+	// were made silent.
+	Guide bool `json:"guide,omitempty"`
 	// Edit and EditKey (edit mode): the instruction and the clip edited (reference video 1).
 	Edit    string `json:"edit,omitempty"`
 	EditKey string `json:"editKey,omitempty"`
@@ -1460,6 +1464,7 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 			}
 			brief.Dubbed[l.SpeakerID] = true
 		}
+		brief.Guide = sh.Transition == "continue" && i > 0 && len(dub) > 0 && model.SupportsAudio
 		if sh.Transition == "continue" && i > 0 {
 			listed := map[string]bool{}
 			for _, id := range sh.CharacterIDs {
@@ -1484,7 +1489,7 @@ func (f *FilmFacade) RequestVideo(c context.Context, projectID, shotID, user str
 			snap.PrevShotID = d.Shots[i-1].ID
 			snap.ContinuePrompt = filmContinuePrompt(&brief)
 		}
-		snap.DubOver = dubOver
+		snap.DubOver, snap.Guide = dubOver, brief.Guide
 		if f.options.VoiceFirst && len(dub) > 0 && !dubOver {
 			// Voice first: the lines are generated before the video and sent as audio 1.
 			snap.PlainReferencePrompt, snap.PlainContinuePrompt = snap.ReferencePrompt, snap.ContinuePrompt

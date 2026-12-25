@@ -20,7 +20,7 @@ var directorCameraTerms = map[string]string{
 }
 
 var directorCameraMotion = map[string]string{
-	"มุมกว้าง":    "slow cinematic push-in, subtle parallax across the environment",
+	"มุมกว้าง":    "locked-off wide frame with no zoom in or push in, natural movement inside the scene",
 	"มุมกลาง":     "steady tracking shot following the action",
 	"โคลสอัพ":     "gentle handheld micro-movement, shallow depth of field, focus on expressions",
 	"มุมสูง":      "slow descending crane move",

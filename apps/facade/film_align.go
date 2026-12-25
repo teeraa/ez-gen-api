@@ -127,8 +127,10 @@ func filmLeaks(clip []float64, keep []videoprocessing.DuckSpan) []videoprocessin
 }
 
 // alignLines moves each line to where the clip speaks it (when the match is clear) and returns
-// the lines and any leaked speech outside them. Failures keep the lines as they are.
-func (f *FilmFacade) alignLines(c context.Context, clip []byte, lines []filmDubLine, seconds int) ([]filmDubLine, []videoprocessing.DuckSpan) {
+// the lines and any leaked speech outside them. Failures keep the lines as they are. With guide the
+// provider spoke the words in its own rhythm, which often does not match the dub's: a line without a
+// clear match then starts where the speech nearest to its place starts.
+func (f *FilmFacade) alignLines(c context.Context, clip []byte, lines []filmDubLine, seconds int, guide bool) ([]filmDubLine, []videoprocessing.DuckSpan) {
 	if f.storage == nil || f.options.MusicFetch == nil || len(lines) == 0 {
 		return lines, nil
 	}
@@ -150,6 +152,10 @@ func (f *FilmFacade) alignLines(c context.Context, clip []byte, lines []filmDubL
 		return lines, nil
 	}
 	clipAct := filmActivity(clipDB)
+	speech := []videoprocessing.DuckSpan{}
+	if guide {
+		speech = filmLeaks(clipDB, nil)
+	}
 	out := append([]filmDubLine{}, lines...)
 	end, shift := 0.0, 0.0
 	for i, l := range placed {
@@ -162,6 +168,9 @@ func (f *FilmFacade) alignLines(c context.Context, clip []byte, lines []filmDubL
 			if hi >= lo {
 				if at, score := filmAlignLine(clipAct, filmActivity(lineDB), lo, hi); score >= filmAlignMin {
 					log.Printf("film: line %d placed at %.2fs, found at %.2fs where the clip speaks it (match %.2f)", i, out[i].At, at, score)
+					base = at
+				} else if at, ok := filmSpeechStart(speech, base, lo, hi); ok {
+					log.Printf("film: line %d placed at %.2fs, moved to %.2fs where speech starts in the clip (match %.2f)", i, out[i].At, at, score)
 					base = at
 				}
 			}
@@ -176,6 +185,22 @@ func (f *FilmFacade) alignLines(c context.Context, clip []byte, lines []filmDubL
 		spans = append(spans, videoprocessing.DuckSpan{From: math.Max(0, l.At-0.1), To: l.At + l.Seconds + 0.2})
 	}
 	return out, filmLeaks(clipDB, spans)
+}
+
+// filmSpeechStart is the start of the speech stretch nearest to base inside [lo, hi].
+func filmSpeechStart(speech []videoprocessing.DuckSpan, base, lo, hi float64) (float64, bool) {
+	best, found := 0.0, false
+	for _, s := range speech {
+		at := s.From + 0.1 // filmLeaks pads the start.
+		if at < lo-0.05 || at > hi+0.05 {
+			continue
+		}
+		at = math.Min(hi, math.Max(lo, at))
+		if !found || math.Abs(at-base) < math.Abs(best-base) {
+			best, found = at, true
+		}
+	}
+	return best, found
 }
 
 // filmAlignWindow is where line i may start: after the previous line ended, within filmAlignReach
