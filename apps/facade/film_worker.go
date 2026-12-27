@@ -558,7 +558,11 @@ func (f *FilmFacade) submitVideo(c context.Context, j *models.FilmJob, in *filmV
 			}
 			setFrames = filmSetFrames(d, index, filmModelMaxReferences(in.ProviderModel)-len(in.Refs))
 			if len(setFrames) > 0 {
-				if p := prompt + "\n" + filmSetLine(len(in.Refs)+1, len(setFrames)); filmValidatePrompt(p) == nil {
+				line := filmSetLine(len(in.Refs)+1, len(setFrames))
+				if strings.Contains(prompt, filmSidesLine) {
+					line += filmSidesSet
+				}
+				if p := prompt + "\n" + line; filmValidatePrompt(p) == nil {
 					prompt = p
 				} else {
 					setFrames = nil

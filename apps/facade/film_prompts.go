@@ -231,6 +231,7 @@ func filmSequence(b *filmBrief) string {
 		if cam != "" && filmStillCamera(cam) {
 			lock = " Camera locked off for this shot."
 		}
+		lock += filmSidesLabel(b, c.Camera)
 		fmt.Fprintf(&w, "%s: %s %s%s\n", label, cam, filmText(b, c.Action), lock)
 	}
 	if hard > 1 {
@@ -474,6 +475,9 @@ func filmClipEnd(sh *filmShot) string {
 func filmReferencePrompt(b *filmBrief) string {
 	var w strings.Builder
 	w.WriteString(filmShotLead(b))
+	if filmCrossesWall(b) {
+		w.WriteString(filmSidesLine)
+	}
 	w.WriteString(filmBlockingLines(b))
 	w.WriteString(filmSceneLines(b))
 	w.WriteString(filmStyleLine(b) + "\n")
@@ -503,7 +507,7 @@ func filmReferencePrompt(b *filmBrief) string {
 	if len(b.Cast) > 0 {
 		w.WriteString("Do not add other main characters.\n")
 		if b.Location != nil {
-			w.WriteString(filmStaging)
+			w.WriteString(filmStagingLine(b))
 		}
 	}
 	filmPerformance(b, &w)
@@ -520,6 +524,9 @@ func filmContinuePrompt(b *filmBrief) string {
 		w.WriteString("Image 1 is the exact first frame of this clip and the final frame of the previous shot: start on it unchanged and continue its motion naturally, without a jump, reset or new establishing shot. Never mirror or flip the frame: everyone stays on the same side and faces the same way, at the same camera distance and lens. Keep the camera's existing direction and speed constant from the first frame (no ease-in, no stop, no new camera move), unless the camera line below says static.\n")
 	}
 	w.WriteString(filmShotLead(b))
+	if filmCrossesWall(b) {
+		w.WriteString(filmSidesLine)
+	}
 	w.WriteString(filmBlockingLines(b))
 	w.WriteString(filmSceneLines(b))
 	w.WriteString(filmStyleLine(b) + "\n")

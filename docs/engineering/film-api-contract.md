@@ -551,3 +551,11 @@ face, and earlier setups coming back unchanged.
 - `filmStillCamera` no longer treats an English camera line as Thai because it holds a Thai character name; such
   shots used to be sent without the camera lock.
 - Existing episodes are not rewritten and no clip becomes stale.
+
+## Inside and outside of one place (2026-12-27)
+
+- A location's reference picture shows one side of the wall. A clip set in a cafe whose people stood on the
+  pavement was made with the counter behind them. The planner now gives a building used from both sides two
+  location elements (room, street front) and keeps each clip on one side (`filmSidesRule`, audit check 12).
+- For shots that still cross the wall (older plans, hand-written shots), the video prompt says which people are
+  outdoors and that the picture shows the room only (`filmSidesLine`, `film_sides.go`). No clip becomes stale.
