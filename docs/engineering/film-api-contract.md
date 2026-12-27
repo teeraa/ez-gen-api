@@ -565,3 +565,8 @@ face, and earlier setups coming back unchanged.
 - A shot whose text puts hands to work gets `filmHandIntegrity` in its video prompt: every hand joins its wrist
   and sleeved forearm, no floating fists or loose fingers.
 - Planner: a hand insert lasts 1-1.5 s, shows the whole gesture and is framed wide enough for wrist and forearm.
+
+## Jump cuts (2026-12-27)
+
+- Two setups in a row on the same person must come from different sides, with the background of that side, and
+  nobody changes pose or facing on the cut. Stated in the editing rules, the audit and the multi-setup prompt.

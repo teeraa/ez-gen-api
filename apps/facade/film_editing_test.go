@@ -137,6 +137,9 @@ func TestFilmSequenceIsOneMomentOnATripod(t *testing.T) {
 	if strings.Count(p, "Camera locked off for this shot.") != 2 {
 		t.Error("a Thai name in an English camera line does not unlock it")
 	}
+	if !strings.Contains(p, "No jump cuts") || !strings.Contains(filmEditingRules, "No jump cuts") {
+		t.Error("a cut never flips a person")
+	}
 	sh.Cuts[1].Camera = "Tracking close-up, following her."
 	if p = filmReferencePrompt(b); strings.Contains(p, filmLockedSetups) || !strings.Contains(p, filmNoPushIn) {
 		t.Error("a sequence with a move keeps the move")
