@@ -55,8 +55,8 @@ func TestFilmPromptsRefuseAnUnaskedPushIn(t *testing.T) {
 		sh.Camera = "Medium shot, 50mm."
 		sh.Cuts = []filmCut{{Camera: "Wide, 35mm.", Action: "She stirs."}, {Camera: "Close-up, 85mm.", Action: "He looks up."}}
 		b := &filmBrief{Shot: &sh, Cast: []*models.FilmElement{els[hero]}, Location: els[camp], Style: style, Filmed: filmed}
-		if p := filmReferencePrompt(b); strings.Count(p, filmNoPushIn) != 1 {
-			t.Errorf("filmed=%t: a multi-shot clip refuses a push in once", filmed)
+		if p := filmReferencePrompt(b); strings.Count(p, filmLockedSetups) != 1 || strings.Contains(p, filmNoPushIn) {
+			t.Errorf("filmed=%t: a multi-shot clip of static setups is locked once", filmed)
 		}
 		sh.Cuts[1].Camera = "Close-up, 85mm, slow push in."
 		if p := filmReferencePrompt(b); strings.Contains(p, filmNoPushIn) {

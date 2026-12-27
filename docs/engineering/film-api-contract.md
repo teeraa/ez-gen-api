@@ -532,3 +532,22 @@ per series, the latest result).
   outlive the worker's lease and a restart continues from the parts already made.
 - Output: `film/{user}/series/{series}/export/{job}.mp4`, with `.srt`/`.vtt` timed over the whole video.
 - `stale` follows every episode: an edited, added or removed episode marks the export.
+
+## Default editing style: short static setups, hard cuts, real speed (2026-12-27)
+
+No request or response field changes. Measured on the reference film the product follows: 26 setups in 45 s
+(about 1.7 s each), almost all locked-off, one action per setup, each action answered by what is seen or by a
+face, and earlier setups coming back unchanged.
+
+- `filmEditingRules` (`film_editing.go`) is in every planning prompt: a shot is one clip of 6-10 s cut into 3-5
+  static setups of 1.5-3 s in `cuts` (0.5 s steps). A run of setups made in one clip shares its place, light,
+  clothes and positions. The shot count suggested to the planner is now about one per 8 s.
+- `filmPlanDefaults` enforces it in code after the planner answers (plans, one-shot rewrites and chat edits):
+  camera moves become static and slow motion is removed, unless the user's newest message about it, or a chosen
+  skill, asks for it. A camera following someone who walks or runs stays; so does a camera line the episode
+  already had, and anything typed in the shot editor (that never passes through the planner).
+- The director's audit also checks camera and speed, cutting, and contradictions across cuts.
+- Video prompts of multi-setup clips get `filmLockedSetups` (when every setup is static) and `filmOneMoment`.
+- `filmStillCamera` no longer treats an English camera line as Thai because it holds a Thai character name; such
+  shots used to be sent without the camera lock.
+- Existing episodes are not rewritten and no clip becomes stale.

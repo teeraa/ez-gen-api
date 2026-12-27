@@ -842,7 +842,7 @@ Scenes: "scenes" in the context is the scene bible, one entry per current scene.
 If the request is ambiguous (you cannot tell which position, which element or what to change), do not guess: return "question" (Thai, one short question) and an empty "ops".
 ` + filmChatRule)
 	b.WriteString(filmPlanRulesText(in.Filmed) + filmStyleRules(in.Style) + "\n" + filmSkillsText(in.Skills))
-	shotJSON := `{"transition":"angle","seconds":5,"characters":["names"],"location":"name","props":["names"],"blocking":"English","action":"English","camera":"English","cuts":[{"from":0,"to":4,"same":false,"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","at":1.0,"line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
+	shotJSON := `{"transition":"angle","seconds":6,"characters":["names"],"location":"name","props":["names"],"blocking":"English","action":"English","camera":"English","cuts":[{"from":0,"to":2,"same":false,"camera":"English","action":"English"},{"from":2,"to":3.5,"same":false,"camera":"English","action":"English"},{"from":3.5,"to":6,"same":false,"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","at":1.0,"line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
 	b.WriteString(`Return exactly JSON: {"intent":"edit or answer","reply":"Thai, 1-3 sentences naming every position you changed as ฉาก N · ช็อต M","question":"","title":"Thai, only if the story changed","logline":"","synopsis":"","theme":"","finale":false,"elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","goal":"Thai","time":"English","state":"English","ends":"English","want":"Thai","obstacle":"Thai","turn":"Thai","knows":"Thai","identity":"English or empty"}],"ops":[{"op":"edit","scene":1,"shot":1,"data":{"camera":"English"}},{"op":"add","scene":1,"shot":2,"data":` + shotJSON + `}]}` + "\n")
 	fmt.Fprintf(&b, "Current episode data: %s\n", ctx)
 	fmt.Fprintf(&b, "User request: %s\n", in.Prompt)
@@ -911,6 +911,10 @@ func (f *FilmFacade) planOpsJob(c context.Context, j *models.FilmJob, in *filmPl
 				ask = fe
 			}
 			return nil, e
+		}
+		defaults := filmPlanDefaultsOf(in)
+		for i := range out.Ops {
+			defaults.apply(out.Ops[i].Data)
 		}
 		ops, e := filmResolveOps(out.Ops, &d, resolve, byID)
 		if e != nil {

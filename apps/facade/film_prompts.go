@@ -233,7 +233,13 @@ func filmSequence(b *filmBrief) string {
 		}
 		fmt.Fprintf(&w, "%s: %s %s%s\n", label, cam, filmText(b, c.Action), lock)
 	}
-	if !filmShotAsksPushIn(b.Shot) {
+	if hard > 1 {
+		w.WriteString(filmOneMoment)
+	}
+	switch {
+	case hard > 1 && filmStillSequence(b.Shot):
+		w.WriteString(filmLockedSetups + "\n")
+	case !filmShotAsksPushIn(b.Shot):
 		w.WriteString(filmNoPushIn + "\n")
 	}
 	return w.String()
@@ -458,7 +464,7 @@ const filmMouthEnd = "Talking mouths move small and natural, lips barely parting
 // the model obeys the last instruction and renders the whole sequence as one take.
 func filmClipEnd(sh *filmShot) string {
 	if n := filmHardCuts(sh.Cuts); n > 1 {
-		return fmt.Sprintf("Edited as %d separate shots with a hard cut between each, exactly as the numbered MULTI-SHOT SEQUENCE: every shot changes framing (shot size and angle); never one continuous take. No text overlays, no subtitles, no watermarks, no readable writing anywhere in the frame.", n)
+		return fmt.Sprintf("Edited as %d separate shots with a hard cut between each, exactly as the numbered MULTI-SHOT SEQUENCE: every shot changes framing (shot size and angle) from the one before it; never one continuous take. No text overlays, no subtitles, no watermarks, no readable writing anywhere in the frame.", n)
 	}
 	return "Single continuous shot, no scene cuts, no text overlays, no subtitles, no watermarks, no readable writing anywhere in the frame (signs, screens, paper and labels show no legible letters)."
 }

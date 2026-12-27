@@ -53,7 +53,7 @@ const filmStoryCraft = `Story craft:
 - The protagonist acts and chooses; never only watches. Every beautiful image serves the story.`
 
 // filmShotJSON is one planned shot as every plan prompt asks for it.
-const filmShotJSON = `{"scene":1,"transition":"angle","seconds":5,"characters":["names"],"location":"name","props":["names"],"action":"English","blocking":"English","camera":"English","cuts":[{"from":0,"to":4,"same":false,"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","at":1.0,"line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
+const filmShotJSON = `{"scene":1,"transition":"angle","seconds":6,"characters":["names"],"location":"name","props":["names"],"action":"English","blocking":"English","camera":"English","cuts":[{"from":0,"to":2,"same":false,"camera":"English","action":"English"},{"from":2,"to":3.5,"same":false,"camera":"English","action":"English"},{"from":3.5,"to":6,"same":false,"camera":"English","action":"English"}],"dialogue":[{"speaker":"name","at":1.0,"line":"Thai","emotion":"one listed emotion","delivery":"English, short"}],"audio":"English"}`
 
 // filmDirectorScene is a scene bible entry with the seconds and beat the story stage gives it.
 type filmDirectorScene struct {
@@ -456,7 +456,7 @@ func filmDirectorShotsPrompt(in *filmPlanJob, story *filmDirectorStory, scenes [
 	var b strings.Builder
 	b.WriteString("You are the director of a short film, breaking ONE scene of an approved scene bible into shots. The episode is generated shot by shot by a reference-to-video AI model that receives each element's reference image, so every shot must be self-contained and consistent.\n")
 	fmt.Fprintf(&b, "Visual style: %s. Aspect ratio %s.\n", filmDirectorStyle(in), in.Ratio)
-	fmt.Fprintf(&b, "Task: write the shots of scene %d (\"%s\") only. Their seconds add up to exactly %d: about %d shots of 4-8 seconds (more, shorter shots for a fight, a chase or a montage), each from a different camera setup; never pad with long static shots. Every shot has \"scene\": %d.\n", i+1, sc.Title, sc.Seconds, filmPlanShotCount(sc.Seconds), i+1)
+	fmt.Fprintf(&b, "Task: write the shots of scene %d (\"%s\") only. Their seconds add up to exactly %d: about %d shots (clips) of 6-10 seconds, every one cut into 3-5 static setups of 1.5-3 seconds; never pad: a setup where nothing happens is left out. Every shot has \"scene\": %d.\n", i+1, sc.Title, sc.Seconds, filmPlanShotCount(sc.Seconds), i+1)
 	fmt.Fprintf(&b, "The first shot opens on the scene's \"state\"")
 	if i > 0 {
 		fmt.Fprintf(&b, ", which picks up from how scene %d ended: %s", i, scenes[i-1].Ends)
@@ -506,6 +506,9 @@ func filmDirectorAuditPrompt(in *filmPlanJob, story *filmDirectorStory, scenes [
 6. Clarity: a viewer who sees only these clips understands who wants what and what happened.
 7. Series: the episode follows from earlier episodes without contradicting them, and (unless it is the series' last episode) ends on a hook instead of closing the series.
 8. Knowledge and identity: nobody acts on what they cannot know yet; nothing a scene holds back is revealed early; a disguised or stand-in character is always the same actual-identity element in every shot.
+9. Camera and speed: every "camera", in the shot and in its cuts, is static; a move (push in, zoom, pan, tilt, arc, orbit, crane, drift, handheld) or slow motion that the user did not ask for is a high problem. The one exception is a camera that follows someone who really travels.
+10. Cutting: a clip of 6 seconds or more has 3-5 setups of 1.5-3 seconds in "cuts", each with one physical action, an action answered by what it causes or by a face, and no framing twice in a row; a long single setup nobody asked for is a medium problem.
+11. Contradictions across cuts, setup by setup: pose, hands, held objects, clothes, weather, light, screen side, direction of travel, and what a person looks at against what the next setup shows. Any mismatch is a high problem.
 `)
 	b.WriteString(filmSeriesText(in))
 	fmt.Fprintf(&b, "Fix only problems of severity high or medium, by rewriting whole shots: return each rewritten shot complete with its \"no\", keeping its scene, seconds and location, using only the listed elements by their exact names and following every rule below. Rewrite at most %d shots, the ones that matter most, and list at most 8 issues; if a scene bible entry is wrong, return the corrected fields with its \"no\". Return empty lists when the plan already works.\n", limit)
