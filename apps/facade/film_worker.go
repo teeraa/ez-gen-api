@@ -111,6 +111,8 @@ func (f *FilmFacade) abandon(c context.Context, j *models.FilmJob) error {
 		return f.planFail(c, j, filmAbandonMessage, cause)
 	case "export":
 		return f.exportFail(c, j, filmAbandonMessage, cause)
+	case "series_export":
+		return f.seriesExportFail(c, j, filmAbandonMessage, cause)
 	case "shot_redub":
 		var in filmRedubJob
 		if json.Unmarshal(j.Snapshot, &in) == nil && in.ShotID != "" {
@@ -134,6 +136,8 @@ func (f *FilmFacade) run(c context.Context, j *models.FilmJob) error {
 		return f.exportJob(c, j)
 	case "shot_redub":
 		return f.redubJob(c, j)
+	case "series_export":
+		return f.seriesExportJob(c, j)
 	}
 	return f.store.CompleteEpisode(c, j, "failed", true, func(*models.FilmEpisode) error { return nil })
 }

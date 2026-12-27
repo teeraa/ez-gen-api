@@ -88,3 +88,13 @@ type FilmPointEntry struct {
 }
 
 func (FilmPointEntry) TableName() string { return "film_point_entries" }
+
+// FilmSeriesExport is the latest video of a whole series; Document is a filmSeriesExport.
+type FilmSeriesExport struct {
+	SeriesID  uuid.UUID `gorm:"type:uuid;primaryKey"`
+	UserID    uuid.UUID `gorm:"type:uuid;not null"`
+	Document  []byte    `gorm:"type:jsonb"`
+	UpdatedAt time.Time
+}
+
+func (FilmSeriesExport) TableName() string { return "film_series_exports" }

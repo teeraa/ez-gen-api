@@ -111,7 +111,7 @@ func (r *OverviewRepository) FailedJobs(ctx context.Context, user uuid.UUID, lim
            '/studio/film/' || s.id::text || COALESCE('/' || f.project_id::text, ''), f.created_at
     FROM film_jobs f
     JOIN director_series s ON s.id = f.series_id AND s.deleted_at IS NULL
-    WHERE f.user_id = ? AND f.kind IN ('element_image','shot_video','export') AND f.status IN ('failed','cancelled')
+    WHERE f.user_id = ? AND f.kind IN ('element_image','shot_video','export','series_export') AND f.status IN ('failed','cancelled')
   ) u ORDER BY created_at DESC LIMIT ?`
 	var rows []OverviewFailed
 	if e := r.db.WithContext(ctx).Raw(query, user, user, user, limit).Scan(&rows).Error; e != nil {
@@ -170,7 +170,7 @@ func (r *OverviewRepository) VideoCounts(ctx context.Context, user uuid.UUID) ([
 
 // FilmCounts counts the paid film work the user asked for: element images, shot videos and exports.
 func (r *OverviewRepository) FilmCounts(ctx context.Context, user uuid.UUID) ([]OverviewStatusCount, error) {
-	return r.counts(ctx, `SELECT status, COUNT(*) AS n FROM film_jobs WHERE user_id = ? AND kind IN ('element_image', 'shot_video', 'export') GROUP BY status`, user)
+	return r.counts(ctx, `SELECT status, COUNT(*) AS n FROM film_jobs WHERE user_id = ? AND kind IN ('element_image', 'shot_video', 'export', 'series_export') GROUP BY status`, user)
 }
 
 // VoiceCounts: a voice is stored only after it was made, so every row is a success.

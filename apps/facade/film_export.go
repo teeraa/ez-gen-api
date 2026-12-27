@@ -7,6 +7,7 @@ package facade
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -205,11 +206,7 @@ func (f *FilmFacade) RequestExport(c context.Context, projectID, user string, in
 		if len(keys) == 0 {
 			return nil, &DirectorError{Status: 409, Code: "VIDEO_INCOMPLETE", Message: "ยังไม่มีช็อตที่สร้างวิดีโอเสร็จ กรุณาสร้างวิดีโออย่างน้อย 1 ช็อตก่อน"}
 		}
-		music := d.Music
-		if music != nil && f.options.MusicFetch == nil {
-			music = nil
-		}
-		raw, e := json.Marshal(filmExportJob{ClipKeys: keys, Captions: filmExportCaptions(&d), Burn: in.Subtitles, Resolution: filmExportResolution(&d, s.Resolution), Ratio: s.AspectRatio, Trims: filmExportTrims(&d), Music: music, Dubs: filmExportDubs(&d), Blends: filmExportBlends(&d), SoundTracks: d.Sounds})
+		raw, e := json.Marshal(f.filmExportJobOf(&d, keys, in.Subtitles, filmExportResolution(&d, s.Resolution), s.AspectRatio))
 		if e != nil {
 			return nil, e
 		}
@@ -225,6 +222,15 @@ func (f *FilmFacade) RequestExport(c context.Context, projectID, user string, in
 		return dto.FilmEpisode{}, e
 	}
 	return f.GetEpisode(c, projectID, user)
+}
+
+// filmExportJobOf is everything filmRender needs to make the episode as it is now.
+func (f *FilmFacade) filmExportJobOf(d *filmDocument, keys []string, burn bool, resolution, ratio string) filmExportJob {
+	music := d.Music
+	if music != nil && f.options.MusicFetch == nil {
+		music = nil
+	}
+	return filmExportJob{ClipKeys: keys, Captions: filmExportCaptions(d), Burn: burn, Resolution: resolution, Ratio: ratio, Trims: filmExportTrims(d), Music: music, Dubs: filmExportDubs(d), Blends: filmExportBlends(d), SoundTracks: d.Sounds}
 }
 
 func (f *FilmFacade) exportState(c context.Context, j *models.FilmJob, final string, fn func(*filmExport)) error {
@@ -271,6 +277,49 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 		return e
 	}
 	defer os.RemoveAll(dir)
+	data, cues, _, e := f.filmRender(c, j.ID.String(), &in, dir, progress)
+	if e != nil {
+		var fail *filmRenderError
+		if errors.As(e, &fail) {
+			return f.exportFail(c, j, fail.message, fail.cause)
+		}
+		return e
+	}
+	if e = progress(90); e != nil {
+		return e
+	}
+	key := fmt.Sprintf("film/%s/%s/export/%s.mp4", j.UserID, *j.ProjectID, j.ID)
+	if e = f.storage.Upload(c, key, data, "video/mp4"); e != nil {
+		return f.exportFail(c, j, "บันทึกไฟล์ภาพยนตร์ไม่ได้ กรุณาลองใหม่", e)
+	}
+	if len(cues) > 0 {
+		base := strings.TrimSuffix(key, ".mp4")
+		if e = f.storage.Upload(c, base+".srt", subtitles.SRT(cues), "application/x-subrip"); e == nil {
+			e = f.storage.Upload(c, base+".vtt", subtitles.VTT(cues), "text/vtt")
+		}
+		if e != nil {
+			return f.exportFail(c, j, "บันทึกไฟล์ซับไตเติลไม่ได้ กรุณาลองใหม่", e)
+		}
+	}
+	return f.exportState(c, j, "succeeded", func(x *filmExport) {
+		x.Status, x.Progress, x.Key, x.FailureMessage, x.Captions = "succeeded", 100, key, nil, len(cues) > 0
+	})
+}
+
+// filmRenderError is a render that failed for good, with the message the user sees. Any other
+// error of filmRender (a lost lease, no disk) leaves the job to be tried again.
+type filmRenderError struct {
+	message string
+	cause   error
+}
+
+func (e *filmRenderError) Error() string { return fmt.Sprintf("%s: %v", e.message, e.cause) }
+
+func filmRenderFail(message string, cause error) error { return &filmRenderError{message, cause} }
+
+// filmRender makes one episode's film in dir: its clips cut, joined and mixed with its music and
+// sounds. It returns the MP4, the dialogue cues and the film's length; tag names the job in logs.
+func (f *FilmFacade) filmRender(c context.Context, tag string, in *filmExportJob, dir string, progress func(int) error) ([]byte, []subtitles.Cue, float64, error) {
 	if in.Captions == nil && len(in.Subtitles) > 0 {
 		// Queued before captions: the per-clip text, burned and spread over each clip.
 		in.Burn = true
@@ -305,7 +354,7 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 				data, _, e = f.options.VideoFetch(c, u)
 			}
 			if e == nil && i < len(in.Dubs) && in.Dubs[i] != nil {
-				data, e = f.exportRedub(c, in.Dubs[i], dir, i, in)
+				data, e = f.exportRedub(c, in.Dubs[i], dir, i, *in)
 			}
 			if e == nil {
 				e = os.WriteFile(filepath.Join(dir, fmt.Sprintf("clip-%03d.mp4", i)), data, 0o600)
@@ -320,7 +369,7 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 			for k := n + 1; k < len(in.ClipKeys); k++ {
 				<-done
 			}
-			return e
+			return nil, nil, 0, e
 		}
 	}
 	for i := range in.ClipKeys {
@@ -344,7 +393,7 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 			}
 		}
 		if e != nil {
-			return f.exportFail(c, j, "โหลดคลิปสำหรับรวมภาพยนตร์ไม่ได้ กรุณาลองใหม่", fmt.Errorf("clip %d: %w", i+1, e))
+			return nil, nil, 0, filmRenderFail("โหลดคลิปสำหรับรวมภาพยนตร์ไม่ได้ กรุณาลองใหม่", fmt.Errorf("clip %d: %w", i+1, e))
 		}
 		clips = append(clips, clip)
 	}
@@ -365,23 +414,23 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 		spans = append(spans, filmClipSpan{Offset: offset, TrimStart: clips[i].TrimStart, Kept: kept[i]})
 		filmLength = offset + kept[i]
 	}
-	if e = progress(55); e != nil {
-		return e
+	if e := progress(55); e != nil {
+		return nil, nil, 0, e
 	}
 	music, e := f.exportMusic(c, in.Music, dir, filmLength)
 	if e != nil {
-		return f.exportFail(c, j, "โหลดเพลงประกอบไม่ได้ กรุณาลองใหม่", e)
+		return nil, nil, 0, filmRenderFail("โหลดเพลงประกอบไม่ได้ กรุณาลองใหม่", e)
 	}
 	sfx, e := f.exportSounds(c, in.SoundTracks, filmLength, dir)
 	if e != nil {
-		return f.exportFail(c, j, "โหลดเสียงประกอบจากคลังไม่ได้ กรุณาลองใหม่", e)
+		return nil, nil, 0, filmRenderFail("โหลดเสียงประกอบจากคลังไม่ได้ กรุณาลองใหม่", e)
 	}
 	cues := filmCues(in.Captions, spans, filmLength)
 	burn := ""
 	if len(cues) > 0 && in.Burn {
 		burn = filepath.Join(dir, "film.srt")
 		if e = os.WriteFile(burn, subtitles.SRT(cues), 0o600); e != nil {
-			return e
+			return nil, nil, 0, e
 		}
 	}
 	// With mastering the music is mixed in the master pass, ducked under dialogue.
@@ -395,7 +444,7 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 	var data []byte
 	joined := false
 	if burn == "" {
-		data, joined = f.exportJoin(c, j, clips, mergeTracks, dir)
+		data, joined = f.exportJoin(c, tag, clips, mergeTracks, dir)
 	}
 	if joined {
 		// The clips' own picture, untouched.
@@ -422,35 +471,17 @@ func (f *FilmFacade) exportJob(c context.Context, j *models.FilmJob) error {
 		}
 	}
 	if e != nil || len(data) == 0 {
-		return f.exportFail(c, j, "รวมภาพยนตร์ไม่สำเร็จ กรุณาลองใหม่", fmt.Errorf("merge %d clips: %v", len(clips), e))
+		return nil, nil, 0, filmRenderFail("รวมภาพยนตร์ไม่สำเร็จ กรุณาลองใหม่", fmt.Errorf("merge %d clips: %v", len(clips), e))
 	}
 	if mastered {
 		if e = progress(80); e != nil {
-			return e
+			return nil, nil, 0, e
 		}
 		if data, e = f.masterExport(c, dir, data, music); e != nil {
-			return f.exportFail(c, j, "ปรับระดับเสียงภาพยนตร์ไม่สำเร็จ กรุณาลองใหม่", e)
+			return nil, nil, 0, filmRenderFail("ปรับระดับเสียงภาพยนตร์ไม่สำเร็จ กรุณาลองใหม่", e)
 		}
 	}
-	if e = progress(90); e != nil {
-		return e
-	}
-	key := fmt.Sprintf("film/%s/%s/export/%s.mp4", j.UserID, *j.ProjectID, j.ID)
-	if e = f.storage.Upload(c, key, data, "video/mp4"); e != nil {
-		return f.exportFail(c, j, "บันทึกไฟล์ภาพยนตร์ไม่ได้ กรุณาลองใหม่", e)
-	}
-	if len(cues) > 0 {
-		base := strings.TrimSuffix(key, ".mp4")
-		if e = f.storage.Upload(c, base+".srt", subtitles.SRT(cues), "application/x-subrip"); e == nil {
-			e = f.storage.Upload(c, base+".vtt", subtitles.VTT(cues), "text/vtt")
-		}
-		if e != nil {
-			return f.exportFail(c, j, "บันทึกไฟล์ซับไตเติลไม่ได้ กรุณาลองใหม่", e)
-		}
-	}
-	return f.exportState(c, j, "succeeded", func(x *filmExport) {
-		x.Status, x.Progress, x.Key, x.FailureMessage, x.Captions = "succeeded", 100, key, nil, len(cues) > 0
-	})
+	return data, cues, filmLength, nil
 }
 
 // filmJoin is replaced in tests so they need no ffmpeg.
@@ -459,7 +490,7 @@ var filmJoin = videoprocessing.JoinCopy
 // exportJoin joins the clips as they are, without encoding the picture. It reports false when
 // something in the film needs the picture encoded (trims, transitions, clips of different sizes),
 // so the export merges it instead.
-func (f *FilmFacade) exportJoin(c context.Context, j *models.FilmJob, clips []videoprocessing.Clip, tracks []videoprocessing.AudioTrack, dir string) ([]byte, bool) {
+func (f *FilmFacade) exportJoin(c context.Context, tag string, clips []videoprocessing.Clip, tracks []videoprocessing.AudioTrack, dir string) ([]byte, bool) {
 	path := filepath.Join(dir, "joined.mp4")
 	e := filmJoin(c, clips, tracks, path)
 	var data []byte
@@ -467,7 +498,7 @@ func (f *FilmFacade) exportJoin(c context.Context, j *models.FilmJob, clips []vi
 		data, e = os.ReadFile(path)
 	}
 	if e != nil {
-		log.Printf("film: export job=%s encodes the picture: %v", j.ID, e)
+		log.Printf("film: export job=%s encodes the picture: %v", tag, e)
 		return nil, false
 	}
 	return data, len(data) > 0

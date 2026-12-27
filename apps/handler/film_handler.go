@@ -67,6 +67,19 @@ func (h *FilmHandler) RegisterRoutes(r fiber.Router) {
 		v, e := h.facade.CreateElement(c.Context(), c.Params("id"), productionUser(c), in)
 		return respond(c, 201, v, e)
 	})
+	// The whole series as one video.
+	g.Get("/series/:id/export", func(c *fiber.Ctx) error {
+		v, e := h.facade.GetSeriesExport(c.Context(), c.Params("id"), productionUser(c))
+		return respond(c, 200, v, e)
+	})
+	g.Post("/series/:id/export", rate, func(c *fiber.Ctx) error {
+		var in req.FilmExportRequest
+		if e := storyFlowBody(c, &in); e != nil {
+			return filmHTTPError(c, e)
+		}
+		v, e := h.facade.RequestSeriesExport(c.Context(), c.Params("id"), productionUser(c), in)
+		return respond(c, 202, v, e)
+	})
 	g.Patch("/elements/:id", func(c *fiber.Ctx) error {
 		var in req.FilmElementRequest
 		if e := storyFlowBody(c, &in); e != nil {

@@ -514,3 +514,21 @@ the music (`filmMusicTrack`) but does not duck them. They make an export stale, 
   character's dub is moved onto that speech (`alignLines`: envelope match, else the nearest start of
   speech) and the provider's voice is turned down under it, as in the separate-dub flow.
 - The dub keeps its own pace, so long lines can still end a little before or after the lips.
+
+## The whole series as one video (2026-12-27)
+
+Migration `064_film_series_export.sql`: job kind `series_export` and table `film_series_exports` (one row
+per series, the latest result).
+
+- `GET /film/series/:id/export` → `{available, export, exportEpisodes, episodes[]}`. `export` has the same
+  shape as an episode's `export` (null before the first one); `episodes[]` is
+  `{projectId, episodeNumber, episodeTitle, shots, ready, drafts}`; `ready: 0` means the episode is left out.
+- `POST /film/series/:id/export` `{idempotencyKey, subtitles?}` → 202 with the same body. Free (cost 0).
+  Errors: 409 `EXPORT_BUSY`, 409 `VIDEO_INCOMPLETE` (no finished clip in the series), 409 `SERIES_TOO_LONG`
+  (more than 400 clips), 503 `EXPORT_UNAVAILABLE`.
+- Every episode is rendered as its own export is (trims, blends, music, sounds, master, captions), in episode
+  order, then the files are joined with a hard cut. Same-size parts are joined without encoding again.
+- Finished parts are stored and the job goes back to the queue every 4 minutes, so a long series does not
+  outlive the worker's lease and a restart continues from the parts already made.
+- Output: `film/{user}/series/{series}/export/{job}.mp4`, with `.srt`/`.vtt` timed over the whole video.
+- `stale` follows every episode: an edited, added or removed episode marks the export.

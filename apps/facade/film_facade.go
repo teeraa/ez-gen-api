@@ -83,6 +83,10 @@ type filmStore interface {
 	SetFaceLock(c context.Context, elementID, user, imageKey, face, outfit string) error
 	SeriesEpisodes(c context.Context, seriesID, user string) ([]repo.FilmSeriesEpisode, error)
 	Balance(context.Context, string) (int64, error)
+	SeriesExport(c context.Context, seriesID, user string) (*models.FilmSeriesExport, error)
+	QueueSeriesExport(c context.Context, seriesID, user, key, hash string, fn func(*models.DirectorSeries, *models.FilmSeriesExport) ([]byte, *models.FilmJob, error)) error
+	ProgressSeriesExport(context.Context, *models.FilmJob, func([]byte) ([]byte, error)) error
+	CompleteSeriesExport(context.Context, *models.FilmJob, string, func([]byte) ([]byte, error)) error
 }
 
 type FilmOptions struct {
@@ -910,24 +914,8 @@ func (f *FilmFacade) presentEpisode(c context.Context, p *models.DirectorProject
 	}
 	if x := d.Export; x != nil {
 		ex := &dto.FilmExport{Status: x.Status, Progress: x.Progress, ClipCount: x.ClipCount, Skipped: x.Skipped, Subtitles: x.Subtitles, FailureMessage: x.FailureMessage, Stale: x.Status == "succeeded" && x.Source != filmExportSourceOf(&d)}
-		if x.Key != "" && f.storage != nil {
-			u, t, e := signOptional(c, f.storage.SignedURL, x.Key, time.Hour)
-			if e != nil {
-				return out, e
-			}
-			ex.URL, ex.ExpiresAt = u, t
-			if x.Captions && u != nil {
-				base := strings.TrimSuffix(x.Key, ".mp4")
-				srt, _, e := signOptional(c, f.storage.SignedURL, base+".srt", time.Hour)
-				if e != nil {
-					return out, e
-				}
-				vtt, _, e := signOptional(c, f.storage.SignedURL, base+".vtt", time.Hour)
-				if e != nil {
-					return out, e
-				}
-				ex.SrtURL, ex.VttURL = srt, vtt
-			}
+		if e := f.signExport(c, ex, x.Key, x.Captions); e != nil {
+			return out, e
 		}
 		out.Export = ex
 	}

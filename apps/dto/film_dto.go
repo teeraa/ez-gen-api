@@ -272,6 +272,27 @@ type FilmExport struct {
 	FailureMessage *string `json:"failureMessage"`
 }
 
+// FilmSeriesExport is the video of a whole series and the episodes it is made from.
+type FilmSeriesExport struct {
+	Available bool `json:"available"`
+	// Export is the latest one (ClipCount counts all its clips, Skipped the shots without a clip).
+	Export *FilmExport `json:"export"`
+	// ExportEpisodes is how many episodes the latest export holds.
+	ExportEpisodes int                       `json:"exportEpisodes"`
+	Episodes       []FilmSeriesExportEpisode `json:"episodes"`
+}
+
+// FilmSeriesExportEpisode says what an episode would bring to the video: Ready of its Shots have a
+// finished clip (0 = left out), Drafts of those are 480p previews.
+type FilmSeriesExportEpisode struct {
+	ProjectID     string  `json:"projectId"`
+	EpisodeNumber *int    `json:"episodeNumber"`
+	EpisodeTitle  *string `json:"episodeTitle"`
+	Shots         int     `json:"shots"`
+	Ready         int     `json:"ready"`
+	Drafts        int     `json:"drafts"`
+}
+
 type FilmStory struct {
 	Title    string `json:"title"`
 	Logline  string `json:"logline"`
