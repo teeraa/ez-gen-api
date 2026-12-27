@@ -438,6 +438,9 @@ func filmPerformance(b *filmBrief, w *strings.Builder) {
 	if holds && len(b.Cast) > 0 {
 		w.WriteString(filmHeldObjects + "\n")
 	}
+	if len(b.Cast) > 0 && filmShowsHands(sh) {
+		w.WriteString(filmHandIntegrity)
+	}
 	if len(b.Cast) > 0 {
 		w.WriteString(directorFaceIntegrity + "\n")
 	}

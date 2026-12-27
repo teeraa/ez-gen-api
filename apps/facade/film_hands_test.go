@@ -21,3 +21,25 @@ func TestFilmHeldObjectsRule(t *testing.T) {
 		t.Fatal("no grip rule when nobody holds anything")
 	}
 }
+
+func TestFilmHandsStayOnTheirArms(t *testing.T) {
+	t.Parallel()
+	els, hero, _, camp, _ := filmTestElements()
+	for name, c := range map[string]struct {
+		sh   filmShot
+		want int
+	}{
+		"in a cut": {filmShot{Action: "She waits.", Cuts: []filmCut{{Action: "She waits."}, {Camera: "Insert.", Action: "Her fist clenches the charm."}}}, 1},
+		"in Thai":  {filmShot{Action: "มือขวากำพวงกุญแจ"}, 1},
+		"no hands": {filmShot{Action: "She walks along the river."}, 0},
+	} {
+		sh := c.sh
+		sh.Seconds, sh.CharacterIDs, sh.LocationID, sh.Dialogue = 5, []string{hero}, camp, []filmLine{}
+		b := &filmBrief{Shot: &sh, Cast: []*models.FilmElement{els[hero]}, Location: els[camp], Style: "realistic", Filmed: true}
+		for kind, p := range map[string]string{"reference": filmReferencePrompt(b), "continue": filmContinuePrompt(b)} {
+			if got := strings.Count(p, filmHandIntegrity); got != c.want {
+				t.Errorf("%s, %s prompt: %d hand rules, want %d", name, kind, got, c.want)
+			}
+		}
+	}
+}

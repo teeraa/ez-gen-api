@@ -559,3 +559,9 @@ face, and earlier setups coming back unchanged.
   location elements (room, street front) and keeps each clip on one side (`filmSidesRule`, audit check 12).
 - For shots that still cross the wall (older plans, hand-written shots), the video prompt says which people are
   outdoors and that the picture shows the room only (`filmSidesLine`, `film_sides.go`). No clip becomes stale.
+
+## Hands and inserts (2026-12-27)
+
+- A shot whose text puts hands to work gets `filmHandIntegrity` in its video prompt: every hand joins its wrist
+  and sleeved forearm, no floating fists or loose fingers.
+- Planner: a hand insert lasts 1-1.5 s, shows the whole gesture and is framed wide enough for wrist and forearm.

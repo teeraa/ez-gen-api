@@ -20,3 +20,19 @@ func filmHoldsObject(sh *filmShot) bool {
 	}
 	return filmHoldPattern.MatchString(text)
 }
+
+// filmHandPattern finds a shot whose text puts hands to work: its hands are looked at.
+var filmHandPattern = regexp.MustCompile(`(?i)\b(hands?|fists?|fingers?|fingertips?|palms?|thumbs?|wrists?|knuckles|glove[sd]?|grabs?|clench(?:es|ed|ing)?|clasps?|squeez(?:es|ed|ing))\b|มือ|กำปั้น|นิ้ว`)
+
+// filmHandIntegrity keeps a hand attached to its arm. In close inserts the model drew only a row of
+// fingers coming out from behind a cardigan, with no back of the hand, wrist or forearm.
+const filmHandIntegrity = "[Hands and arms] Every visible hand is a whole hand attached to its owner's arm: fingers and thumb join the back of the hand or the palm, then the wrist, then the forearm in its own sleeve, running without a gap to the elbow and body or out of the edge of the frame on the side where that arm belongs. Never a floating fist, never fingers alone, never a hand growing out of clothing or cut off behind it. Five fingers with natural length and joints; a closed fist shows the back of the hand and the thumb folded over the fingers. In a close insert the wrist and part of the sleeved forearm stay in frame.\n"
+
+// filmShowsHands reports whether a shot's text puts hands to work or in close view.
+func filmShowsHands(sh *filmShot) bool {
+	text := sh.Action + " " + sh.Camera
+	for _, c := range sh.Cuts {
+		text += " " + c.Action + " " + c.Camera
+	}
+	return filmHandPattern.MatchString(text)
+}
