@@ -88,6 +88,11 @@ func newPromoFixture(t *testing.T) (*marketplaceFixture, *fakeMarketplaceJobs, *
 	fx.facade.options.Jobs = jobs
 	voices := &fakePromoVoices{uploads: map[string][]byte{}}
 	fx.facade.options.Voice = MarketplaceVoiceOptions{Voices: voices, Storage: voices}
+	track := promoVoiceTrack
+	promoVoiceTrack = func(_ context.Context, take promoVoiceTake, _ int) ([]byte, error) {
+		return append([]byte("track-"), take.Audio...), nil
+	}
+	t.Cleanup(func() { promoVoiceTrack = track })
 	shopID, _ := fx.shopAndProduct(t)
 	a, b := fx.upload(t, "image/png"), fx.upload(t, "image/jpeg")
 	p, err := fx.facade.CreateProduct(context.Background(), shopID, fx.user, MarketplaceProductInput{Name: "ขวดน้ำเก็บความเย็น", SellingPoints: "เย็นนาน 24 ชม.", ImageUploadIDs: []string{a, b}})
@@ -119,7 +124,8 @@ func TestMarketplacePromoClipUsesProductPhotosAsReferences(t *testing.T) {
 	if job.subject != promptcompiler.SubjectProduct || job.Mode != "image_image" || job.ModelID != marketplacePromoModel || !job.Draft || job.AspectRatio != "9:16" || job.DurationSeconds != 15 || job.Quality != "standard" {
 		t.Fatalf("unexpected job input: %+v", job)
 	}
-	if !strings.Contains(job.Prompt, `{Thai: "เย็นทั้งวัน กดตะกร้าเลย"}`) || !strings.Contains(job.Prompt, "ช็อต 1: ขวดหมุนบนโต๊ะ") ||
+	// The narrator is mixed in afterwards, so the words themselves stay out of the prompt.
+	if strings.Contains(job.Prompt, "เย็นทั้งวัน กดตะกร้าเลย") || !strings.Contains(job.Prompt, "ช็อต 1: ขวดหมุนบนโต๊ะ") ||
 		!strings.Contains(job.Prompt, "A finished Thai voice-over is added afterwards") || strings.Contains(job.Prompt, "Audio 1") || !strings.Contains(job.Prompt, `Real use`) || !strings.Contains(job.Prompt, `"สาวออฟฟิศ"`) {
 		t.Fatalf("prompt misses scene, voice-over, speech-free audio or real use: %s", job.Prompt)
 	}
@@ -127,7 +133,7 @@ func TestMarketplacePromoClipUsesProductPhotosAsReferences(t *testing.T) {
 	if job.voiceOverlayKey == "" || job.voiceSampleKey != "" || job.voiceOverlayAt != promoVoiceOverlayAt || job.Dialogue != "" || c.Clip.Voice == nil || c.Clip.Voice.VoiceName != "นารา" || c.Clip.Actor != "human" {
 		t.Fatalf("voice-over not wired: overlay=%q sample=%q dialogue=%q clip=%+v", job.voiceOverlayKey, job.voiceSampleKey, job.Dialogue, c.Clip)
 	}
-	if c.Kind != "promo_video" || c.RefType != "video_job" || c.Clip == nil || c.Clip.JobID != *c.RefID || c.Clip.ImageCount != 3 || c.Clip.Style != "showcase" {
+	if c.Kind != "promo_video" || c.RefType != "video_job" || c.Clip == nil || c.Clip.JobID != *c.RefID || c.Clip.ImageCount != 3 || len(c.Clip.ImageIDs) != 2 || c.Clip.ImageIDs[0] != p.Images[1].ID || c.Clip.Style != "showcase" {
 		t.Fatalf("unexpected content: %+v clip=%+v", c, c.Clip)
 	}
 
@@ -313,7 +319,7 @@ func TestMarketplacePromoRulesAndSpeaker(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	job := jobs.inputs[0]
-	if !strings.Contains(job.Prompt, "Audio 1 is only a voice sample of the person on screen") || !strings.Contains(job.Prompt, "talks to the camera") || strings.Contains(job.Prompt, "off-screen Thai narrator") {
+	if !strings.Contains(job.Prompt, "lip-syncs to it exactly") || strings.Contains(job.Prompt, "voice sample") || strings.Contains(job.Prompt, "off-screen Thai narrator") {
 		t.Fatalf("actor speaker prompt: %s", job.Prompt)
 	}
 	if v := fx.facade.options.Voice.Voices.(*fakePromoVoices); !strings.Contains(v.note, "phone camera") || c.Clip.Speaker != "actor" {
@@ -428,8 +434,5 @@ func TestMarketplacePromoSpeechTimingAndLength(t *testing.T) {
 	before := len(jobs.inputs)
 	if _, err := fx.facade.CreatePromoClip(ctx, p.ID, fx.user, in); !errors.Is(err, ErrMarketplaceRuleMust) || len(jobs.inputs) != before {
 		t.Fatalf("female particle with a heard male voice: want rule error and no job, got %v", err)
-	}
-	if marketplaceLastWords("ไม่มีเว้นวรรคเลยสักคำ") != "" {
-		t.Fatal("an unbroken Thai line must not be cut for its last words")
 	}
 }

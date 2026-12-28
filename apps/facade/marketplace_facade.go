@@ -131,6 +131,9 @@ type MarketplaceFacade struct {
 	storage marketplaceStorage
 	options MarketplaceOptions
 	now     func() time.Time
+	// layouts caches product layouts by photo keys (marketplace_promo_layout.go).
+	layoutMu sync.Mutex
+	layouts  map[string]string
 }
 
 func NewMarketplaceFacade(repo repositories.MarketplaceRepository, uploads marketplaceUploads, storage marketplaceStorage, options MarketplaceOptions) *MarketplaceFacade {

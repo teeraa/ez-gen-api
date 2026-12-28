@@ -116,6 +116,7 @@ type MarketplaceClipDTO struct {
 	AspectRatio               string             `json:"aspectRatio"`
 	DurationSeconds           int                `json:"durationSeconds"`
 	ImageCount                int                `json:"imageCount"`
+	ImageIDs                  []string           `json:"imageIds,omitempty"`
 	Actor                     string             `json:"actor"`
 	Speaker                   string             `json:"speaker"`
 	ActorDescription          string             `json:"actorDescription"`

@@ -52,6 +52,9 @@ func filmCraftIssues(shots []filmPlanShot, x filmCraftContext) []string {
 		if x.fight && filmPinned.MatchString(sh.Action) && (i == 0 || !filmPinnedBefore(shots[i-1])) {
 			add(i, "opens on someone already pinned or beaten; show the blows that put them there first")
 		}
+		for _, s := range filmPlaceIssues(sh, x.elements) {
+			add(i, "%s", s)
+		}
 		room := filmRoomElement(x.elements, sh.Location)
 		prevIdle := false
 		for k, c := range sh.Cuts {

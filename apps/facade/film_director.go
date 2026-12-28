@@ -348,7 +348,7 @@ func filmApplyAudit(plan *filmPlanOutput, a *filmDirectorAudit, limit int) int {
 			continue
 		}
 		cur := &plan.Scenes[sc.No-1]
-		for _, p := range [][2]*string{{&cur.Goal, &sc.Goal}, {&cur.Time, &sc.Time}, {&cur.State, &sc.State}, {&cur.Ends, &sc.Ends}, {&cur.Want, &sc.Want}, {&cur.Obstacle, &sc.Obstacle}, {&cur.Turn, &sc.Turn}, {&cur.Knows, &sc.Knows}, {&cur.Identity, &sc.Identity}} {
+		for _, p := range [][2]*string{{&cur.Goal, &sc.Goal}, {&cur.Time, &sc.Time}, {&cur.Layout, &sc.Layout}, {&cur.State, &sc.State}, {&cur.Ends, &sc.Ends}, {&cur.Want, &sc.Want}, {&cur.Obstacle, &sc.Obstacle}, {&cur.Turn, &sc.Turn}, {&cur.Knows, &sc.Knows}, {&cur.Identity, &sc.Identity}} {
 			if v := strings.TrimSpace(*p[1]); v != "" {
 				*p[0] = v
 			}
@@ -456,7 +456,7 @@ func filmDirectorStoryPrompt(in *filmPlanJob) string {
 	b.WriteString(filmStoryCraft + "\n" + filmStoryScale(in.TargetSeconds) + filmSeriesText(in))
 	b.WriteString("The shot rules below are what the shots will follow later: give every element the spec those shots need, and plan scenes that can be filmed under them.\n")
 	b.WriteString(filmPlanRulesFor(in, filmActionStory(in)))
-	b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-2 sentences telling the user what the finished film tells; the shots are written right after this stage, so never say they are missing, pending or a next step","title":"Thai","logline":"Thai: protagonist, want, obstacle, stakes","synopsis":"Thai, <=800 chars","theme":"Thai","want":"Thai","obstacle":"Thai","stakes":"Thai","turn":"Thai","ending":"Thai: how the ending answers the opening pressure and which plant it pays off (in a series episode also the hook into the next episode)","finale":false,"elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","seconds":10,"beat":"English: what happens, beat by beat","fight":false,"goal":"Thai","want":"Thai","obstacle":"Thai","turn":"Thai","knows":"Thai","identity":"English or empty","time":"English","state":"English","ends":"English"}]}` + "\n")
+	b.WriteString(`Return exactly JSON: {"reply":"Thai, 1-2 sentences telling the user what the finished film tells; the shots are written right after this stage, so never say they are missing, pending or a next step","title":"Thai","logline":"Thai: protagonist, want, obstacle, stakes","synopsis":"Thai, <=800 chars","theme":"Thai","want":"Thai","obstacle":"Thai","stakes":"Thai","turn":"Thai","ending":"Thai: how the ending answers the opening pressure and which plant it pays off (in a series episode also the hook into the next episode)","finale":false,"elements":[{"kind":"character|location|prop","name":"Thai","spec":"English, <=600 chars","subject":"human|animal|creature, characters only","voice":"preset id, characters only"}],"scenes":[{"title":"Thai","seconds":10,"beat":"English: what happens, beat by beat","fight":false,"goal":"Thai","want":"Thai","obstacle":"Thai","turn":"Thai","knows":"Thai","identity":"English or empty","time":"English","layout":"English","state":"English","ends":"English"}]}` + "\n")
 	fmt.Fprintf(&b, "Context: %s\n", ctx)
 	fmt.Fprintf(&b, "User request: %s\n", in.Prompt)
 	return b.String()
@@ -527,15 +527,16 @@ func filmDirectorAuditPrompt(in *filmPlanJob, story *filmDirectorStory, scenes [
 10. Cutting: a clip of 6 seconds or more has 3-5 setups of 1.5-3 seconds in "cuts", each with one physical action, an action answered by what it causes or by a face, and no framing twice in a row; a long single setup nobody asked for is a medium problem.
 11. Contradictions across cuts, setup by setup: pose, hands, held objects, clothes, weather, light, screen side, direction of travel, and what a person looks at against what the next setup shows. Any mismatch is a high problem. A jump cut is one too: the same person from the same camera side twice in a row, or a person whose back was to the camera facing it in the next setup without the camera having moved to the other side.
 12. Sides of a wall: a clip whose "location" is the room while its camera or people are on the street (or the reverse), or whose cuts change side, is a high problem: the picture of the room would be put behind someone standing outdoors. Keep the clip on its location's side, people on the other side seen only through the glass or the open door.
-13. Missing steps: a shot that opens on a situation no earlier shot led to (someone suddenly pinned, armed, elsewhere, or knowing something) is a high problem; the step that causes it must be on screen.
+13. Missing steps: a shot that opens on a situation no earlier shot led to (someone suddenly pinned, armed, elsewhere, or knowing something) is a high problem; the step that causes it must be on screen. So is a character who was last seen somewhere else (an earlier scene, or lastShots of the previous episode) and now simply stands here: a setup must show them arriving at a named landmark.
 14. Force, only in scenes marked "fight": true: attackers who walk, wait or pose, blows without a visible result, enemies beaten all at once by a light or a shockwave, and more than a quarter of the film spent after the last blow are high problems.
+15. Who and where: a setup that shows a listed character without their @name, a landmark that could be either of two (gate or house door), a person whose place contradicts the scene's "layout", or a hat, garment or prop missing from the character's spec is a high problem.
 `)
 	b.WriteString(filmSeriesText(in))
 	fmt.Fprintf(&b, "Fix only problems of severity high or medium, by rewriting whole shots: return each rewritten shot complete with its \"no\", keeping its scene, seconds and location, using only the listed elements by their exact names and following every rule below. Rewrite at most %d shots, the ones that matter most, and list at most 8 issues; if a scene bible entry is wrong, return the corrected fields with its \"no\". Return empty lists when the plan already works.\n", limit)
 	b.WriteString(filmStoryCraft + "\n")
 	b.WriteString(filmPlanRulesFor(in, filmAnyFight(scenes)))
 	shot := strings.Replace(filmShotJSON, `{"scene":1,`, `{"no":3,"scene":1,`, 1)
-	b.WriteString(`Return exactly JSON: {"issues":[{"severity":"high|medium|low","shot":3,"problem":"English, one sentence"}],"shots":[` + shot + `],"scenes":[{"no":2,"goal":"Thai","want":"Thai","obstacle":"Thai","turn":"Thai","knows":"Thai","identity":"English or empty","state":"English","ends":"English"}]}` + "\n")
+	b.WriteString(`Return exactly JSON: {"issues":[{"severity":"high|medium|low","shot":3,"problem":"English, one sentence"}],"shots":[` + shot + `],"scenes":[{"no":2,"goal":"Thai","want":"Thai","obstacle":"Thai","turn":"Thai","knows":"Thai","identity":"English or empty","layout":"English","state":"English","ends":"English"}]}` + "\n")
 	fmt.Fprintf(&b, "Film plan: %s\n", ctx)
 	fmt.Fprintf(&b, "User request for the whole film: %s\n", in.Prompt)
 	return b.String()

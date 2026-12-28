@@ -18,6 +18,9 @@ import (
 // ones get their logline only, so a long series still fits the prompt.
 const filmSeriesPrevFull = 3
 
+// filmSeriesLastShots is how many closing shots tell the next episode where everyone was left.
+const filmSeriesLastShots = 4
+
 // filmSeriesEpisode is another episode as the planner reads it.
 type filmSeriesEpisode struct {
 	Episode  int    `json:"episode"`
@@ -27,6 +30,8 @@ type filmSeriesEpisode struct {
 	// Ending is where the episode left its characters: its last scene's "ends", else its last shot.
 	Ending string `json:"ending,omitempty"`
 	Finale bool   `json:"finale,omitempty"`
+	// LastShots are the last shots of the latest earlier episode: where each character was left.
+	LastShots []string `json:"lastShots,omitempty"`
 	// arc is the episode's story map (film_arc.go), read for upcomingBeats and never sent as is.
 	arc *filmArc
 }
@@ -66,6 +71,9 @@ func filmSeriesOf(no int, title string, doc []byte) (filmSeriesEpisode, bool) {
 	}
 	if out.Ending == "" && len(d.Shots) > 0 {
 		out.Ending = d.Shots[len(d.Shots)-1].Action
+	}
+	for _, sh := range d.Shots[max(0, len(d.Shots)-filmSeriesLastShots):] {
+		out.LastShots = append(out.LastShots, directorClipRunes(strings.TrimSpace(sh.Action), 260))
 	}
 	out.Synopsis, out.Ending = directorClipRunes(out.Synopsis, 900), directorClipRunes(out.Ending, 500)
 	return out, true
@@ -110,11 +118,14 @@ func (f *FilmFacade) seriesContext(c context.Context, projectID, user string) *f
 			prev = append(prev, one)
 		case ctx.Next == nil || no < ctx.Next.Episode:
 			next := one
-			next.Synopsis, next.Ending = directorClipRunes(next.Synopsis, 400), ""
+			next.Synopsis, next.Ending, next.LastShots = directorClipRunes(next.Synopsis, 400), "", nil
 			ctx.Next = &next
 		}
 	}
 	for i := range prev {
+		if i < len(prev)-1 {
+			prev[i].LastShots = nil
+		}
 		if i < len(prev)-filmSeriesPrevFull {
 			prev[i].Synopsis, prev[i].Ending = "", ""
 		}
@@ -144,7 +155,7 @@ func filmSeriesText(in *filmPlanJob) string {
 	if len(sc.Previous) == 0 {
 		b.WriteString("It is the first episode told so far: introduce the world, the main characters and the series' central conflict, and leave that conflict open. ")
 	} else {
-		b.WriteString("Continue from the earlier episodes (previousEpisodes below, in order): open from where the last one left the characters, or make a time jump obvious on screen; a viewer starting with this episode still follows it. Never contradict what earlier episodes showed (who knows what, who is hurt, dead or gone, what was lost or won); pay off their open threads when it fits. ")
+		b.WriteString("Continue from the earlier episodes (previousEpisodes below, in order): open from where the last one left the characters (its lastShots say where each of them is; anyone who was elsewhere is shown arriving), or make a time jump obvious on screen; a viewer starting with this episode still follows it. Never contradict what earlier episodes showed (who knows what, who is hurt, dead or gone, what was lost or won); pay off their open threads when it fits. ")
 	}
 	if len(sc.Upcoming) > 0 {
 		b.WriteString("upcomingBeats (below) are the story the user already gave for the episodes still to come, in order: this episode continues from the first of them that earlier episodes have not shown, tells only as many as it holds, and never skips ahead or invents a different path. ")

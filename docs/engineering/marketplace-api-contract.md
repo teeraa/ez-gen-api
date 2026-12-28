@@ -55,10 +55,13 @@ Notes:
   idempotent on `idempotencyKey`. Codes: `VIDEO_UNAVAILABLE` (503), `RATE_LIMITED` (429, too many active
   videos), `INSUFFICIENT_POINTS`, `DRAFT_EXPIRED` (409), `CONFLICT` (409, not a finished draft).
   A promo script costs one AI suggestion; without a text model it returns a template (`ai: false`, free).
-- Promo voice-over is spoken the way สร้างวิดีโอ speaks dialogue: `voice` (a Voice-menu voice, required
-  whenever `voiceover` is set: `422 VOICE_REQUIRED`) speaks it once with seed-audio (one voice charge,
-  refunded on failure) and that take goes to the video only as a voice sample (reference audio 1); the
-  video model narrates the words itself. Voice errors: `VOICE_REJECTED`, `VOICE_UNAVAILABLE`, `VOICE_FAILED`.
+- Another take ("เจนใหม่"): a new `promo-clips` request with the settings of an existing `clip`. `clip.imageIds` lists the
+  product photos it used (absent on older clips); photos attached with `uploadIds` are not listed.
+- Promo voice-over: `voice` (a Voice-menu voice, required whenever `voiceover` is set: `422 VOICE_REQUIRED`)
+  speaks it once with seed-audio (one voice charge, refunded on failure) and that exact take is the voice in the
+  clip; the video model never speaks the words. Narrator: mixed over the clip's own sound. Person on screen: the
+  take, placed on a clip-long track, is reference audio 1 for the lips, and it replaces the clip's own sound.
+  Voice errors: `VOICE_REJECTED`, `VOICE_UNAVAILABLE`, `VOICE_FAILED`.
 - Speaker: `speaker` `narrator` (off-screen, default) or `actor` (the person on screen talks to the camera,
   lip-synced; only with `actor: human`). The voice note given to seed-audio follows the speaker.
 - Risky-claim rules (`apps/services/promorules`, adapted from the AI clip handoff's `rules-th.json`):
@@ -72,7 +75,7 @@ Notes:
   `voice-particle` (ค่ะ with a male voice, ครับ with a female one) and `voice-speaker` (`speaker: actor`
   with an `actorDescription` of the other gender) are must hits; the prompt names the speaker's gender.
   `promo-check` takes `speaker`, `actor`, `actorDescription` too and returns `voiceGender`.
-- The voice sample is measured after it is spoken (ffprobe). A line longer than `durationSeconds - 0.8` s fails with 422 `VOICE_TOO_LONG` (`details: { seconds, limit }`, voice points refunded). Otherwise the prompt names the last words, the speech end time and a voice-free tail, and forbids extra words, so the model does not ad-lib to fill the clip.
+- The voice-over is measured after it is spoken (ffprobe). A line longer than `durationSeconds - 0.8` s fails with 422 `VOICE_TOO_LONG` (`details: { seconds, limit }`, voice points refunded). Otherwise, for a person on screen, the prompt names when the speech starts and ends so the lips move only then.
 - Real use: `actor` `human|animal` (omit for product only) plus `actorDescription` (≤ 200) asks for at
   least one shot of the target buyer using the product (shoes on feet, a pet using a pet product). The
   promo script suggests both.

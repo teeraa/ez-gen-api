@@ -17,11 +17,18 @@ const voiceOverlayDuck = "sidechaincompress=threshold=0.03:ratio=8:attack=15:rel
 // its sound effects and music hot, and the voice must stay on top.
 const voiceOverlayBed = 0.6
 
+// voiceOverlayRoomTone is the air under a voice that replaces the clip's sound, so the pauses do not
+// drop to digital silence.
+const voiceOverlayRoomTone = "anoisesrc=color=pink:amplitude=0.006:sample_rate=48000:seed=7"
+
 // OverlayVoice writes dst: the clip at src with its video stream copied and the voice at voice
 // (any format ffmpeg reads) placed at `at` seconds over the clip's own sound, which is ducked under
 // it. A clip without an audio stream gets the voice over silence. The mix is normalized to
 // MasterLoudness in two passes like a finished film, and trimmed to the clip's length.
-func OverlayVoice(ctx context.Context, src, voice, dst string, at float64) error {
+//
+// With replace, the clip's own sound is left out and a quiet room tone plays under the voice: for a
+// clip whose people lip-sync to this voice, where the video model also speaks its own version.
+func OverlayVoice(ctx context.Context, src, voice, dst string, at float64, replace bool) error {
 	if !finite(at) || at < 0 || at > 30 {
 		return fmt.Errorf("videoprocessing: overlay voice: invalid start %v", at)
 	}
@@ -35,7 +42,7 @@ func OverlayVoice(ctx context.Context, src, voice, dst string, at float64) error
 	if _, e := probe(ctx, voice); e != nil {
 		return fmt.Errorf("videoprocessing: overlay voice: voice: %w", e)
 	}
-	graph, inputs := voiceOverlayGraph(src, voice, at, info)
+	graph, inputs := voiceOverlayGraph(src, voice, at, replace, info)
 
 	measure := append(append([]string{"-hide_banner", "-nostats"}, inputs...), "-filter_complex",
 		graph+fmt.Sprintf(";[mix]loudnorm=I=%.1f:TP=%.1f:LRA=%.1f:print_format=json[out]", MasterLoudness, MasterTruePeak, MasterRange),
@@ -63,10 +70,13 @@ func OverlayVoice(ctx context.Context, src, voice, dst string, at float64) error
 }
 
 // voiceOverlayGraph builds the mix up to the [mix] label and the inputs it reads.
-func voiceOverlayGraph(src, voice string, at float64, info mediaInfo) (string, []string) {
+func voiceOverlayGraph(src, voice string, at float64, replace bool, info mediaInfo) (string, []string) {
 	inputs := []string{"-i", src, "-i", voice}
 	bed := "[0:a:0]"
-	if !info.Audio {
+	if replace {
+		inputs = append(inputs, "-f", "lavfi", "-t", fmt.Sprintf("%.6f", info.Duration), "-i", voiceOverlayRoomTone)
+		bed = "[2:a:0]"
+	} else if !info.Audio {
 		inputs = append(inputs, "-f", "lavfi", "-t", fmt.Sprintf("%.6f", info.Duration), "-i", "anullsrc=r=48000:cl=stereo")
 		bed = "[2:a:0]"
 	}

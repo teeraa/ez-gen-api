@@ -63,27 +63,36 @@ func (f *MarketplaceFacade) fitPromoImages(ctx context.Context, userID, requestK
 }
 
 func (f *MarketplaceFacade) fitPromoImage(ctx context.Context, key string) ([]byte, bool, error) {
-	url, _, err := f.storage.SignedURL(ctx, key, 10*time.Minute)
-	if err != nil {
-		return nil, false, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, false, err
-	}
-	res, err := promoImageHTTP.Do(req)
-	if err != nil {
-		return nil, false, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, false, fmt.Errorf("fetch status %d", res.StatusCode)
-	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, promoImageMaxBytes+1))
+	data, _, err := f.fetchPromoImage(ctx, key)
 	if err != nil {
 		return nil, false, err
 	}
 	return fitPromoImageBytes(data)
+}
+
+// fetchPromoImage reads a stored photo and its type, told from the bytes themselves.
+func (f *MarketplaceFacade) fetchPromoImage(ctx context.Context, key string) ([]byte, string, error) {
+	url, _, err := f.storage.SignedURL(ctx, key, 10*time.Minute)
+	if err != nil {
+		return nil, "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	res, err := promoImageHTTP.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("fetch status %d", res.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, promoImageMaxBytes+1))
+	if err != nil {
+		return nil, "", err
+	}
+	return data, http.DetectContentType(data), nil
 }
 
 // fitPromoImageBytes reports ok=false when the photo is already within limits.

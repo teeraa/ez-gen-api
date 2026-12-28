@@ -113,7 +113,7 @@ var marketplacePromoStyles = map[string]marketplacePromoStyle{
 	"showcase": {"โชว์สินค้า", "โชว์สินค้าแบบพรีเมียม เห็นรูปทรง รายละเอียด วัสดุ และโลโก้ชัด",
 		"Premium product showcase: hero shots on a clean styled set, slow orbit and push-in camera moves, macro close-ups of materials, details and branding, soft studio lighting with gentle reflections"},
 	"ugc_review": {"รีวิวแบบ UGC", "คนทั่วไปถือสินค้ารีวิวกับกล้องมือถือ เป็นกันเอง เหมือนคลิปรีวิวจริง",
-		"Authentic UGC-style review: an everyday Thai person in a real home setting holds and uses the product, talking to a handheld phone camera, natural window light, casual and friendly, quick jump cuts"},
+		"Authentic UGC-style review: an everyday Thai person in a real home setting holds and uses the product, talking to a handheld phone camera, natural window light, casual and friendly, clean cuts only between the listed shots"},
 	"problem_solution": {"ปัญหา → ทางแก้", "เปิดด้วยปัญหาที่กลุ่มเป้าหมายเจอ แล้วสินค้าเข้ามาแก้ จบด้วยผลลัพธ์ที่ดีขึ้น",
 		"Problem-to-solution ad: open on a relatable everyday frustration, the product enters as the fix and is used on camera, end on the satisfied result with the product in clear view"},
 	"unboxing": {"แกะกล่อง", "แกะกล่องสินค้า เห็นของข้างในทีละชิ้น ตื่นเต้น ปิดด้วยสินค้าชัด ๆ",
@@ -127,10 +127,12 @@ var MarketplacePromoStyleKeys = []string{"showcase", "ugc_review", "problem_solu
 
 // marketplacePromo is the stored request of a promo clip (marketplace_contents.promo).
 type marketplacePromo struct {
-	Style           string   `json:"style"`
-	Scene           string   `json:"scene"`
-	Voiceover       string   `json:"voiceover"`
-	ImageKeys       []string `json:"imageKeys"`
+	Style     string   `json:"style"`
+	Scene     string   `json:"scene"`
+	Voiceover string   `json:"voiceover"`
+	ImageKeys []string `json:"imageKeys"`
+	// ImageIDs are the product photos among them, so another take can pick the same ones.
+	ImageIDs        []string `json:"imageIds,omitempty"`
 	AspectRatio     string   `json:"aspectRatio"`
 	DurationSeconds int      `json:"durationSeconds"`
 	ModelID         string   `json:"modelId"`
@@ -142,11 +144,11 @@ type marketplacePromo struct {
 	ActorDescription string                 `json:"actorDescription,omitempty"`
 	Speaker          string                 `json:"speaker,omitempty"`
 	Voice            *models.CharacterVoice `json:"voice,omitempty"`
-	// VoiceKey is the voice-over spoken once with Voice (seed-audio). A narrator's take is mixed
-	// over the finished clip as it is; an on-screen speaker's is sent to the video model only as a
-	// voice sample (reference audio 1) and the person speaks the words natively in that timbre.
+	// VoiceKey is the voice-over spoken once with Voice (seed-audio); it is the voice heard in the
+	// clip. A narrator's is mixed over the clip's own sound; an on-screen speaker's replaces it, and
+	// the person lip-syncs to it.
 	VoiceKey string `json:"voiceKey,omitempty"`
-	// VoiceSeconds is the measured length of VoiceKey; the prompt times the speech and the silence after it.
+	// VoiceSeconds is the measured length of VoiceKey; the prompt times the lips with it.
 	VoiceSeconds float64 `json:"voiceSeconds,omitempty"`
 	DraftJobID   string  `json:"draftJobId,omitempty"`
 	FinalizeKey  string  `json:"finalizeKey,omitempty"`
@@ -218,7 +220,7 @@ func marketplacePromoTemplate(p *models.MarketplaceProduct, style string) dto.Ma
 	return dto.MarketplacePromoScriptDTO{Scene: scene + "\nช็อตใช้งานจริง: กลุ่มเป้าหมายใช้สินค้าตามวัตถุประสงค์ เห็นสินค้าชัด", Voiceover: voice + " กดตะกร้าเลย", Actor: "human", ActorDescription: "คนไทยทั่วไปในกลุ่มเป้าหมายของสินค้า", Speaker: marketplaceSpeakerNarrator, AI: false}
 }
 
-func marketplacePromoScriptPrompt(shop *models.MarketplaceShop, p *models.MarketplaceProduct, style string, seconds int) string {
+func marketplacePromoScriptPrompt(shop *models.MarketplaceShop, p *models.MarketplaceProduct, style string, seconds int, layout string) string {
 	s := marketplacePromoStyles[style]
 	var b strings.Builder
 	b.WriteString("คุณเป็นครีเอเตอร์โฆษณาคลิปสั้นสำหรับ TikTok Shop, Shopee และ Lazada ในไทย\n")
@@ -227,12 +229,15 @@ func marketplacePromoScriptPrompt(shop *models.MarketplaceShop, p *models.Market
 	b.WriteString("ห้ามอ้างสรรพคุณ ตัวเลข รางวัล หรือการรับรองที่ข้อมูลไม่ได้ระบุ ห้ามใส่ราคาในบทพากย์ ห้ามให้มีตัวหนังสือบนจอ\n")
 	b.WriteString("สินค้าต้องดูเหมือนในรูปจริงทุกช็อต อย่าเขียนให้สินค้าเปลี่ยนสี รูปทรง หรือมีชิ้นส่วนที่ไม่มีอยู่จริง\n")
 	b.WriteString("สินค้าปรากฏทีละชิ้นเดียว ห้ามวางเรียงหลายสีหลายชิ้น ห้ามมีโลโก้ร้านหรือลายน้ำ และสินค้าแข็งต้องไม่บิดงอหรือยืดหด\n")
+	b.WriteString("ชิ้นส่วนของสินค้า (จอ ปุ่ม พอร์ต ไฟ โลโก้) อยู่ตำแหน่งจริงเท่านั้น ช็อตที่พูดถึงหรือโชว์ชิ้นส่วนใด ให้ระบุว่าชิ้นส่วนนั้นอยู่ตรงไหนและใช้มุมกล้องที่เห็นด้านนั้น ช็อตแรกและช็อตสุดท้ายเห็นด้านใช้งานหลัก ห้ามถ่ายด้านหลังเปล่า ๆ และถ้าไม่รู้ตำแหน่งแน่ชัดห้ามเดา\n")
 	b.WriteString("กฎบทพากย์ (ตามกฎ สคบ./อย./TikTok/Shopee): ห้ามคำว่า ที่สุด/สุดๆ/อันดับ1/100%/การันตี ห้ามอ้างสุขภาพหรือแก้อาการ (เช่น ปวดเท้า ผิวขาว ลดน้ำหนัก) ห้ามก่อน-หลัง ห้ามเร่งซื้อแบบเท็จ (หมดแล้วหมดเลย รีบกด) ห้ามตัวเลขยอดขายหรือรีวิวที่ไม่มีในข้อมูล ")
 	b.WriteString("และเพราะเสียงพากย์ไม่ใช่เจ้าของบัญชี ห้ามพูดเหมือนเคยซื้อหรือใช้มาแล้ว (ซื้อมา ใช้มา ลองแล้ว ใส่มา ซื้อซ้ำ ส่วนตัวใช้) ให้พูดเป็นความรู้สึกแรกตอนนี้หรือมุมผู้แนะนำ ปิดด้วย CTA ธรรมดา เช่น กดตะกร้าดูรายละเอียดได้เลย\n")
 	if shop != nil && marketplaceShopKind(shop.Kind) == marketplaceKindAffiliate {
 		b.WriteString("ผู้โพสต์เป็นครีเอเตอร์ affiliate ที่แนะนำสินค้าของร้านอื่น ไม่ใช่เจ้าของร้าน ห้ามพูดแทนร้าน (ร้านเรา ทางร้าน สั่งกับเรา ทักแชท ส่งไว รับประกัน) CTA ให้กดตะกร้าหรือลิงก์ในโพสต์\n")
 	}
-	b.WriteString("บทพากย์พูดจบก่อนคลิปจบราว 1-2 วินาที (เสียงพากย์ไทยพูดราว 6-7 ตัวอักษรต่อวินาที) ห้ามยาวเกิน และห้ามลงท้ายด้วยคำแสดงเพศ (ครับ ค่ะ คะ นะคะ) เพราะยังไม่ได้เลือกเสียงผู้พูด\n")
+	b.WriteString("บทพากย์ต้องเป็นภาษาพูดจริง เหมือนเล่าให้เพื่อนฟัง: ประโยคต่อเนื่องกันเป็นเรื่องเดียว มีคำเชื่อมแบบที่คนพูด (คือ แล้วก็ เลย แบบ นะ ลองดู) ไม่ใช่สโลแกนหรือวลีโฆษณาห้วน ๆ ต่อกัน ไม่ใช้ภาษาเขียน และเว้นวรรคเฉพาะจุดที่หยุดหายใจจริง\n")
+	b.WriteString("ถ้า speaker เป็น actor ให้คนพูดเห็นหน้าและเริ่มพูดตั้งแต่ช็อตแรก และพูดต่อเนื่องจนจบบท ช็อตที่ไม่เห็นหน้า (มือ ภาพใกล้สินค้า) ให้เสียงคนเดิมพูดต่อทับภาพ ห้ามเว้นเงียบกลางบท\n")
+	b.WriteString("บทพากย์พูดจบก่อนคลิปจบราว 1-2 วินาที (เสียงพากย์ไทยพูดราว 8 ตัวอักษรต่อวินาที) ห้ามยาวเกิน และห้ามลงท้ายด้วยคำแสดงเพศ (ครับ ค่ะ คะ นะคะ) เพราะยังไม่ได้เลือกเสียงผู้พูด\n")
 	b.WriteString("ต้องมีช็อตใช้งานจริงอย่างน้อย 1 ช็อตโดยผู้ใช้ในกลุ่มเป้าหมาย ใช้สินค้าถูกวิธีตามวัตถุประสงค์ เช่น รองเท้าให้เห็นเท้าสวมเดิน เสื้อผ้าให้คนสวม เครื่องสำอางให้คนทา สินค้าสัตว์เลี้ยงให้สัตว์ชนิดนั้นใช้ อาหารให้คนกิน เลือก actor เป็น human (คน) หรือ animal (สัตว์ เมื่อสินค้าเป็นของสัตว์) หรือ none เฉพาะสินค้าที่ไม่มีผู้ใช้จริง ๆ\n\n")
 	b.WriteString("DATA\n")
 	if shop != nil {
@@ -241,12 +246,15 @@ func marketplacePromoScriptPrompt(shop *models.MarketplaceShop, p *models.Market
 	fmt.Fprintf(&b, "สินค้า: %s | หมวด: %s\n", marketplaceField(p.Name, 120), marketplaceField(p.Category, 60))
 	fmt.Fprintf(&b, "รายละเอียด: %s\n", marketplaceField(p.Description, 1200))
 	fmt.Fprintf(&b, "จุดขาย: %s\n", marketplaceField(p.SellingPoints, 800))
+	if layout != "" {
+		fmt.Fprintf(&b, "ผังสินค้าที่อ่านจากรูปจริง (ตำแหน่งชิ้นส่วนต้องตรงตามนี้): %s\n", marketplaceField(layout, marketplaceLayoutMaxRunes))
+	}
 	if shop != nil && marketplaceShopKind(shop.Kind) == marketplaceKindAffiliate && strings.TrimSpace(p.TermsNote) != "" {
 		fmt.Fprintf(&b, "เงื่อนไขการโปรโมทของโปรแกรม affiliate (ต้องทำตาม): %s\n", marketplaceField(p.TermsNote, 600))
 	}
 	b.WriteString("END DATA\n\n")
 	b.WriteString("ตอบเป็น JSON อย่างเดียว ไม่มี markdown ภาษาไทยทั้งหมด ตามโครงสร้างนี้:\n")
-	fmt.Fprintf(&b, `{"speaker":"narrator (ผู้บรรยายนอกจอ) หรือ actor (คนในคลิปพูดกับกล้องแบบรีวิว ใช้ได้เมื่อ actor เป็น human)","actor":"human หรือ animal หรือ none","actorDescription":"ผู้ใช้ในคลิปสั้น ๆ เช่น ผู้หญิงวัยทำงานอายุ 25-35 หรือ แมวส้มขนสั้น (ไม่ใช่คนดัง)","scene":"ลำดับช็อต 3-5 ช็อต บรรทัดละช็อต ขึ้นต้นด้วย 'ช็อต N:' บอกภาพ การกระทำ มุมกล้อง และการเคลื่อนกล้อง ช็อตแรกเป็นฮุกที่หยุดนิ้วได้ใน 3 วินาที ช็อตสุดท้ายเห็นสินค้าเต็มเฟรม","voiceover":"บทพากย์ภาษาไทยเป็นกันเอง พูดจบได้ใน %d วินาที ยาวประมาณ %d-%d ตัวอักษร ปิดด้วยคำชวนกดตะกร้า"}`+"\n", seconds-2, (seconds-2)*6, (seconds-1)*7)
+	fmt.Fprintf(&b, `{"speaker":"narrator (ผู้บรรยายนอกจอ) หรือ actor (คนในคลิปพูดกับกล้องแบบรีวิว ใช้ได้เมื่อ actor เป็น human)","actor":"human หรือ animal หรือ none","actorDescription":"ผู้ใช้ในคลิปสั้น ๆ เช่น ผู้หญิงวัยทำงานอายุ 25-35 หรือ แมวส้มขนสั้น (ไม่ใช่คนดัง)","scene":"ลำดับช็อต 3-5 ช็อต บรรทัดละช็อต ขึ้นต้นด้วย 'ช็อต N:' บอกภาพ การกระทำ มุมกล้อง และการเคลื่อนกล้อง ช็อตแรกเป็นฮุกที่หยุดนิ้วได้ใน 3 วินาที ช็อตสุดท้ายเห็นสินค้าชัดเต็มชิ้น และถ้ามีคนอยู่ในช็อตให้อยู่จนจบคลิป","voiceover":"บทพากย์ภาษาไทยเป็นกันเอง พูดจบได้ใน %d วินาที ยาวประมาณ %d-%d ตัวอักษร ปิดด้วยคำชวนกดตะกร้า"}`+"\n", seconds-2, (seconds-2)*7, (seconds-2)*8)
 	return b.String()
 }
 
@@ -276,7 +284,7 @@ func (f *MarketplaceFacade) PromoScript(ctx context.Context, productID, userID s
 	if e := chargePoints(ctx, userID, pointFeatureMarketplace, pointRef, pointPrices.TextSuggestion); e != nil {
 		return nil, e
 	}
-	out, err := f.promoScript(ctx, marketplacePromoScriptPrompt(shop, p, in.Style, seconds))
+	out, err := f.promoScript(ctx, marketplacePromoScriptPrompt(shop, p, in.Style, seconds, f.promoLayout(ctx, promoLayoutKeys(p, nil))))
 	if err != nil {
 		refundPoints(ctx, userID, pointFeatureMarketplace, pointRef)
 		return nil, err
@@ -369,7 +377,7 @@ func (f *MarketplaceFacade) promoScript(ctx context.Context, prompt string) (*dt
 
 // marketplacePromoPrompt is the video prompt. The reference-image controls (the product must match
 // its photos) are added by the prompt compiler for Subject "product".
-func marketplacePromoPrompt(p *models.MarketplaceProduct, style, scene, voiceover, actor, actorDescription, speaker, gender string, voiceSample bool, speech float64, clipSeconds int) string {
+func marketplacePromoPrompt(p *models.MarketplaceProduct, style, scene, voiceover, actor, actorDescription, speaker, gender string, speech float64, clipSeconds int, layout string) string {
 	var b strings.Builder
 	name, _ := json.Marshal(marketplaceClip(strings.Join(strings.Fields(p.Name), " "), 120))
 	fmt.Fprintf(&b, "Short-form e-commerce promo video for the product %s", name)
@@ -378,21 +386,18 @@ func marketplacePromoPrompt(p *models.MarketplaceProduct, style, scene, voiceove
 		fmt.Fprintf(&b, " (category %s)", cat)
 	}
 	b.WriteString(". Style: " + marketplacePromoStyles[style].Prompt + ". ")
-	b.WriteString("Hook the viewer in the first 3 seconds; the final shot holds on the product, full and centred. ")
+	b.WriteString("Hook the viewer in the first 3 seconds; the last listed shot ends the clip with the product clearly in view from its main side. ")
 	b.WriteString("Shots and action (seller's brief): " + strings.TrimSpace(scene) + ". ")
+	b.WriteString(marketplacePromoContinuity)
+	b.WriteString(marketplacePromoLayoutDirection(layout))
 	b.WriteString(marketplacePromoActorDirection(actor, actorDescription))
 	if voiceover = strings.TrimSpace(voiceover); voiceover != "" {
 		quoted, _ := json.Marshal(voiceover)
 		if speaker == marketplaceSpeakerActor {
-			if voiceSample {
-				// Native speech, as สร้างวิดีโอ and films do: audio 1 is only the timbre to speak in.
-				b.WriteString("Audio 1 is only a voice sample of the person on screen: they speak with exactly this voice timbre, age and accent; do not play audio 1 itself. ")
-			}
+			b.WriteString(marketplacePromoLipSync(string(quoted), speech, clipSeconds))
 			if g := marketplaceGenderWord(gender, "man", "woman"); g != "" {
-				b.WriteString("The person who speaks on screen is a " + g + ", matching the voice in audio 1; a " + g + " is the one seen talking in the clip, with " + marketplaceGenderWord(gender, "a low adult male voice, never a woman's voice", "an adult female voice, never a man's voice") + ". ")
+				b.WriteString("The person who speaks on screen is a " + g + ", matching the voice in audio 1. ")
 			}
-			b.WriteString("Audio: the person on screen talks to the camera like a casual Thai creator review, natural lip sync with the words, clear native Thai pronunciation at a natural pace, starting within the first second and finished before the clip ends; no narrator, nobody else speaks; no background music, only quiet natural room sound under a close, clean, clearly audible voice. They say these exact words, word for word, and no others, no English speech: {Thai: " + string(quoted) + "}. ")
-			b.WriteString(marketplacePromoSpeechEnd(voiceover, speech, clipSeconds, "the person on screen stops talking, closes their mouth and only smiles or uses the product"))
 		} else {
 			// The narrator's finished seed-audio take is mixed over the clip afterwards (clearer than
 			// the video model's own Thai speech), so the clip carries only its own sound.
@@ -408,6 +413,12 @@ func marketplacePromoPrompt(p *models.MarketplaceProduct, style, scene, voiceove
 	return b.String()
 }
 
+// marketplacePromoContinuity keeps people from popping out of a shot: asked for a product-only
+// ending the shot list did not have, the model removed the person from a running shot.
+const marketplacePromoContinuity = "Shot continuity: film exactly the listed shots in order and add none, no extra product-only ending. " +
+	"Whoever is in a shot stays in it, in the same place, from its first frame to its last: nobody vanishes, fades, pops in or is replaced while the camera setup stays the same; people leave the picture only through a cut to another listed shot. " +
+	"The person, their clothes, the room and the product look the same in every shot; if the last shot shows the person, they are still there in the final frame. "
+
 // marketplacePromoProductPhysics keeps the product itself physically believable: it is the one
 // thing in an ad the viewer checks, so it never changes shape or label and is handled like a real object.
 const marketplacePromoProductPhysics = "Product physics: the product keeps its exact shape, size, proportions, colour, material, label and logo in every frame, never melting, bending, duplicating or changing between shots; " +
@@ -415,32 +426,18 @@ const marketplacePromoProductPhysics = "Product physics: the product keeps its e
 	"it has believable weight when lifted, set down or dropped; liquids, creams, powders and food pour, spread, splash and drip with real viscosity and gravity; " +
 	"lids, zips, buttons and packaging open the way they really do; reflections and shadows on the product follow the scene's light."
 
-// marketplacePromoSpeechEnd tells the model where the speech stops. Seedance speaks to fill the
-// clip: a line that ends early is followed by words of its own (a call to action, a repeated
-// phrase, a sign-off), so the end of the speech is named and the time after it is kept silent.
-func marketplacePromoSpeechEnd(voiceover string, speech float64, clipSeconds int, silent string) string {
-	var b strings.Builder
-	b.WriteString("Nothing is said beyond these words: no extra greeting, no added call to action, slogan or sign-off, no repeated phrase, no ad-lib, no humming. ")
-	if last := marketplaceLastWords(voiceover); last != "" {
-		q, _ := json.Marshal(last)
-		b.WriteString("The last spoken words are {Thai: " + string(q) + "}; after them nobody speaks. ")
+// marketplacePromoLipSync makes the person on screen act to the finished voice (audio 1). Asked to
+// speak Thai itself, Seedance split a line over the shots or stretched it over the whole clip with
+// words of its own; now it only moves the lips and the finished voice is the clip's sound.
+func marketplacePromoLipSync(quotedWords string, speech float64, clipSeconds int) string {
+	out := "Audio: audio 1 is the finished dialogue track of this clip, already timed from its first frame to its last. The person on screen is the one speaking in audio 1 and lip-syncs to it exactly; do not change, repeat, translate or add any speech, no narrator, no music. " +
+		"The words in audio 1 are {Thai: " + quotedWords + "}. "
+	if speech > 0 && clipSeconds > 0 {
+		out += fmt.Sprintf("Speech timing: the voice plays from %.1f s to %.1f s. Whenever their face is visible inside that time they are mid-sentence with lips matching audio 1; outside it their mouth is closed and they only smile or use the product. ",
+			promoVoiceOverlayAt, math.Min(promoVoiceOverlayAt+speech, float64(clipSeconds)))
 	}
-	b.WriteString(promptcompiler.SpeechEnd(speech, clipSeconds, silent))
-	return b.String()
-}
-
-// marketplaceLastWords is the final phrase of a line when it has word breaks (Thai is written
-// without spaces, so an unbroken line gives none rather than a cut through a word).
-func marketplaceLastWords(voiceover string) string {
-	f := strings.Fields(strings.TrimRight(strings.TrimSpace(voiceover), ".!?…。"))
-	if len(f) < 2 {
-		return ""
-	}
-	last := f[len(f)-1]
-	if utf8.RuneCountInString(last) > 30 {
-		return ""
-	}
-	return last
+	return out + "While a shot shows only hands or the product, audio 1 simply carries on over the picture. " +
+		"Talking looks natural and relaxed: small soft mouth shapes, lips barely parting, never wide open or exaggerated. "
 }
 
 // promoVoiceOverlayAt is where a narrator voice-over starts over the clip (seconds): after the
@@ -482,7 +479,7 @@ var promoTreatVoice = func(ctx context.Context, raw []byte, limit float64) promo
 		return take
 	}
 	path := in
-	if err := videoprocessing.TreatDialogueFile(ctx, in, out, 1); err != nil {
+	if err := videoprocessing.TreatVoiceOverFile(ctx, in, out, 1); err != nil {
 		log.Printf("[marketplace] promo voice treatment skipped: %v", err)
 	} else if b, err := os.ReadFile(out); err == nil && len(b) > 0 {
 		take.Audio, path = b, out
@@ -494,7 +491,7 @@ var promoTreatVoice = func(ctx context.Context, raw []byte, limit float64) promo
 			// video model takes its pace from the sample and speaks quicker than it anyway.
 			fast := filepath.Join(dir, "line-fast.mp3")
 			tempo := math.Min(promoVoiceMaxTempo, seconds/limit*1.02)
-			if err := videoprocessing.TreatDialogueFile(ctx, in, fast, tempo); err == nil {
+			if err := videoprocessing.TreatVoiceOverFile(ctx, in, fast, tempo); err == nil {
 				if d, err := videoprocessing.AudioDuration(ctx, fast); err == nil && d < seconds {
 					if b, err := os.ReadFile(fast); err == nil && len(b) > 0 {
 						log.Printf("[marketplace] promo voice %.1fs played at %.2fx: %.1fs", seconds, tempo, d)
@@ -514,6 +511,35 @@ var promoTreatVoice = func(ctx context.Context, raw []byte, limit float64) promo
 		log.Printf("[marketplace] promo voice pitch unknown: %v", err)
 	}
 	return take
+}
+
+// promoVoiceTrack places a take on a silent track as long as the clip, at the time it plays there.
+// A variable so tests need no ffmpeg.
+var promoVoiceTrack = func(ctx context.Context, take promoVoiceTake, clipSeconds int) ([]byte, error) {
+	dir, err := os.MkdirTemp("", "promo-track-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "take.mp3")
+	if err := os.WriteFile(path, take.Audio, 0o600); err != nil {
+		return nil, err
+	}
+	seconds, err := videoprocessing.AudioDuration(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	seconds = math.Min(seconds, float64(clipSeconds)-promoVoiceOverlayAt)
+	return videoprocessing.MixAudio(ctx, []videoprocessing.AudioTrack{{Path: path, TrimEnd: seconds, At: promoVoiceOverlayAt, Volume: 1}}, float64(clipSeconds))
+}
+
+func (f *MarketplaceFacade) storePromoVoiceTrack(ctx context.Context, userID, requestKey string, take promoVoiceTake, clipSeconds int) (string, error) {
+	track, err := promoVoiceTrack(ctx, take, clipSeconds)
+	if err != nil {
+		return "", err
+	}
+	key := fmt.Sprintf("marketplace-promos/%s/%s/dialogue.wav", userID, requestKey)
+	return key, f.options.Voice.Storage.Upload(ctx, key, track, "audio/wav")
 }
 
 func marketplaceGenderWord(gender, male, female string) string {
@@ -677,8 +703,9 @@ func (f *MarketplaceFacade) CreatePromoClip(ctx context.Context, productID, user
 	if promorules.Blocked(hits) {
 		return nil, &MarketplaceRuleError{Hits: hits}
 	}
+	layout := f.promoLayout(ctx, promoLayoutKeys(p, keys))
 	// Checked once with the longest timing sentence, before any voice is charged.
-	if err := promptcompiler.ValidateVideoPrompt(marketplacePromoPrompt(p, in.Style, in.Scene, in.Voiceover, in.Actor, in.ActorDescription, in.Speaker, gender, voice != nil, 1, in.DurationSeconds)); err != nil {
+	if err := promptcompiler.ValidateVideoPrompt(marketplacePromoPrompt(p, in.Style, in.Scene, in.Voiceover, in.Actor, in.ActorDescription, in.Speaker, gender, 1, in.DurationSeconds, layout)); err != nil {
 		return nil, ErrVideoPromptBudget
 	}
 	quality := "high"
@@ -688,8 +715,8 @@ func (f *MarketplaceFacade) CreatePromoClip(ctx context.Context, productID, user
 	key := in.IdempotencyKey
 	keys = f.fitPromoImages(ctx, userID, key, keys)
 	voiceKey, voiceRef, voiceCharged, speech := "", "marketplace-promo-voice:"+key, false, 0.0
+	var take promoVoiceTake
 	if voice != nil {
-		var take promoVoiceTake
 		if voiceKey, take, voiceCharged, err = f.speakPromoVoice(ctx, userID, voiceRef, *voice, in.Voiceover, in.Speaker, key, promoSpeechLimit(in.DurationSeconds)); err != nil {
 			return nil, err
 		}
@@ -714,16 +741,24 @@ func (f *MarketplaceFacade) CreatePromoClip(ctx context.Context, productID, user
 			return nil, &MarketplaceVoiceLengthError{Seconds: speech, Limit: limit, Clip: in.DurationSeconds}
 		}
 	}
-	prompt := marketplacePromoPrompt(p, in.Style, in.Scene, in.Voiceover, in.Actor, in.ActorDescription, in.Speaker, gender, voice != nil, speech, in.DurationSeconds)
+	prompt := marketplacePromoPrompt(p, in.Style, in.Scene, in.Voiceover, in.Actor, in.ActorDescription, in.Speaker, gender, speech, in.DurationSeconds, layout)
 	jobIn := CreateJobInput{subject: promptcompiler.SubjectProduct, productRefKeys: keys, Mode: "image_image", ModelID: marketplacePromoModel, Prompt: prompt, AspectRatio: in.AspectRatio, DurationSeconds: in.DurationSeconds, Quality: quality, Draft: in.Draft, IdempotencyKey: &key}
 	if voiceKey != "" {
 		if in.Speaker == marketplaceSpeakerActor {
-			// The person on screen speaks natively (lip sync) with the take as a timbre sample.
-			jobIn.voiceSampleKey = voiceKey
-		} else {
-			// The narrator is the exact take, mixed over the clip's own sound when it is saved.
-			jobIn.voiceOverlayKey, jobIn.voiceOverlayAt = voiceKey, promoVoiceOverlayAt
+			// The person on screen lip-syncs to the take, placed where it plays in the clip, and the
+			// take itself replaces the sound the video model makes.
+			trackKey, err := f.storePromoVoiceTrack(ctx, userID, key, take, in.DurationSeconds)
+			if err != nil {
+				log.Printf("[marketplace] promo dialogue track failed: %v", err)
+				if voiceCharged {
+					refundPoints(context.WithoutCancel(ctx), userID, pointFeatureVoice, voiceRef)
+				}
+				return nil, ErrVoiceFailed
+			}
+			jobIn.dialogueAudioKey, jobIn.voiceOverlayReplace = trackKey, true
 		}
+		// The voice heard is always the exact take: over the clip's own sound for a narrator.
+		jobIn.voiceOverlayKey, jobIn.voiceOverlayAt = voiceKey, promoVoiceOverlayAt
 	}
 	job, err := f.options.Jobs.CreateJob(ctx, userID, jobIn)
 	if err != nil {
@@ -748,7 +783,7 @@ func (f *MarketplaceFacade) CreatePromoClip(ctx context.Context, productID, user
 	if err != nil {
 		return nil, fmt.Errorf("parse job id: %w", err)
 	}
-	promo, _ := json.Marshal(marketplacePromo{Style: in.Style, Scene: in.Scene, Voiceover: in.Voiceover, ImageKeys: keys, AspectRatio: in.AspectRatio, DurationSeconds: in.DurationSeconds, ModelID: marketplacePromoModel, Draft: in.Draft, Prompt: prompt, IdempotencyKey: in.IdempotencyKey,
+	promo, _ := json.Marshal(marketplacePromo{Style: in.Style, Scene: in.Scene, Voiceover: in.Voiceover, ImageKeys: keys, ImageIDs: in.ImageIDs, AspectRatio: in.AspectRatio, DurationSeconds: in.DurationSeconds, ModelID: marketplacePromoModel, Draft: in.Draft, Prompt: prompt, IdempotencyKey: in.IdempotencyKey,
 		Actor: in.Actor, ActorDescription: in.ActorDescription, Speaker: in.Speaker, Voice: voice, VoiceKey: voiceKey, VoiceSeconds: speech})
 	title := marketplaceClip(in.Title, 120)
 	if title == "" {
@@ -767,8 +802,8 @@ func (f *MarketplaceFacade) CreatePromoClip(ctx context.Context, productID, user
 
 // Performance notes seed-audio gets (never read aloud), by who speaks.
 const (
-	marketplacePromoVoiceNote      = "Off-screen voice-over of a short Thai product video ad on social media: warm, friendly and upbeat like a trusted creator recommending something, natural pace, clear Thai, real breaths; never shouting or a hard-sell announcer. No music."
-	marketplacePromoActorVoiceNote = "A casual Thai creator talking straight to their phone camera in a short review video: relaxed, genuine and friendly, everyday spoken Thai at a natural pace, real breaths and small smiles in the voice; never an announcer or advertisement read. No music."
+	marketplacePromoVoiceNote      = "Voice-over of a short Thai product clip: warm, friendly and upbeat like a creator recommending something to a friend. Take only timbre, age and gender from the voice described, not its storyteller, announcer or news manner. Natural pace, linked everyday Thai, lively intonation; never a hard sell. No music."
+	marketplacePromoActorVoiceNote = "A casual Thai creator chatting to their phone camera, relaxed and genuine, small smiles in the voice. Take only timbre, age and gender from the voice described, not its storyteller, announcer or news manner. Linked everyday Thai in one flowing take, natural rises and falls, short breaths; never reading aloud. No music."
 )
 
 // speakPromoVoice speaks the voice-over once in the chosen voice and stores it as the clip's voice
@@ -899,7 +934,7 @@ func (f *MarketplaceFacade) contentView(ctx context.Context, c models.Marketplac
 		return &d
 	}
 	clip := &dto.MarketplaceClipDTO{JobID: c.RefID.String(), Status: "unknown", Style: promo.Style, StyleLabel: marketplacePromoStyles[promo.Style].Label, Scene: promo.Scene, Voiceover: promo.Voiceover,
-		AspectRatio: promo.AspectRatio, DurationSeconds: promo.DurationSeconds, IsDraft: promo.Draft, ImageCount: len(promo.ImageKeys), Finalized: promo.DraftJobID != "",
+		AspectRatio: promo.AspectRatio, DurationSeconds: promo.DurationSeconds, IsDraft: promo.Draft, ImageCount: len(promo.ImageKeys), ImageIDs: promo.ImageIDs, Finalized: promo.DraftJobID != "",
 		Actor: promo.Actor, ActorDescription: promo.ActorDescription, Speaker: promo.Speaker, Voice: characterVoiceView(models.EncodeCharacterVoice(promo.Voice))}
 	if f.options.Jobs != nil {
 		if j, err := f.options.Jobs.GetJob(ctx, c.RefID.String(), userID); err == nil {

@@ -110,6 +110,9 @@ type CreateJobInput struct {
 	// Unexported so only the Marketplace can set it.
 	voiceOverlayKey string
 	voiceOverlayAt  float64
+	// voiceOverlayReplace drops the clip's own sound under the voice-over: used with dialogueAudioKey,
+	// where the person on screen lip-syncs to this voice and the model speaks a version of its own.
+	voiceOverlayReplace bool
 	// editVideoKey is the storage key of a finished pipeline clip to edit (edit mode): it is sent
 	// as reference video 1 and the prompt becomes the edit of editInstruction. Unexported so only
 	// the pipeline can set them.
@@ -206,7 +209,8 @@ func (f *jobFacade) CreateJob(ctx context.Context, userID string, in CreateJobIn
 		ProductRefKeys           []string `json:",omitempty"`
 		VoiceOverlayKey          string   `json:",omitempty"`
 		VoiceOverlayAt           float64  `json:",omitempty"`
-	}{in, in.firstFrameKey, in.pipelineRenderingVersion, in.draftSourceJobID, in.dialogueAudioKey, in.voiceSampleKey, in.editVideoKey, in.editInstruction, in.productRefKeys, in.voiceOverlayKey, in.voiceOverlayAt})
+		VoiceOverlayReplace      bool     `json:",omitempty"`
+	}{in, in.firstFrameKey, in.pipelineRenderingVersion, in.draftSourceJobID, in.dialogueAudioKey, in.voiceSampleKey, in.editVideoKey, in.editInstruction, in.productRefKeys, in.voiceOverlayKey, in.voiceOverlayAt, in.voiceOverlayReplace})
 	requestSum := sha256.Sum256(requestBytes)
 	requestHash := hex.EncodeToString(requestSum[:])
 	var scene *models.Scene
@@ -434,12 +438,17 @@ func (f *jobFacade) CreateJob(ctx context.Context, userID string, in CreateJobIn
 			compiled.Resolution = "480p"
 			compiled.Snapshot.Resolution = "480p"
 		}
+		overlay, replace := newVoiceOverlay(in.voiceOverlayKey, in.voiceOverlayAt), (*voiceOverlay)(nil)
+		if in.voiceOverlayReplace {
+			overlay, replace = nil, overlay
+		}
 		snapJSON, err = json.Marshal(struct {
 			promptcompiler.EffectiveInputsSnapshot
 			ProviderModelID string        `json:"providerModelId"`
 			EditInstruction string        `json:"editInstruction,omitempty"`
 			VoiceOverlay    *voiceOverlay `json:"voiceOverlay,omitempty"`
-		}{compiled.Snapshot, compiled.ProviderModelID, in.editInstruction, newVoiceOverlay(in.voiceOverlayKey, in.voiceOverlayAt)})
+			VoiceReplace    *voiceOverlay `json:"voiceReplace,omitempty"`
+		}{compiled.Snapshot, compiled.ProviderModelID, in.editInstruction, overlay, replace})
 	}
 	if err != nil {
 		return nil, fmt.Errorf("marshal snapshot: %w", err)

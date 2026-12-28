@@ -34,6 +34,10 @@ var errVoiceOverlayFailed = errors.New("voice-over could not be mixed into the c
 type voiceOverlay struct {
 	Key string  `json:"key"`
 	At  float64 `json:"at"`
+	// Replace drops the clip's own sound: the people in it lip-sync to this voice. Such a voice is
+	// stored as "voiceReplace", not as a flag on "voiceOverlay": every API process on the database
+	// polls jobs, and one from before the flag ignored it and played both voices at once.
+	Replace bool `json:"-"`
 }
 
 func newVoiceOverlay(key string, at float64) *voiceOverlay {
@@ -47,8 +51,16 @@ func newVoiceOverlay(key string, at float64) *voiceOverlay {
 func jobVoiceOverlay(job *models.VideoGenerationJob) *voiceOverlay {
 	var snap struct {
 		VoiceOverlay *voiceOverlay `json:"voiceOverlay"`
+		VoiceReplace *voiceOverlay `json:"voiceReplace"`
 	}
-	if len(job.EffectiveInputs) == 0 || json.Unmarshal(job.EffectiveInputs, &snap) != nil || snap.VoiceOverlay == nil || snap.VoiceOverlay.Key == "" {
+	if len(job.EffectiveInputs) == 0 || json.Unmarshal(job.EffectiveInputs, &snap) != nil {
+		return nil
+	}
+	if v := snap.VoiceReplace; v != nil && v.Key != "" {
+		v.Replace = true
+		return v
+	}
+	if snap.VoiceOverlay == nil || snap.VoiceOverlay.Key == "" {
 		return nil
 	}
 	return snap.VoiceOverlay
@@ -106,7 +118,7 @@ var overlayJobVoice = func(f *jobFacade, ctx context.Context, job *models.VideoG
 	if err := os.WriteFile(voice, audio, 0o600); err != nil {
 		return nil, err
 	}
-	if err := videoprocessing.OverlayVoice(ctx, path, voice, out, v.At); err != nil {
+	if err := videoprocessing.OverlayVoice(ctx, path, voice, out, v.At, v.Replace); err != nil {
 		log.Printf("[voice-overlay] job=%s: %v", job.ID, err)
 		return nil, errVoiceOverlayFailed
 	}
