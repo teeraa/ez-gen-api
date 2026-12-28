@@ -76,6 +76,33 @@ type OverviewFailedDTO struct {
 	Items []OverviewFailedItemDTO `json:"items"`
 }
 
+// OverviewJobDTO is one piece of background work in the navbar's list.
+type OverviewJobDTO struct {
+	ID string `json:"id"`
+	// Menu: film | image | video | editor.
+	Menu   string `json:"menu"`
+	Kind   string `json:"kind"`
+	Title  string `json:"title"`
+	Detail string `json:"detail"`
+	// Status: queued | running | succeeded | failed.
+	Status string `json:"status"`
+	// Progress is 0-99 while running, 0 when it is not known.
+	Progress int `json:"progress"`
+	// Slow: it has been running longer than this kind of work usually takes.
+	Slow       bool       `json:"slow"`
+	Reason     string     `json:"reason"`
+	Href       string     `json:"href"`
+	StartedAt  time.Time  `json:"startedAt"`
+	FinishedAt *time.Time `json:"finishedAt"`
+}
+
+type OverviewJobsDTO struct {
+	Items  []OverviewJobDTO `json:"items"`
+	Active int              `json:"active"`
+	// Now is the server's clock, so elapsed times do not depend on the browser's.
+	Now time.Time `json:"now"`
+}
+
 type OverviewLibraryDTO struct {
 	Items []OverviewItemDTO `json:"items"`
 	Total int64             `json:"total"`

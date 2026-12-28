@@ -21,6 +21,7 @@ func (h *OverviewHandler) RegisterRoutes(r fiber.Router) {
 	r.Get("/overview", h.dashboard)
 	r.Get("/overview/points", h.points)
 	r.Get("/overview/failed", h.failed)
+	r.Get("/overview/jobs", h.jobs)
 	r.Get("/overview/library", h.library)
 }
 
@@ -52,6 +53,15 @@ func (h *OverviewHandler) points(c *fiber.Ctx) error {
 
 func (h *OverviewHandler) failed(c *fiber.Ctx) error {
 	v, e := h.facade.Failed(c.Context(), productionUser(c), c.QueryInt("limit", 50))
+	if e != nil {
+		return overviewError(c, e)
+	}
+	c.Set("Cache-Control", "private, no-cache")
+	return utils.Success(c, fiber.StatusOK, v)
+}
+
+func (h *OverviewHandler) jobs(c *fiber.Ctx) error {
+	v, e := h.facade.Jobs(c.Context(), productionUser(c))
 	if e != nil {
 		return overviewError(c, e)
 	}

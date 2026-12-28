@@ -60,6 +60,22 @@ message when there is one, else the failure code mapped to Thai, else the job's 
 (film reads from its `kind`, e.g. "การสร้างวิดีโอช็อตไม่สำเร็จ", since a failed film's detail lives
 in the episode document, not the job row).
 
+## GET /overview/jobs
+
+Background work for the navbar: what is running now and what has just ended. Polled (5 s while something
+runs, 30 s otherwise), so it is one query and signs nothing.
+
+```json
+{ "items": [ { "id": "…", "menu": "film|image|video|editor", "kind": "shot_video", "title": "ชื่อเรื่อง · ตอน 1",
+  "detail": "สร้างวิดีโอ ฉาก 2 · ช็อต 1", "status": "queued|running|succeeded|failed", "progress": 42, "slow": false,
+  "reason": "", "href": "/studio/film/…", "startedAt": "…", "finishedAt": null } ], "active": 1, "now": "…" }
+```
+
+Nothing stays in it for long: succeeded work leaves after 10 minutes, failed after 30, and work still marked
+running after 3 hours is dropped (no worker allows that long). `slow` marks work past its usual time (image 10 min,
+plan 15, shot video 25, exports 30, whole series 60). Only the latest try of the same target is listed; cancelled
+jobs are not. At most 30 items. Voice and sound are made inside their request, so they never appear.
+
 ## GET /overview/library?kind=&q=&page=&limit=
 
 `kind`: `film_character` · `film_video` (exports + finished shot clips) · `voice` · `product`.

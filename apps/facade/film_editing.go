@@ -103,13 +103,13 @@ var (
 
 // filmStillText rewrites a camera line without its moves: "Slow tracking medium shot, 35mm, the
 // camera pushes in" becomes "Static locked-off medium shot, 35mm". A line without a move, one typed
-// in Thai, and one that follows a person who really travels are returned as they are.
-func filmStillText(camera, action string) string {
+// in Thai, and one that follows a person who really travels or, in a fight scene, a blow that lands are returned as they are.
+func filmStillText(camera, action string, fight ...bool) string {
 	bare := filmNegatedMove.ReplaceAllString(strings.ToLower(camera), "")
 	if strings.TrimSpace(camera) == "" || !filmMovePhrase.MatchString(bare) || filmThai(camera) {
 		return camera
 	}
-	if filmFollowMove.MatchString(bare) && !filmOtherMove.MatchString(bare) && (strings.TrimSpace(action) == "" || filmTravels.MatchString(action)) {
+	if filmFollowMove.MatchString(bare) && !filmOtherMove.MatchString(bare) && (strings.TrimSpace(action) == "" || filmTravels.MatchString(action) || len(fight) > 0 && fight[0] && filmHitCamera(action)) {
 		return camera
 	}
 	kept := []string{}
@@ -187,13 +187,16 @@ func filmThai(s string) bool {
 // static cameras and real speed. A camera line already in the episode is the user's and stays.
 type filmPlanDefaults struct {
 	still, realTime bool
-	own             map[string]bool
+	// fight: the job's story may have fights, so a setup of a blow may keep its tracking camera.
+	fight bool
+	own   map[string]bool
 }
 
 func filmPlanDefaultsOf(in *filmPlanJob) filmPlanDefaults {
 	d := filmPlanDefaults{
 		still:    !filmUserAsks(in, filmMoveMention, filmMoveMentionThai),
 		realTime: !filmUserAsks(in, filmSlowMention),
+		fight:    filmActionStory(in),
 		own:      map[string]bool{},
 	}
 	for _, sh := range in.Shots {
@@ -218,7 +221,7 @@ func (d filmPlanDefaults) apply(sh *filmPlanShot) bool {
 	}
 	fix := func(camera, action *string) {
 		if d.still && !d.own[strings.TrimSpace(*camera)] {
-			set(camera, filmStillText(*camera, *action))
+			set(camera, filmStillText(*camera, *action, d.fight || sh.fight))
 		}
 		if d.still {
 			set(action, filmStillAction(*action))

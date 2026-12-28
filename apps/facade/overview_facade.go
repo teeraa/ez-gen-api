@@ -405,6 +405,9 @@ var overviewFilmKindTH = map[string]string{
 	"element_image": "การสร้างภาพองค์ประกอบ",
 	"shot_video":    "การสร้างวิดีโอช็อต",
 	"export":        "การรวมไฟล์ภาพยนตร์",
+	"plan":          "การเขียนบทด้วย AI",
+	"shot_redub":    "การพากย์เสียง",
+	"series_export": "การรวมทุกตอนเป็นวิดีโอเดียว",
 }
 
 // overviewFailedReason always returns a human Thai reason: the stored message when there is one,
