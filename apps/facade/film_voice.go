@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/ez-gen/ez-gen-api/apps/models"
@@ -104,19 +105,97 @@ type filmVoiceLine struct {
 	At float64 `json:"at,omitempty"`
 }
 
-// performance is the note the voice model gets (never read aloud): delivery and the shot's moment.
+// filmVoiceClean comes first in every note: the provider's note is cut at filmVoiceNoteMax, and at
+// the end it was lost behind a long scene. A sad line used to come back sobbed in pieces, with a
+// gasp between them and every piece at another volume, which is heard as the dub stuttering.
+const filmVoiceClean = "Clean dry close recording of the voice only: no background sound, music or silence after the last word. Speak in smooth connected phrases at one even volume; no sobs, gasps, sighs, whispers or broken words unless directed"
+
+// filmVoiceNoteMax is how much of a note SpeakLineAs passes on.
+const filmVoiceNoteMax = 360
+
+var filmVoiceOver = regexp.MustCompile(`(?i)voice[\s-]?over|narrat|heard only|off[\s-]?screen|เสียงบรรยาย|เสียงอ่าน|นอกจอ`)
+
+// performance is the note the voice model gets (never read aloud): how to record, the line's
+// delivery and, for someone who speaks on screen, the shot's moment. A voice-over is not acted to the
+// picture: what others do there (cry, run) is not in the reader's voice.
 func (l filmVoiceLine) performance() string {
-	parts := []string{}
+	note := filmVoiceClean
 	if d := strings.TrimSpace(l.Delivery); d != "" {
-		parts = append(parts, d)
+		note += ". Direction: " + d
 	}
-	if s := strings.TrimSpace(l.Scene); s != "" {
-		parts = append(parts, "Scene (for the acting only): "+s)
+	const scene = ". Scene (for the acting only): "
+	if s := strings.TrimSpace(l.Scene); s != "" && !filmVoiceOver.MatchString(l.Delivery) {
+		if room := filmVoiceNoteMax - utf8.RuneCountInString(note+scene); room >= 40 {
+			note += scene + directorClipRunes(s, room)
+		}
 	}
-	// The scene must not become sound: the line is laid over the clip's own ambience, and rain or
-	// wind rendered into it ran seconds past the last word and hid where the speech ends.
-	parts = append(parts, "Record only the voice: a clean, close, dry recording of the spoken words with no background sound, rain, wind, music or effects, and no silence after the last word")
-	return strings.Join(parts, ". ")
+	return note
+}
+
+// filmLinePauses counts the stops inside a spoken line: at least filmPauseMin seconds far under its
+// loudest speech.
+func filmLinePauses(db []float64, frame float64) int {
+	peak := math.Inf(-1)
+	for _, v := range db {
+		peak = math.Max(peak, v)
+	}
+	first, last := -1, -1
+	for i, v := range db {
+		if v > peak-20 {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
+	}
+	pauses, run := 0, 0
+	for i := first; i >= 0 && i <= last; i++ {
+		if db[i] <= peak-17 {
+			run++
+			continue
+		}
+		if float64(run)*frame >= filmPauseMin {
+			pauses++
+		}
+		run = 0
+	}
+	return pauses
+}
+
+const filmPauseMin = 0.22
+
+// filmPausesAllowed: a line may stop where its text does (spaces and punctuation), and once more.
+func filmPausesAllowed(text string) int {
+	return len(strings.FieldsFunc(strings.TrimSpace(text), func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(",.!?…", r) }))
+}
+
+// steadyTake speaks a line again, once, when the take came back broken into pieces, and keeps the
+// one with fewer stops.
+func (f *FilmFacade) steadyTake(c context.Context, path, text string, again func() ([]byte, error)) {
+	const frame = 0.02
+	db, e := videoprocessing.AudioEnvelope(c, path, frame)
+	if e != nil {
+		return
+	}
+	stops := filmLinePauses(db, frame)
+	if stops <= filmPausesAllowed(text) {
+		return
+	}
+	audio, e := again()
+	if e != nil {
+		return
+	}
+	second := path + ".again.mp3"
+	if os.WriteFile(second, audio, 0o600) != nil {
+		return
+	}
+	if db, e = videoprocessing.AudioEnvelope(c, second, frame); e != nil {
+		return
+	}
+	if n := filmLinePauses(db, frame); n < stops {
+		log.Printf("film: line spoken with %d stops, again with %d; keeping the second take", stops, n)
+		_ = os.Rename(second, path)
+	}
 }
 
 // filmBoundVoice is the voice of a character element, or nil.
@@ -347,6 +426,9 @@ func (f *FilmFacade) speakRaw(c context.Context, user, shotID string, voices []f
 		raw := filepath.Join(dir, fmt.Sprintf("line-%02d%s-raw.mp3", i, tag))
 		if e = os.WriteFile(raw, audio, 0o600); e != nil {
 			return nil, nil, fmt.Errorf("%w: %v", errFilmDubRetry, e)
+		}
+		if pace == "" {
+			f.steadyTake(c, raw, l.Text, func() ([]byte, error) { return f.voices.SpeakLineAs(c, user, voice, l.Text, note, anchor) })
 		}
 		raws = append(raws, raw)
 		out = append(out, filmDubbed{filmDubLine: filmDubLine{Voice: i, SpeakerID: l.SpeakerID, Text: l.Text}, Path: filepath.Join(dir, fmt.Sprintf("line-%02d%s.mp3", i, tag))})

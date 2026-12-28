@@ -3,6 +3,7 @@ package facade
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/ez-gen/ez-gen-api/apps/models"
 	"github.com/google/uuid"
@@ -110,5 +111,44 @@ func TestFilmLineEmotionAndSceneReachTheVoice(t *testing.T) {
 	filmPerformance(b, &w)
 	if strings.Contains(w.String(), "no wide-open mouth") {
 		t.Fatal("provider-voiced shots keep the plain prompt")
+	}
+}
+
+func TestFilmVoiceNoteIsSteadyAndFits(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("She reads the letter and her eyes fill with tears. ", 8)
+	l := filmVoiceLine{Text: "x", Delivery: "Firm, clear.", Scene: long}
+	p := l.performance()
+	if !strings.HasPrefix(p, filmVoiceClean) || !strings.Contains(p, "Firm, clear.") || !strings.Contains(p, "She reads") || utf8.RuneCountInString(p) > filmVoiceNoteMax {
+		t.Errorf("note (%d runes): %s", utf8.RuneCountInString(p), p)
+	}
+	l.Delivery = "Voice-over of the letter, calm."
+	if p = l.performance(); strings.Contains(p, "tears") {
+		t.Errorf("a voice-over is not acted to the picture: %s", p)
+	}
+}
+
+func TestFilmLinePausesFindABrokenTake(t *testing.T) {
+	t.Parallel()
+	level := func(parts ...float64) []float64 {
+		db := []float64{}
+		for i := 0; i+1 < len(parts); i += 2 {
+			for k := 0; k < int(parts[i]/0.02+0.5); k++ {
+				db = append(db, parts[i+1])
+			}
+		}
+		return db
+	}
+	broken := level(0.1, -50, 0.6, -14, 0.6, -40, 0.4, -14, 0.4, -43, 0.7, -14, 0.35, -34, 0.7, -14, 0.3, -36, 0.5, -20, 0.5, -60)
+	smooth := level(0.1, -50, 0.9, -14, 0.25, -45, 1.4, -15, 0.1, -40, 0.4, -14, 0.25, -45, 1.4, -14, 0.5, -60)
+	text := "อย่าให้อภัยผมเลย เพราะถ้าคุณรู้ความจริง คุณจะเกลียดผมยิ่งกว่านี้"
+	if n := filmLinePauses(broken, 0.02); n != 4 || n <= filmPausesAllowed(text) {
+		t.Errorf("broken take: %d stops, %d allowed", n, filmPausesAllowed(text))
+	}
+	if n := filmLinePauses(smooth, 0.02); n != 2 || n > filmPausesAllowed(text) {
+		t.Errorf("smooth take: %d stops", n)
+	}
+	if filmLinePauses(nil, 0.02) != 0 {
+		t.Error("nothing to count")
 	}
 }

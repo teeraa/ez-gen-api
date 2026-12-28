@@ -122,12 +122,12 @@ func (f *VoiceFacade) speakLine(ctx context.Context, userID string, v models.Cha
 	}
 	if anchor != nil {
 		req.TextPrompt = voiceReferencePrompt(in.Emotion, in.Text)
-		req.TextPrompt = "Same speaker as @Audio1: keep exactly its timbre, pitch, age and accent; only the emotion and pace change. This is dialogue in a live-action film, recorded on set: understated, naturalistic acting with real breaths, spoken to another person in the room, keeping pauses short and the pace of normal speech; never a narrator, announcer, audiobook or advertisement read.\n" + req.TextPrompt
+		req.TextPrompt = "Same speaker as @Audio1: keep exactly its timbre, pitch, age and accent; only the emotion and pace change. This is dialogue in a live-action film, recorded on set: understated, naturalistic acting in fluent connected speech, breaths barely heard, spoken to another person in the room, keeping pauses short and the pace of normal speech; never a narrator, announcer, audiobook or advertisement read.\n" + req.TextPrompt
 		req.References = []seedaudio.Reference{{AudioData: base64.StdEncoding.EncodeToString(anchor)}}
 	}
 	if d := strings.TrimSpace(delivery); d != "" {
 		// Stays in the instruction part of the prompt, which the model does not read aloud.
-		req.TextPrompt = "Performance (do not read aloud): " + directorTruncate(d, 360) + ".\n" + req.TextPrompt
+		req.TextPrompt = "Performance (do not read aloud): " + directorTruncate(d, filmVoiceNoteMax) + ".\n" + req.TextPrompt
 	}
 	out, e := f.gen.Generate(ctx, req)
 	if e != nil {

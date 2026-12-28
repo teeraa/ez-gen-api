@@ -578,3 +578,9 @@ face, and earlier setups coming back unchanged.
   gradually (`videoprocessing.DuckClipBed`).
 - A re-dub turns the scene's sound down for the length of the new take and stores a new raw clip (`rawUrl`
   changes). Silent holes of clips made earlier are filled at the same time, so one re-dub repairs them.
+
+## Steady dubbed lines (2026-12-28)
+
+- The note sent to the voice model starts with how to record (clean, connected phrases, one volume); it used to
+  be cut off behind the scene text. A voice-over (delivery says voice-over, off-screen, heard only) gets no scene.
+- A take with more stops than its text has is spoken once more and the steadier one is kept (no extra points).
