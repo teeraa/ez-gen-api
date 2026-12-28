@@ -1301,6 +1301,8 @@ type filmVideoJob struct {
 	// Edit and EditKey (edit mode): the instruction and the clip edited (reference video 1).
 	Edit    string `json:"edit,omitempty"`
 	EditKey string `json:"editKey,omitempty"`
+	// Undubbed is the clip as dubClip left it under the lines (its sound turned down for them).
+	Undubbed []byte `json:"-"`
 }
 
 func filmVideoCost(points, seconds int) int {

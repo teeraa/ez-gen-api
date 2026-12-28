@@ -570,3 +570,11 @@ face, and earlier setups coming back unchanged.
 
 - Two setups in a row on the same person must come from different sides, with the background of that side, and
   nobody changes pose or facing on the cut. Stated in the editing rules, the audit and the multi-setup prompt.
+
+## Scene sound under separate dubs (2026-12-28)
+
+- The scene's sound used to drop to silence in 80 ms under each dubbed line and jump back after it, which was
+  heard as the dub stuttering. The gap is now filled with the clip's own quiet ambience and the level moves
+  gradually (`videoprocessing.DuckClipBed`).
+- A re-dub turns the scene's sound down for the length of the new take and stores a new raw clip (`rawUrl`
+  changes). Silent holes of clips made earlier are filled at the same time, so one re-dub repairs them.

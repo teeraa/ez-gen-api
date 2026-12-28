@@ -333,7 +333,8 @@ func (f *FilmFacade) redubJob(c context.Context, j *models.FilmJob) error {
 	if e != nil || len(clip) == 0 {
 		return f.redubRetry(c, j, &in, fmt.Errorf("raw clip: %v", e))
 	}
-	dubbed, lines, e := f.dubClip(c, j.UserID.String(), &filmVideoJob{ShotID: in.ShotID, Seconds: in.Seconds, Ratio: in.Ratio, Resolution: in.Resolution, Draft: in.Draft, Voices: in.Voices, Ambience: in.Ambience}, clip)
+	mix := &filmVideoJob{ShotID: in.ShotID, Seconds: in.Seconds, Ratio: in.Ratio, Resolution: in.Resolution, Draft: in.Draft, Voices: in.Voices, Ambience: in.Ambience}
+	dubbed, lines, e := f.dubClip(c, j.UserID.String(), mix, clip)
 	if errors.Is(e, errFilmDubRetry) {
 		return f.redubRetry(c, j, &in, e)
 	}
@@ -344,6 +345,12 @@ func (f *FilmFacade) redubJob(c context.Context, j *models.FilmJob) error {
 	stored, e := f.filmStoreLines(c, strings.TrimSuffix(key, ".mp4"), lines)
 	if e == nil {
 		e = f.storage.Upload(c, key, dubbed, "video/mp4")
+	}
+	// The scene's sound made room for this take: the studio plays it under the new lines.
+	rawKey := in.RawKey
+	if e == nil && len(mix.Undubbed) > 0 {
+		rawKey = strings.TrimSuffix(key, ".mp4") + "-raw.mp4"
+		e = f.storage.Upload(c, rawKey, mix.Undubbed, "video/mp4")
 	}
 	if e != nil {
 		return f.redubRetry(c, j, &in, e)
@@ -361,6 +368,7 @@ func (f *FilmFacade) redubJob(c context.Context, j *models.FilmJob) error {
 		if len(sh.LineAt) != len(stored) {
 			sh.LineAt = nil
 		}
+		sh.Video.RawKey = rawKey
 		sh.Video.ClipKey, sh.Video.VoiceHash, sh.Video.Redub, sh.Video.Lines, sh.Video.Mix = key, in.VoiceHash, nil, stored, filmMixVersion
 		return filmEncode(ep, &d)
 	})

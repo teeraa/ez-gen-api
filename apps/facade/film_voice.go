@@ -516,6 +516,19 @@ func (f *FilmFacade) dubClip(c context.Context, user string, in *filmVideoJob, c
 	if end := lines[len(lines)-1].At + lines[len(lines)-1].Seconds; end > float64(in.Seconds)+0.05 {
 		log.Printf("film: shot=%s dubbed lines run %.1fs, longer than the %ds clip; the tail is cut", in.ShotID, end, in.Seconds)
 	}
+	if in.Ambience {
+		// The scene's sound was turned down for the take before; this one may be longer or shorter.
+		stored := make([]filmDubLine, 0, len(lines))
+		for _, l := range lines {
+			stored = append(stored, l.filmDubLine)
+		}
+		if ducked, ok := f.duckSpeech(c, clip, stored); ok {
+			if e = os.WriteFile(clipPath, ducked, 0o600); e != nil {
+				return nil, nil, fmt.Errorf("%w: %v", errFilmDubRetry, e)
+			}
+			in.Undubbed = ducked
+		}
+	}
 	out, e := f.mixLines(c, clipPath, lines, in.Resolution, in.Ratio, in.Draft, in.Ambience, false)
 	if e != nil {
 		return nil, nil, e
@@ -751,8 +764,8 @@ func filmRoomTone(seconds, rmsDb float64) []byte {
 }
 
 // filmDuckLevel is the provider audio's level under the lines it was lip-synced to (about -40 dB):
-// -22 dB still let its own copy of the speech be heard softly under and around the dub; the room
-// tone mixed under ambience clips (mixLines) keeps those stretches from dropping into silence.
+// -22 dB still let its own copy of the speech be heard softly under and around the dub. The clip's
+// own quiet ambience fills those stretches (DuckClipBed), so the room does not vanish under a line.
 const filmDuckLevel = 0.01
 
 // duckSpeech turns the provider clip's audio down under the lines it heard as audio 1 (their
@@ -773,7 +786,7 @@ func (f *FilmFacade) duckSpeech(c context.Context, clip []byte, lines []filmDubL
 		spans = append(spans, videoprocessing.DuckSpan{From: math.Max(0, l.At-0.1), To: l.At + l.Seconds + 0.2})
 	}
 	spans = append(spans, extra...)
-	if e = videoprocessing.DuckClipAudio(c, src, dst, spans, filmDuckLevel); e != nil {
+	if e = videoprocessing.DuckClipBed(c, src, dst, spans, filmDuckLevel); e != nil {
 		log.Printf("film: duck provider speech: %v", e)
 		return clip, false
 	}
