@@ -10,18 +10,46 @@ import (
 	"gorm.io/gorm"
 )
 
-// userEventTables are the tables behind each topic an open page can follow. All have user_id and
-// updated_at.
+// userEventTable is a table an open page follows. state is what a page shows of one row, as SQL.
+// Workers write a row every few seconds just to hold or check it, so updated_at only serves for
+// tables they do not touch in that way.
+type userEventTable struct {
+	name, state string
+	deletes     bool // has deleted_at
+}
+
+// A film or director job goes back and forth between these two while the provider works.
+const userEventJobState = `CASE WHEN status IN ('submitting','waiting') THEN 'active' ELSE status END`
+
+// userEventTables are the tables behind each topic. All have user_id and updated_at.
 var userEventTables = []struct {
 	topic  string
-	tables []string
+	tables []userEventTable
 }{
-	{"film", []string{"film_jobs", "film_episodes", "film_series_exports"}},
-	{"video", []string{"video_generation_jobs", "studio_pipelines"}},
-	{"director", []string{"director_jobs", "director_projects"}},
-	{"story", []string{"story_flow_projects"}},
-	{"editor", []string{"video_editor_exports", "video_editor_assets", "video_editor_ai_jobs", "storyboard_exports"}},
-	{"marketplace", []string{"marketplace_contents", "tiktok_posts"}},
+	{"film", []userEventTable{
+		{"film_jobs", `id::text || ` + userEventJobState, false},
+		{"film_episodes", `project_id::text || updated_at::text`, false},
+		{"film_series_exports", `series_id::text || updated_at::text`, false},
+	}},
+	{"video", []userEventTable{
+		{"video_generation_jobs", `concat_ws('|', id, status, progress, current_step, output_media_key)`, true},
+		{"studio_pipelines", `concat_ws('|', id, status, stage, character_job_id, character_asset_id, video_job_id, video_asset_id)`, true},
+	}},
+	{"director", []userEventTable{
+		{"director_jobs", `id::text || ` + userEventJobState, true},
+		{"director_projects", `id::text || updated_at::text`, true},
+	}},
+	{"story", []userEventTable{{"story_flow_projects", `id::text || status || document::text`, true}}},
+	{"editor", []userEventTable{
+		{"video_editor_exports", `concat_ws('|', id, status, attempts)`, true},
+		{"video_editor_assets", `concat_ws('|', id, status, name)`, true},
+		{"video_editor_ai_jobs", `concat_ws('|', id, status, stage, completed_assets, selected_concept_id, retry_at)`, true},
+		{"storyboard_exports", `concat_ws('|', id, status, output_storage_key)`, true},
+	}},
+	{"marketplace", []userEventTable{
+		{"marketplace_contents", `id::text || updated_at::text`, true},
+		{"tiktok_posts", `concat_ws('|', id, status, fail_reason)`, false},
+	}},
 }
 
 // userEventQuery asks only the tables in has, and takes the user list args times.
@@ -29,11 +57,16 @@ func userEventQuery(has map[string]bool) (query string, args int, missing []stri
 	var parts []string
 	for _, group := range userEventTables {
 		for _, table := range group.tables {
-			if !has[table] {
-				missing = append(missing, table)
+			if !has[table.name] {
+				missing = append(missing, table.name)
 				continue
 			}
-			parts = append(parts, `SELECT user_id::text AS "user", '`+group.topic+`' AS topic, '`+table+`' AS part, max(updated_at)::text AS version FROM `+table+` WHERE user_id IN ? GROUP BY user_id`)
+			live := ""
+			if table.deletes {
+				live = " AND deleted_at IS NULL"
+			}
+			// The number of rows and the sum of their hashes: needs no order.
+			parts = append(parts, `SELECT user_id::text AS "user", '`+group.topic+`' AS topic, '`+table.name+`' AS part, count(*) || ':' || sum(hashtextextended(`+table.state+`, 0)) AS version FROM `+table.name+` WHERE user_id IN ?`+live+` GROUP BY user_id`)
 		}
 	}
 	parts = append(parts, `SELECT user_id::text AS "user", 'points' AS topic, 'balance' AS part, balance::text AS version FROM director_point_accounts WHERE user_id IN ?`)

@@ -1,7 +1,7 @@
 # Events for open pages: GET /api/v1/events
 
 Server-sent events that tell a signed-in user's open pages what to load again. They carry no data and
-replace polling; pages keep a slow poll (15 s) as a backup and go back to their normal rate when no
+replace polling; pages keep a slow poll (60 s) as a backup and go back to their normal rate when no
 events arrive. Web: `src/lib/live.ts` (one stream per visible tab), `src/hooks/use-live-poll.ts`.
 
 | event | data | meaning |
@@ -12,7 +12,8 @@ events arrive. Web: `src/lib/live.ts` (one stream per visible tab), `src/hooks/u
 
 Topics: `film`, `video` (images, clips, สร้างวิดีโอ, promo clips), `director`, `story`, `editor`,
 `marketplace`, `points`. The tables behind each are in `apps/repositories/user_event_repository.go`;
-a new job table must be added there, have `user_id`, and set `updated_at` on every change.
+a new job table must be added there with what a page shows of a row. Do not use `updated_at` for a table
+that workers claim or check: they write it every few seconds, and every write would reload the pages.
 
 - `id` is the version of the user's work. A browser that reconnects sends it as `Last-Event-ID` and
   gets `change` with no topics if something happened in between.
