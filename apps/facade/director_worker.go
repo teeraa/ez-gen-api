@@ -698,6 +698,9 @@ type directorVideoTask struct {
 	// RawFrame marks a realistic/cinematic continuation sent with the previous clip's real last
 	// frame as first_frame; if the provider rejects that image the job falls back to faceless re-casting.
 	RawFrame bool `json:"rawFrame,omitempty"`
+	// CheckedAt is when the provider last said the task is still running. Only set with callbacks;
+	// VideoTaskRepository.Wake removes it.
+	CheckedAt time.Time `json:"checkedAt,omitzero"`
 }
 
 func (f *DirectorFacade) directorVideo(c context.Context, j *models.DirectorJob, in directorJobInput) error {
@@ -854,6 +857,9 @@ func (f *DirectorFacade) directorVideo(c context.Context, j *models.DirectorJob,
 		return f.store.Wait(c, j, j.Output, now.Add(time.Minute))
 	}
 	age := now.Sub(task.SubmittedAt)
+	if age <= directorVideoDeadline && videoCheckedRecently(task.CheckedAt, f.options.VideoRecheck) {
+		return f.directorVideoRunning(c, j, in, &task, age)
+	}
 	result, e := f.video.GetTask(c, task.TaskID)
 	if e != nil || result == nil {
 		if age > directorVideoDeadline {
@@ -866,18 +872,11 @@ func (f *DirectorFacade) directorVideo(c context.Context, j *models.DirectorJob,
 		if age > directorVideoDeadline {
 			return f.fail(c, j, in, false)
 		}
-		progress := min(90, 10+int(age.Seconds()*80/120))
-		if e = f.progress(c, j, in, func(d *directorDocument) error {
-			if sh := directorFindShot(&d.Project, in.ShotID); sh != nil && sh.Video != nil {
-				sh.Video.Status = "processing"
-				sh.Video.Progress = progress
-			}
-			return nil
-		}); e != nil {
-			return e
+		if f.options.VideoRecheck > 0 {
+			task.CheckedAt = now
 		}
-		return f.store.Wait(c, j, j.Output, now.Add(directorVideoPoll))
-	case modelark.ProviderStatusFailed, modelark.ProviderStatusCancelled:
+		return f.directorVideoRunning(c, j, in, &task, age)
+	case modelark.ProviderStatusFailed, modelark.ProviderStatusCancelled, modelark.ProviderStatusExpired:
 		if task.RawFrame && result.ErrorCode == "PROVIDER_IMAGE_REJECTED" && directorFacelessRecipe(in.FilmedRecipe) {
 			return f.directorFilmedRecast(c, j, in)
 		}
@@ -885,6 +884,9 @@ func (f *DirectorFacade) directorVideo(c context.Context, j *models.DirectorJob,
 		switch result.ErrorCode {
 		case "PROVIDER_OUTPUT_REJECTED", "PROVIDER_IMAGE_REJECTED", "PROVIDER_TEXT_REJECTED":
 			code, message = result.ErrorCode, result.ErrorMessage
+		}
+		if result.Status == modelark.ProviderStatusExpired {
+			code, message = "VIDEO_TIMEOUT", "บริการสร้างวิดีโอไม่เสร็จภายในเวลาที่กำหนด กรุณาลองใหม่"
 		}
 		message += directorProviderHint(0, result.FailureDiagnostic.ProviderCode)
 		return f.failWith(c, j, in, true, code, message, fmt.Errorf("video task status=%s code=%s provider=%s", result.Status, result.ErrorCode, directorSafeToken(result.FailureDiagnostic.ProviderCode)))
@@ -917,6 +919,25 @@ func (f *DirectorFacade) directorVideo(c context.Context, j *models.DirectorJob,
 	default:
 		return f.fail(c, j, in, false)
 	}
+}
+
+// directorVideoRunning shows the estimated progress of a task that is still being made.
+func (f *DirectorFacade) directorVideoRunning(c context.Context, j *models.DirectorJob, in directorJobInput, task *directorVideoTask, age time.Duration) error {
+	progress := min(90, 10+int(age.Seconds()*80/120))
+	if e := f.progress(c, j, in, func(d *directorDocument) error {
+		if sh := directorFindShot(&d.Project, in.ShotID); sh != nil && sh.Video != nil {
+			sh.Video.Status = "processing"
+			sh.Video.Progress = progress
+		}
+		return nil
+	}); e != nil {
+		return e
+	}
+	raw, e := json.Marshal(task)
+	if e != nil {
+		return e
+	}
+	return f.store.Wait(c, j, raw, time.Now().UTC().Add(directorVideoPoll))
 }
 
 func (f *DirectorFacade) directorStoredVideo(c context.Context, j *models.DirectorJob, in directorJobInput, task *directorVideoTask, data []byte, providerFrameURL string) error {

@@ -74,6 +74,9 @@ type DirectorOptions struct {
 	VideoHumanFaceMode string
 	SampleBaseURL      string
 	VideoEnabled       bool
+	// VideoRecheck is how often a running video task is asked about when the provider calls back
+	// on completion; 0 (no callbacks) asks on every poll.
+	VideoRecheck time.Duration
 	// ReferenceCheck confirms a signed reference URL is downloadable before it is sent to the
 	// provider; nil skips the check (tests and storage without public signed URLs).
 	ReferenceCheck func(context.Context, string) error

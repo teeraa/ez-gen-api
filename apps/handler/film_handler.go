@@ -1,9 +1,12 @@
 package handler
 
 import (
+	"bufio"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"time"
 
 	f "github.com/ez-gen/ez-gen-api/apps/facade"
@@ -34,6 +37,8 @@ func filmHTTPError(c *fiber.Ctx, e error) error {
 		return utils.Error(c, 409, "IDEMPOTENCY_CONFLICT", "รหัสคำขอนี้ถูกใช้กับข้อมูลอื่นแล้ว", nil)
 	case errors.Is(e, f.ErrFilmDuplicate):
 		return utils.Error(c, 409, "ELEMENT_NAME_TAKEN", "มีองค์ประกอบชื่อนี้ในเรื่องแล้ว", nil)
+	case errors.Is(e, f.ErrFilmWatchLimit):
+		return utils.Error(c, 429, "RATE_LIMITED", "เปิดหน้านี้ไว้หลายแท็บเกินไป", nil)
 	case errors.Is(e, f.ErrFilmAdmission):
 		c.Set("Retry-After", "5")
 		return utils.Error(c, 429, "RATE_LIMITED", "มีงานที่รออยู่มากเกินไป กรุณารอสักครู่", nil)
@@ -105,6 +110,29 @@ func (h *FilmHandler) RegisterRoutes(r fiber.Router) {
 	g.Get("/episodes/:id", func(c *fiber.Ctx) error {
 		v, e := h.facade.GetEpisode(c.Context(), c.Params("id"), productionUser(c))
 		return respond(c, 200, v, e)
+	})
+	// Server-sent events: "change" says the episode is worth loading again; it carries no data.
+	g.Get("/episodes/:id/events", func(c *fiber.Ctx) error {
+		// Cloned: the stream outlives the request that Fiber's strings point into.
+		watch, e := h.facade.WatchEpisode(c.Context(), strings.Clone(c.Params("id")), strings.Clone(productionUser(c)))
+		if e != nil {
+			return filmHTTPError(c, e)
+		}
+		seen := strings.Clone(c.Get("Last-Event-ID"))
+		c.Set("Content-Type", "text/event-stream; charset=utf-8")
+		c.Set("Cache-Control", "no-cache")
+		c.Set("X-Accel-Buffering", "no")
+		c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
+			fmt.Fprint(w, "retry: 1000\n\n")
+			watch.Run(seen, func(event, version string) bool {
+				if version != "" {
+					fmt.Fprintf(w, "id: %s\n", version)
+				}
+				fmt.Fprintf(w, "event: %s\ndata: {}\n\n", event)
+				return w.Flush() == nil
+			})
+		})
+		return nil
 	})
 	g.Put("/episodes/:id/shots", func(c *fiber.Ctx) error {
 		var in req.FilmShotsRequest

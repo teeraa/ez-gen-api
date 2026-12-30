@@ -500,7 +500,7 @@ func (f *StoryFlowFacade) videoStep(c context.Context, p *models.StoryFlowProjec
 			switch result.Status {
 			case modelark.ProviderStatusQueued, modelark.ProviderStatusRunning:
 				return nil
-			case modelark.ProviderStatusFailed, modelark.ProviderStatusCancelled:
+			case modelark.ProviderStatusFailed, modelark.ProviderStatusCancelled, modelark.ProviderStatusExpired:
 				if n := len(sh.ProviderTaskHistory); n > 0 {
 					refundPoints(c, p.UserID.String(), pointFeatureStoryVideo, storyVideoPointRef(sh, n-1))
 				}

@@ -60,6 +60,9 @@ type CreateTaskRequest struct {
 	// Draft requests a faster, lower-quality preview render.
 	// Only supported by dreamina-seedance-2-5-260628 (violet-realism).
 	Draft bool
+	// CallbackURL is told about the task's status changes when set (see WithCallback). It contains
+	// a secret: never log it.
+	CallbackURL string
 }
 
 // TaskResult is the application-domain result of a completed task poll.
@@ -89,6 +92,8 @@ const (
 	ProviderStatusSucceeded ProviderStatus = "succeeded"
 	ProviderStatusFailed    ProviderStatus = "failed"
 	ProviderStatusCancelled ProviderStatus = "cancelled"
+	// ProviderStatusExpired: the task did not finish within execution_expires_after.
+	ProviderStatusExpired ProviderStatus = "expired"
 )
 
 // GenerationFailureDiagnostic is the bounded detail retained after a terminal task failure.

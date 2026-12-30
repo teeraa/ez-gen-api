@@ -15,6 +15,7 @@ type JobPoller struct {
 	facade   facade.JobFacade
 	interval time.Duration
 	batch    int
+	recheck  time.Duration
 }
 
 func NewJobPoller(
@@ -29,6 +30,13 @@ func NewJobPoller(
 		interval: interval,
 		batch:    batch,
 	}
+}
+
+// WithRecheck asks about a job again only after d, for when the provider calls back on completion:
+// the callback clears last_polled_at, which makes the job due at once. 0 asks on every tick.
+func (p *JobPoller) WithRecheck(d time.Duration) *JobPoller {
+	p.recheck = d
+	return p
 }
 
 // Start runs the poller until ctx is cancelled.
@@ -52,6 +60,9 @@ func (p *JobPoller) poll(ctx context.Context) {
 		return
 	}
 	for _, job := range jobs {
+		if p.recheck > 0 && job.LastPolledAt != nil && time.Since(*job.LastPolledAt) < p.recheck {
+			continue
+		}
 		j := job
 		if err := p.facade.PollAndUpdate(ctx, &j); err != nil {
 			log.Printf("job poller: poll job %s: %v", j.ID, err)

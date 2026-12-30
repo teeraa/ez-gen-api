@@ -82,6 +82,9 @@ func (a *arkClient) CreateTask(ctx context.Context, req CreateTaskRequest) (stri
 	if req.ExpiresAfterSeconds > 0 {
 		sdkReq.ExecutionExpiresAfter = contentgeneration.OptInt64{Value: req.ExpiresAfterSeconds, Set: true}
 	}
+	if req.CallbackURL != "" {
+		sdkReq.CallbackURL = contentgeneration.OptString{Value: req.CallbackURL, Set: true}
+	}
 	if req.Draft {
 		sdkReq.Draft = contentgeneration.OptBool{Value: true, Set: true}
 	}
@@ -212,7 +215,7 @@ func fromSDKTask(t *contentgeneration.ContentGenerationTask) *TaskResult {
 		r.ErrorCode = safe.Code
 		r.ErrorMessage = safe.Message
 	}
-	if r.Status == ProviderStatusFailed {
+	if r.Status == ProviderStatusFailed || r.Status == ProviderStatusExpired {
 		providerCode := ""
 		if t.Error.Set {
 			providerCode = t.Error.Value.Code

@@ -54,6 +54,7 @@ video prompt budget before charging.
 | DELETE | `/elements/:id` | – | `204`; queued image job refunded |
 | POST | `/elements/:id/image` | `{ mode?: "generate"\|"prepare", idempotencyKey }` | `202 FilmElement`. `generate` costs 1 image (2 for realistic/cinematic characters: portrait + faceless reference); `prepare` (realistic/cinematic character with an image) costs 1 |
 | GET | `/episodes/:id` | – | `200 FilmEpisode` (shots with signed clip URLs and `stale`, elements, video models, prices, balance) |
+| GET | `/episodes/:id/events` | – | `200 text/event-stream`, see "Episode events" |
 | PUT | `/episodes/:id/shots` | `{ revision, shots: FilmShot[], idempotencyKey? }` | `200 FilmEpisode`; shots keep their video when their `id` is kept; a shot with a running video cannot change or be removed (`409 SHOT_BUSY`) |
 | POST | `/episodes/:id/shots/:shot/video` | `{ modelId?, idempotencyKey }` | `202 FilmEpisode`; cost `ceil(DIRECTOR_VIDEO_POINTS × seconds / 5)`; elements not prepared → `409 ELEMENT_NOT_READY` |
 
@@ -584,3 +585,19 @@ face, and earlier setups coming back unchanged.
 - The note sent to the voice model starts with how to record (clean, connected phrases, one volume); it used to
   be cut off behind the scene text. A voice-over (delivery says voice-over, off-screen, heard only) gets no scene.
 - A take with more stops than its text has is spoken once more and the steadier one is kept (no extra points).
+
+## Episode events (2026-12-30)
+
+`GET /film/episodes/:id/events` tells an open studio when to load the episode again. Events carry no
+data; the page reads `GET /film/episodes/:id` as before.
+
+- `ready`: the stream works. `change` (with `id: <version>`): the episode or an element of its series
+  changed. `ping`: every 15 s without news, to keep proxies from closing the connection.
+- The browser sends the last version back as `Last-Event-ID`, so nothing is missed between streams.
+- Writes in the API process are reported at once, at most one `change` per 2 s. Writes by another
+  process (`FILM_WORKERS=0` here) are found by a version check every 5 s, so no message broker is
+  needed with several processes.
+- A stream ends after 120 s (the server's write timeout is 150 s) and the browser reconnects, which
+  also checks the session again. A user can hold 12; more get `429` and keep polling.
+- The studio opens the stream only while something is being made. It still polls as the backup:
+  every 30 s while the stream delivers, every 4 s when it does not.

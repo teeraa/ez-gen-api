@@ -71,3 +71,17 @@ func TestPollHTTPFailureDoesNotPersistTerminalFailure(t *testing.T) {
 		t.Fatal("HTTP uncertainty became a terminal generation result")
 	}
 }
+
+func TestPollExpiredTaskEndsTheJob(t *testing.T) {
+	job := newOutputJob(models.JobStatusProcessing, 0)
+	repo := newFakeJobRepo(job)
+	provider := &terminalFailureProvider{result: &modelark.TaskResult{Status: modelark.ProviderStatusExpired, ErrorCode: "PROVIDER_GENERATION_FAILED", ErrorMessage: "fixture"}}
+	registry, _ := modelark.NewRegistry("")
+	facade := facade.NewJobFacade(repo, nil, nil, nil, nil, nil, provider, registry, nil, nil, 3)
+	if e := facade.PollAndUpdate(context.Background(), job); e != nil {
+		t.Fatal(e)
+	}
+	if len(repo.statuses) != 1 || repo.statuses[0] != models.JobStatusFailed || repo.statusUpdates[0]["provider_status"] != "expired" || repo.statusUpdates[0]["completed_at"] == nil {
+		t.Fatalf("expired task left the job open: %v %v", repo.statuses, repo.statusUpdates)
+	}
+}

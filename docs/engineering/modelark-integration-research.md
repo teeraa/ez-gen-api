@@ -496,14 +496,32 @@ polls with no status change.
 
 ## 11. Webhook Support
 
-The `callback_url` field in the create task request accepts a webhook URL for
-task completion notification. Behavior:
-- BytePlus POSTs to the URL when the task reaches a terminal state
-- Payload format: [UNCLEAR — verify from official docs]
-- Signature verification: [UNCLEAR — verify whether HMAC signature is provided]
+Behavior documented by BytePlus ("Create video generation task", copy provided 2026-12-30; not yet
+confirmed with a paid task):
+- `callback_url` is set per create request; the documentation mentions no console setup.
+- BytePlus POSTs whenever the status changes: `queued`, `running`, `succeeded`, `failed`, `expired`.
+- The body has the structure of the retrieve-task response (`id`, `status`, `content`, ...).
+- `succeeded` and `failed` are sent three times when delivery is not confirmed within 5 seconds.
+- No signature is documented.
 
-**Polling is the safe default** until webhook payload format and signature verification
-are confirmed. Webhooks can be added later as an optimization.
+How it is used:
+- Off unless `ARK_CALLBACK_BASE_URL` (public `https://` address) and `ARK_CALLBACK_TOKEN` (32-128
+  letters, digits, `-`, `_`; `openssl rand -hex 32`) are both set. An invalid pair is logged and
+  leaves callbacks off; polling then works as before.
+- `modelark.WithCallback` adds `<base>/webhooks/byteplus/<token>` to the tasks of video jobs, Film
+  and Director. Story Flow is not included: it keeps its own 3-second step loop.
+- `POST /webhooks/byteplus/:token` answers 200 at once. The callback is only a hint:
+  `VideoTaskRepository.Wake` makes the waiting job due, and the worker reads the result with
+  `GetTask`. A forged or repeated callback cannot change a result, a file or points.
+- The wake is repeated after 3 and 10 seconds, for a callback that arrives before the task id is
+  stored or while a worker is saving "still running".
+- Polling stays as the backup: a running task is asked about every `ARK_CALLBACK_POLL_SECONDS`
+  (default 60, at least 10). Film and Director still update their estimated progress every 10 seconds.
+- The path holds a secret. The route is registered before the request logger, and the reverse proxy
+  must not log it either.
+
+`expired` (not finished within `execution_expires_after`) is a confirmed failure: the job ends as
+failed and its points are returned.
 
 ---
 

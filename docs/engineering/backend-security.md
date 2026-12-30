@@ -229,7 +229,7 @@ with active security response.
 |---|---|---|
 | Authentication system (OAuth2? JWT? Clerk?) | High | Must be decided before any auth code is written |
 | Session token storage strategy | High | Depends on auth system |
-| BytePlus webhook signature verification | Medium | Check if BytePlus provides webhook HMAC |
+| BytePlus webhook signature verification | Medium | None documented (2026-12-30). Secret token in the path, and results are always read back with `GetTask` (`modelark-integration-research.md` section 11) |
 | Object storage access control | High | Signed URLs vs ACL per-object |
 | Admin / internal route protection | Medium | Service token strategy TBD |
 | Database connection security (TLS) | Medium | Verify `sslmode=require` in production |

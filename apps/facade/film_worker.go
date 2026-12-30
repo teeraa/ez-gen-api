@@ -314,6 +314,9 @@ type filmVideoTask struct {
 	Ambience bool `json:"ambience,omitempty"`
 	// NativeRetried: a task with voice audio already failed once and was sent again unchanged.
 	NativeRetried bool `json:"nativeRetried,omitempty"`
+	// CheckedAt is when the provider last said the task is still running. Only set with callbacks;
+	// VideoTaskRepository.Wake removes it.
+	CheckedAt time.Time `json:"checkedAt,omitzero"`
 }
 
 func (f *FilmFacade) videoFail(c context.Context, j *models.FilmJob, in *filmVideoJob, refund bool, code, message string, cause error) error {
@@ -714,6 +717,9 @@ func (f *FilmFacade) pollVideo(c context.Context, j *models.FilmJob, in *filmVid
 		return f.wait(c, j, task, time.Minute)
 	}
 	age := time.Since(task.SubmittedAt)
+	if age <= filmVideoDeadline && videoCheckedRecently(task.CheckedAt, f.options.VideoRecheck) {
+		return f.videoRunning(c, j, in, task, age)
+	}
 	result, e := f.video.GetTask(c, task.TaskID)
 	if e != nil || result == nil {
 		if age > filmVideoDeadline {
@@ -726,14 +732,11 @@ func (f *FilmFacade) pollVideo(c context.Context, j *models.FilmJob, in *filmVid
 		if age > filmVideoDeadline {
 			return f.videoFail(c, j, in, false, "VIDEO_TIMEOUT", "สร้างวิดีโอนานเกินกำหนด", nil)
 		}
-		progress := min(90, 10+int(age.Seconds()*80/120))
-		if e = f.store.ProgressEpisode(c, j, func(ep *models.FilmEpisode) error {
-			return filmUpdateShot(ep, in.ShotID, j.ID.String(), func(v *filmVideo) { v.Status, v.Progress = "processing", progress })
-		}); e != nil {
-			return e
+		if f.options.VideoRecheck > 0 {
+			task.CheckedAt = time.Now()
 		}
-		return f.wait(c, j, task, filmVideoPoll)
-	case modelark.ProviderStatusFailed, modelark.ProviderStatusCancelled:
+		return f.videoRunning(c, j, in, task, age)
+	case modelark.ProviderStatusFailed, modelark.ProviderStatusCancelled, modelark.ProviderStatusExpired:
 		if task.Mode == "continue" && in.Filmed && result.ErrorCode == "PROVIDER_IMAGE_REJECTED" {
 			return f.fallback(c, j, in, task)
 		}
@@ -741,7 +744,7 @@ func (f *FilmFacade) pollVideo(c context.Context, j *models.FilmJob, in *filmVid
 			log.Printf("film: job=%s shot=%s scene frames refused, sending again without them", j.ID, in.ShotID)
 			return f.fallback(c, j, in, task)
 		}
-		if task.AudioRef && !task.NativeRetried {
+		if task.AudioRef && !task.NativeRetried && result.Status != modelark.ProviderStatusExpired {
 			// A task with voice audio is retried once exactly as it was; it never drops the audio and
 			// dubs afterwards on its own (lips would not match). A second failure is reported.
 			log.Printf("film: job=%s shot=%s task with voice audio failed (%s), retrying once unchanged", j.ID, in.ShotID, result.ErrorCode)
@@ -752,6 +755,9 @@ func (f *FilmFacade) pollVideo(c context.Context, j *models.FilmJob, in *filmVid
 		switch result.ErrorCode {
 		case "PROVIDER_OUTPUT_REJECTED", "PROVIDER_IMAGE_REJECTED", "PROVIDER_TEXT_REJECTED":
 			code, message = result.ErrorCode, result.ErrorMessage
+		}
+		if result.Status == modelark.ProviderStatusExpired {
+			code, message = "VIDEO_TIMEOUT", "บริการสร้างวิดีโอไม่เสร็จภายในเวลาที่กำหนด กรุณาลองใหม่"
 		}
 		return f.videoFail(c, j, in, true, code, message, fmt.Errorf("film video task status=%s code=%s", result.Status, result.ErrorCode))
 	case modelark.ProviderStatusSucceeded:
@@ -837,6 +843,17 @@ func (f *FilmFacade) pollVideo(c context.Context, j *models.FilmJob, in *filmVid
 		return f.storeVideo(c, j, in, task, data, result.LastFrameURL)
 	}
 	return f.videoFail(c, j, in, false, "VIDEO_PROVIDER_ERROR", "", fmt.Errorf("unknown status %s", result.Status))
+}
+
+// videoRunning shows the estimated progress of a task that is still being made.
+func (f *FilmFacade) videoRunning(c context.Context, j *models.FilmJob, in *filmVideoJob, task *filmVideoTask, age time.Duration) error {
+	progress := min(90, 10+int(age.Seconds()*80/120))
+	if e := f.store.ProgressEpisode(c, j, func(ep *models.FilmEpisode) error {
+		return filmUpdateShot(ep, in.ShotID, j.ID.String(), func(v *filmVideo) { v.Status, v.Progress = "processing", progress })
+	}); e != nil {
+		return e
+	}
+	return f.wait(c, j, task, filmVideoPoll)
 }
 
 // storeVideo saves the clip's last frame (used by the next "continue" shot) and completes the job.

@@ -821,7 +821,7 @@ func pipelineConfirmedTerminal(j *models.VideoGenerationJob) bool {
 		return false
 	}
 	status := strings.ToLower(strings.TrimSpace(*j.ProviderStatus))
-	return status == "failed" || status == "cancelled"
+	return status == "failed" || status == "cancelled" || status == "expired"
 }
 func pipelineRequiresNewRequest(code string) bool {
 	return code == "PROVIDER_OUTPUT_REJECTED" || code == "PROVIDER_GENERATION_FAILED" || code == "VOICE_REJECTED" || code == "VOICE_NOT_FOUND"

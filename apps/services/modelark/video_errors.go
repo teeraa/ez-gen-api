@@ -43,7 +43,7 @@ func safeVideoParam(param *string) string {
 		return ""
 	}
 	switch *param {
-	case "model", "content", "ratio", "duration", "resolution", "optimize_prompt", "generate_audio", "watermark", "return_last_frame", "execution_expires_after":
+	case "model", "content", "ratio", "duration", "resolution", "optimize_prompt", "generate_audio", "watermark", "return_last_frame", "execution_expires_after", "callback_url":
 		return *param
 	}
 	if videoParamPath.MatchString(*param) {

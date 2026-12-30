@@ -201,6 +201,27 @@ func (r *FilmRepository) Episode(c context.Context, projectID, user string) (*mo
 	return &p, s, ep, wrapErr("film episode", e)
 }
 
+// EpisodeVersion changes whenever the episode's document or an element of its series does. It is
+// cheap enough to ask every few seconds, unlike loading the episode.
+func (r *FilmRepository) EpisodeVersion(c context.Context, projectID, user string) (string, error) {
+	var version string
+	q := r.db.WithContext(c).Raw(`SELECT concat_ws('-', ep.revision, (extract(epoch FROM ep.updated_at) * 1000000)::bigint, el.n, el.at)
+		FROM film_episodes ep
+		JOIN director_projects p ON p.id = ep.project_id AND p.user_id = ep.user_id AND p.deleted_at IS NULL
+		CROSS JOIN LATERAL (
+			SELECT count(*) AS n, COALESCE((extract(epoch FROM max(updated_at)) * 1000000)::bigint, 0) AS at
+			FROM film_elements WHERE series_id = p.series_id AND user_id = p.user_id AND deleted_at IS NULL
+		) el
+		WHERE ep.project_id = ? AND ep.user_id = ?`, projectID, user).Scan(&version)
+	if q.Error != nil {
+		return "", wrapErr("film episode version", q.Error)
+	}
+	if q.RowsAffected == 0 {
+		return "", ErrNotFound
+	}
+	return version, nil
+}
+
 // FilmSeriesEpisode is one episode of a series with its film document (nil when never opened).
 type FilmSeriesEpisode struct {
 	Project  models.DirectorProject

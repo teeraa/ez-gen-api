@@ -82,7 +82,17 @@ func main() {
 		}
 		return usageRepo.Record(ctx, &models.AIUsage{ID: event.AttemptID, UserID: event.UserID, JobID: event.JobID, Provider: event.Provider, Model: event.Model, Operation: event.Operation, ProviderTaskID: taskID, Status: event.Status, StartedAt: event.StartedAt, CompletedAt: event.CompletedAt, LatencyMS: event.LatencyMS, InputTokens: event.InputTokens, OutputTokens: event.OutputTokens, TotalTokens: event.TotalTokens, GeneratedImages: event.GeneratedImages, DurationSeconds: event.DurationSeconds})
 	}
-	arkClient := modelark.NewClientWithUsage(cfg.ArkAPIKey, cfg.ArkBaseURL, recordUsage)
+	// With callbacks on, BytePlus says when a video task is done and polling is only the backup.
+	callbackURL, err := modelark.CallbackURL(cfg.ArkCallbackBaseURL, cfg.ArkCallbackToken)
+	if err != nil {
+		log.Printf("[ark] callbacks off, polling only: %v", err)
+	}
+	var videoRecheck time.Duration
+	if callbackURL != "" {
+		videoRecheck = time.Duration(max(cfg.ArkCallbackPollSeconds, 10)) * time.Second
+		log.Printf("[ark] callbacks on, backup poll every %s", videoRecheck)
+	}
+	arkClient := modelark.WithCallback(modelark.NewClientWithUsage(cfg.ArkAPIKey, cfg.ArkBaseURL, recordUsage), callbackURL)
 	modelRegistry, err := modelark.NewRegistry(cfg.ArkDefaultModel)
 	if err != nil {
 		log.Fatalf("ARK_DEFAULT_MODEL: %v", err)
@@ -168,6 +178,10 @@ func main() {
 	// ── Global middleware ─────────────────────────────────────────────────────
 	app.Use(middlewares.RequestID())
 	app.Use(recover.New())
+	if callbackURL != "" {
+		// Before the logger: the path holds the callback token.
+		handler.NewVideoCallbackHandler(facade.NewVideoCallbackFacade(repositories.NewVideoTaskRepository(database)), cfg.ArkCallbackToken).Register(app, modelark.CallbackPath)
+	}
 	app.Use(logger.New(logger.Config{
 		Format: "[${time}] ${method} ${path} ${status} ${latency} rid=${locals:requestID}\n",
 	}))
@@ -262,7 +276,7 @@ func main() {
 	storyFacade := facade.NewStoryFlowFacade(repositories.NewStoryFlowRepository(database, cfg.MaxConcurrentJobsPerUser), studioRepo, modelRegistry, modelark.NewImageClient(cfg.ArkImageAPIKey, cfg.ArkImageBaseURL, cfg.ArkImageModel), modelark.NewStoryFlowAnalyzer(cfg.ArkStoryAnalysisAPIKey, cfg.ArkStoryAnalysisBaseURL), modelark.NewClient(cfg.ArkAPIKey, cfg.ArkBaseURL), storageClient, mediaFetcher, videoProcessor, facade.StoryFlowOptions{AnalysisModel: cfg.ArkStoryAnalysisModel, ImageModel: imageModel, Enabled: cfg.ArkAPIKey != "" && cfg.ArkStoryAnalysisAPIKey != "", ExportAvailable: productionFacade.Capabilities().Export.Available})
 	handler.NewStoryFlowHandler(storyFacade, cfg.RateLimitJobsPerMinute).RegisterRoutes(apiV1)
 	directorAnalyzer, directorAnalysisModel, directorStoryReady := directorStoryPlanner(cfg)
-	directorFacade := facade.NewDirectorFacade(repositories.NewDirectorRepository(database, cfg.MaxConcurrentJobsPerUser).SetMaxParallel(cfg.DirectorProjectParallel), studioRepo, storageClient, directorAnalyzer, modelark.NewImageClient(cfg.ArkImageAPIKey, cfg.ArkImageBaseURL, cfg.ArkImageModel), modelRegistry, modelark.NewClient(cfg.ArkAPIKey, cfg.ArkBaseURL), mediaFetcher, facade.DirectorOptions{Enabled: imageEnabled && directorStoryReady, AnalysisModel: directorAnalysisModel, ImageModel: imageModel, StoryPoints: cfg.DirectorStoryPoints, ImagePoints: cfg.DirectorImagePoints, VideoPoints: cfg.DirectorVideoPoints, DraftPoints: cfg.DirectorDraftPoints, MaxImageReferences: cfg.DirectorImageRefs, VideoHumanFaceMode: cfg.DirectorFaceMode, SampleBaseURL: cfg.DirectorSampleBaseURL, VideoEnabled: cfg.ArkAPIKey != "", ReferenceCheck: storage.Reachable, LookDescriber: directorLookDescriber(directorAnalyzer), Processor: videoProcessor, VideoFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchVideo(c, u, 300<<20) }, ImageFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchImage(c, u, 7<<20) }})
+	directorFacade := facade.NewDirectorFacade(repositories.NewDirectorRepository(database, cfg.MaxConcurrentJobsPerUser).SetMaxParallel(cfg.DirectorProjectParallel), studioRepo, storageClient, directorAnalyzer, modelark.NewImageClient(cfg.ArkImageAPIKey, cfg.ArkImageBaseURL, cfg.ArkImageModel), modelRegistry, modelark.WithCallback(modelark.NewClient(cfg.ArkAPIKey, cfg.ArkBaseURL), callbackURL), mediaFetcher, facade.DirectorOptions{Enabled: imageEnabled && directorStoryReady, AnalysisModel: directorAnalysisModel, ImageModel: imageModel, StoryPoints: cfg.DirectorStoryPoints, ImagePoints: cfg.DirectorImagePoints, VideoPoints: cfg.DirectorVideoPoints, DraftPoints: cfg.DirectorDraftPoints, MaxImageReferences: cfg.DirectorImageRefs, VideoHumanFaceMode: cfg.DirectorFaceMode, VideoRecheck: videoRecheck, SampleBaseURL: cfg.DirectorSampleBaseURL, VideoEnabled: cfg.ArkAPIKey != "", ReferenceCheck: storage.Reachable, LookDescriber: directorLookDescriber(directorAnalyzer), Processor: videoProcessor, VideoFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchVideo(c, u, 300<<20) }, ImageFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchImage(c, u, 7<<20) }})
 	handler.NewDirectorHandler(directorFacade, cfg.RateLimitJobsPerMinute).RegisterRoutes(apiV1)
 	// Admin-set art-style pictures (admin Home menu) replace the default samples in capabilities.
 	var styleImages modelark.ImageGenerator
@@ -273,7 +287,7 @@ func main() {
 	directorFacade.WithStyleSamples(styleSampleFacade.URLs)
 	// ภาพยนตร์ (film menu): separate tables, routes and worker; shares the point wallet and prices.
 	translator, translateModel := filmTranslator(cfg)
-	filmFacade := facade.NewFilmFacade(repositories.NewFilmRepository(database), storageClient, modelark.NewImageClient(cfg.ArkImageAPIKey, cfg.ArkImageBaseURL, cfg.ArkImageModel), modelark.NewClient(cfg.ArkAPIKey, cfg.ArkBaseURL), mediaFetcher, facade.FilmOptions{Enabled: imageEnabled, ImageModel: imageModel, FaceDescriber: directorLookDescriber(directorAnalyzer), ImageFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchImage(c, u, 7<<20) }, FaceRecipe: cfg.FilmFaceRecipe, VideoHumanFaceMode: cfg.FilmFaceMode, ImagePoints: cfg.DirectorImagePoints, VideoPoints: cfg.DirectorVideoPoints, DraftPoints: cfg.DirectorDraftPoints, VideoEnabled: cfg.ArkAPIKey != "", ReferenceCheck: storage.Reachable, Processor: videoProcessor, Analyzer: directorAnalyzer, AnalysisModel: directorAnalysisModel, PlanPoints: cfg.DirectorStoryPoints, DirectorAgent: cfg.FilmDirectorAgent, DirectorAudit: cfg.FilmDirectorAudit, Translator: translator, TranslateModel: translateModel, VoiceFirst: true, Master: videoprocessing.MasterAudio, VideoFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchVideo(c, u, 300<<20) }, MusicFetch: func(c context.Context, u string) ([]byte, string, error) {
+	filmFacade := facade.NewFilmFacade(repositories.NewFilmRepository(database), storageClient, modelark.NewImageClient(cfg.ArkImageAPIKey, cfg.ArkImageBaseURL, cfg.ArkImageModel), modelark.WithCallback(modelark.NewClient(cfg.ArkAPIKey, cfg.ArkBaseURL), callbackURL), mediaFetcher, facade.FilmOptions{Enabled: imageEnabled, ImageModel: imageModel, FaceDescriber: directorLookDescriber(directorAnalyzer), ImageFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchImage(c, u, 7<<20) }, FaceRecipe: cfg.FilmFaceRecipe, VideoHumanFaceMode: cfg.FilmFaceMode, VideoRecheck: videoRecheck, ImagePoints: cfg.DirectorImagePoints, VideoPoints: cfg.DirectorVideoPoints, DraftPoints: cfg.DirectorDraftPoints, VideoEnabled: cfg.ArkAPIKey != "", ReferenceCheck: storage.Reachable, Processor: videoProcessor, Analyzer: directorAnalyzer, AnalysisModel: directorAnalysisModel, PlanPoints: cfg.DirectorStoryPoints, DirectorAgent: cfg.FilmDirectorAgent, DirectorAudit: cfg.FilmDirectorAudit, Translator: translator, TranslateModel: translateModel, VoiceFirst: true, Master: videoprocessing.MasterAudio, VideoFetch: func(c context.Context, u string) ([]byte, string, error) { return storage.FetchVideo(c, u, 300<<20) }, MusicFetch: func(c context.Context, u string) ([]byte, string, error) {
 		return storage.FetchAudio(c, u, facade.FilmMusicMaxBytes)
 	}})
 	filmFacade.WithCharacterVoices(voiceFacade)
@@ -361,7 +375,7 @@ func main() {
 	}
 	go utils.KeepTempDir(ctx, 30*time.Second)
 
-	poller := crons.NewJobPoller(jobRepo, jobFacade, pollInterval, 20)
+	poller := crons.NewJobPoller(jobRepo, jobFacade, pollInterval, 20).WithRecheck(videoRecheck)
 	go poller.Start(ctx)
 
 	exportWorker := crons.NewExportWorker(exportRepo, exportFacade, 10*time.Second, 5)
@@ -390,6 +404,7 @@ func main() {
 
 	<-quit
 	cancel() // stop background workers
+	filmFacade.CloseEvents()
 	log.Println("shutting down…")
 	if err := app.ShutdownWithTimeout(10 * time.Second); err != nil {
 		log.Printf("shutdown error: %v", err)

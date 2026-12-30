@@ -18,6 +18,7 @@ func TestMapProviderStatus(t *testing.T) {
 		{modelark.ProviderStatusSucceeded, models.JobStatusSucceeded},
 		{modelark.ProviderStatusFailed, models.JobStatusFailed},
 		{modelark.ProviderStatusCancelled, models.JobStatusCancelled},
+		{modelark.ProviderStatusExpired, models.JobStatusFailed},
 	}
 	for _, tc := range cases {
 		tc := tc

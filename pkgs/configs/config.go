@@ -122,6 +122,12 @@ type Config struct {
 	ArkDefaultModel             string
 	ArkRequestTimeout           time.Duration
 	ArkPollIntervalSeconds      int
+	// BytePlus calls <ArkCallbackBaseURL>/webhooks/byteplus/<ArkCallbackToken> when a video task
+	// changes status. Both empty turns callbacks off and leaves polling as it is. With callbacks,
+	// ArkCallbackPollSeconds is how often a running task is still asked about, in case one is lost.
+	ArkCallbackBaseURL     string
+	ArkCallbackToken       string
+	ArkCallbackPollSeconds int
 
 	StorageProvider    string
 	StorageBucket      string
@@ -268,6 +274,9 @@ func Load() *Config {
 		ArkDefaultModel:             os.Getenv("ARK_DEFAULT_MODEL"),
 		ArkRequestTimeout:           time.Duration(getEnvInt("ARK_REQUEST_TIMEOUT_SECONDS", 300)) * time.Second,
 		ArkPollIntervalSeconds:      getEnvInt("ARK_POLL_INTERVAL_SECONDS", 5),
+		ArkCallbackBaseURL:          strings.TrimSpace(os.Getenv("ARK_CALLBACK_BASE_URL")),
+		ArkCallbackToken:            strings.TrimSpace(os.Getenv("ARK_CALLBACK_TOKEN")),
+		ArkCallbackPollSeconds:      getEnvInt("ARK_CALLBACK_POLL_SECONDS", 60),
 
 		StorageProvider:    os.Getenv("STORAGE_PROVIDER"),
 		StorageBucket:      os.Getenv("STORAGE_BUCKET"),

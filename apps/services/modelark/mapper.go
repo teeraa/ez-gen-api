@@ -18,7 +18,7 @@ func MapProviderStatus(ps ProviderStatus) models.JobStatus {
 		return models.JobStatusProcessing
 	case ProviderStatusSucceeded:
 		return models.JobStatusSucceeded
-	case ProviderStatusFailed:
+	case ProviderStatusFailed, ProviderStatusExpired:
 		return models.JobStatusFailed
 	case ProviderStatusCancelled:
 		return models.JobStatusCancelled

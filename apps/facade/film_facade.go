@@ -77,6 +77,7 @@ type filmStore interface {
 	Cleanup(context.Context, time.Time) (int64, error)
 	CompleteElement(context.Context, *models.FilmJob, string, string, bool, func(*models.FilmElement) error) error
 	CompleteEpisode(context.Context, *models.FilmJob, string, bool, func(*models.FilmEpisode) error) error
+	EpisodeVersion(c context.Context, projectID, user string) (string, error)
 	ProgressEpisode(context.Context, *models.FilmJob, func(*models.FilmEpisode) error) error
 	CompletePlan(context.Context, *models.FilmJob, func(*models.FilmEpisode, []models.FilmElement, *models.DirectorSeries) ([]models.FilmElement, error)) error
 	MarkElementProcessing(context.Context, *models.FilmJob, string) error
@@ -96,6 +97,9 @@ type FilmOptions struct {
 	VideoPoints  int // price of five seconds of video
 	DraftPoints  int // price of five seconds of a 480p draft; 0 turns drafts off
 	VideoEnabled bool
+	// VideoRecheck is how often a running video task is asked about when the provider calls back
+	// on completion; 0 (no callbacks) asks on every poll.
+	VideoRecheck time.Duration
 	// ReferenceCheck confirms a signed URL is downloadable before it is sent to a provider.
 	ReferenceCheck func(context.Context, string) error
 	// Processor extracts a clip's last frame when the provider does not return one.
@@ -146,6 +150,7 @@ type FilmFacade struct {
 	voices  filmVoiceService
 	skills  filmSkillFinder
 	sounds  filmSoundFinder
+	events  *filmEvents
 }
 
 // WithCharacterVoices enables binding Voice-menu voices to character elements and dubbing
@@ -170,7 +175,8 @@ func (f *FilmFacade) filmVoice(c context.Context, user string, in *req.Character
 }
 
 func NewFilmFacade(s filmStore, st mediaStorage, i modelark.ImageGenerator, v modelark.Client, fe mediaFetcher, o FilmOptions) *FilmFacade {
-	return &FilmFacade{store: s, storage: st, images: i, video: v, fetcher: fe, options: o}
+	events := newFilmEvents()
+	return &FilmFacade{store: filmEventStore{s, events}, storage: st, images: i, video: v, fetcher: fe, options: o, events: events}
 }
 
 func (f *FilmFacade) videoAvailable() bool {
