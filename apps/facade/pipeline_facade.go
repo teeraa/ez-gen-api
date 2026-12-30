@@ -14,6 +14,7 @@ import (
 	"github.com/ez-gen/ez-gen-api/apps/services/characterdesign"
 	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
 	"github.com/ez-gen/ez-gen-api/apps/services/promptcompiler"
+	"github.com/ez-gen/ez-gen-api/apps/services/storage"
 	"github.com/google/uuid"
 	"log"
 	"strings"
@@ -122,10 +123,11 @@ type PipelineFacade struct {
 	storage      mediaStorage
 	videoEnabled bool
 	voice        PipelineVoiceOptions
+	gone         *goneFiles
 }
 
-func NewPipelineFacade(s pipelineStore, i pipelineImages, j JobFacade, r pipelineJobReader, a repo.StudioRepository, u repo.UploadRepository, m modelRegistry, storage mediaStorage, enabled bool) *PipelineFacade {
-	return &PipelineFacade{store: s, images: i, jobs: j, reader: r, assets: a, uploads: u, registry: m, storage: storage, videoEnabled: enabled}
+func NewPipelineFacade(s pipelineStore, i pipelineImages, j JobFacade, r pipelineJobReader, a repo.StudioRepository, u repo.UploadRepository, m modelRegistry, media mediaStorage, enabled bool) *PipelineFacade {
+	return &PipelineFacade{store: s, images: i, jobs: j, reader: r, assets: a, uploads: u, registry: m, storage: media, videoEnabled: enabled, gone: &goneFiles{}}
 }
 func pipelineOutputSupported(image dto.ImageCapabilitiesDTO, m modelark.ModelConfig, ratio string, duration int) bool {
 	if duration < 4 || duration > 15 || ImageSize(ratio) == "" || !m.SupportsOutput(ratio, duration) {
@@ -457,7 +459,12 @@ func (f *PipelineFacade) List(c context.Context, user string, page, limit int) (
 		return nil, e
 	}
 	d := &dto.PipelineListDTO{Items: []dto.PipelineDTO{}, Total: int(n), Page: page, Limit: limit}
-	// Each row signs up to two links; one after the other a full page takes many seconds.
+	// The rows' jobs and files are read at once, so a page costs the database a few queries and not
+	// a few per row. What is left per row is signing links, which is slow one after the other.
+	loaded, e := f.withRelated(c, user, rows)
+	if e != nil {
+		return nil, e
+	}
 	views, errs := make([]*dto.PipelineDTO, len(rows)), make([]error, len(rows))
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 8)
@@ -465,7 +472,7 @@ func (f *PipelineFacade) List(c context.Context, user string, page, limit int) (
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			views[i], errs[i] = f.view(c, &rows[i])
+			views[i], errs[i] = loaded.view(c, &rows[i])
 		})
 	}
 	wg.Wait()
@@ -654,8 +661,14 @@ func (f *PipelineFacade) view(c context.Context, p *models.StudioPipeline) (*dto
 		if a.StorageKey == nil {
 			continue
 		}
+		if f.gone.has(*a.StorageKey, time.Now()) {
+			continue
+		}
 		u, exp, e := f.storage.SignedURL(c, *a.StorageKey, time.Hour)
 		if e != nil {
+			if errors.Is(e, storage.ErrObjectNotFound) {
+				f.gone.add(*a.StorageKey, time.Now())
+			}
 			// A file that is gone from storage must not take the job, or the whole list, with it.
 			log.Printf("[pipeline] sign asset %s of %s: %v", entry.id, p.ID, e)
 			continue

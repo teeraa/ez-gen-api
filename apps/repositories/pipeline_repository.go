@@ -69,6 +69,24 @@ func (r *PipelineRepository) List(c context.Context, user string, page, limit in
 	e := q.Order("created_at DESC, id DESC").Offset((page - 1) * limit).Limit(limit).Find(&rows).Error
 	return rows, n, e
 }
+
+// Related reads the jobs and library files of a page of pipelines, one query each.
+func (r *PipelineRepository) Related(c context.Context, user string, jobIDs, assetIDs []uuid.UUID) ([]models.VideoGenerationJob, []models.LibraryAsset, error) {
+	var jobs []models.VideoGenerationJob
+	var assets []models.LibraryAsset
+	if len(jobIDs) > 0 {
+		if e := r.db.WithContext(c).Where("id IN ? AND user_id = ? AND deleted_at IS NULL", jobIDs, user).Find(&jobs).Error; e != nil {
+			return nil, nil, studioErr(e)
+		}
+	}
+	if len(assetIDs) > 0 {
+		if e := r.db.WithContext(c).Where("id IN ? AND user_id = ?", assetIDs, user).Find(&assets).Error; e != nil {
+			return nil, nil, studioErr(e)
+		}
+	}
+	return jobs, assets, nil
+}
+
 func (r *PipelineRepository) Claim(c context.Context) (*models.StudioPipeline, error) {
 	var p models.StudioPipeline
 	e := r.db.WithContext(c).Transaction(func(tx *gorm.DB) error {
