@@ -15,7 +15,9 @@ import (
 	"github.com/ez-gen/ez-gen-api/apps/services/modelark"
 	"github.com/ez-gen/ez-gen-api/apps/services/promptcompiler"
 	"github.com/google/uuid"
+	"log"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -455,10 +457,21 @@ func (f *PipelineFacade) List(c context.Context, user string, page, limit int) (
 		return nil, e
 	}
 	d := &dto.PipelineListDTO{Items: []dto.PipelineDTO{}, Total: int(n), Page: page, Limit: limit}
+	// Each row signs up to two links; one after the other a full page takes many seconds.
+	views, errs := make([]*dto.PipelineDTO, len(rows)), make([]error, len(rows))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 8)
 	for i := range rows {
-		v, e := f.view(c, &rows[i])
-		if e != nil {
-			return nil, e
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			views[i], errs[i] = f.view(c, &rows[i])
+		})
+	}
+	wg.Wait()
+	for i, v := range views {
+		if errs[i] != nil {
+			return nil, errs[i]
 		}
 		d.Items = append(d.Items, *v)
 	}
@@ -643,7 +656,9 @@ func (f *PipelineFacade) view(c context.Context, p *models.StudioPipeline) (*dto
 		}
 		u, exp, e := f.storage.SignedURL(c, *a.StorageKey, time.Hour)
 		if e != nil {
-			return nil, e
+			// A file that is gone from storage must not take the job, or the whole list, with it.
+			log.Printf("[pipeline] sign asset %s of %s: %v", entry.id, p.ID, e)
+			continue
 		}
 		t := exp.UTC().Format(time.RFC3339)
 		*entry.url = &u
