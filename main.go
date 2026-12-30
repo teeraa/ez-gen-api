@@ -343,6 +343,13 @@ func main() {
 	}
 	handler.NewTikTokHandler(facade.NewTikTokFacade(tiktokClient, repositories.NewTikTokRepository(database), marketplaceRepo, marketplaceOptions.Jobs, cfg.JWTSecret)).RegisterRoutes(apiV1)
 
+	// What changed, for every open studio page (/api/v1/events): replaces their polling.
+	userEvents := facade.NewUserEvents(repositories.NewUserEventRepository(database))
+	if err := repositories.OnWrite(database, userEvents.Wake); err != nil {
+		log.Printf("[events] writes are not followed, checking on a timer only: %v", err)
+	}
+	handler.NewUserEventsHandler(userEvents).RegisterRoutes(apiV1)
+
 	// Dashboard and cross-menu work library (/api/v1/overview): read-only counts and finished work.
 	overviewRepo := repositories.NewOverviewRepository(database)
 	handler.NewOverviewHandler(facade.NewOverviewFacade(overviewRepo, storageClient)).RegisterRoutes(apiV1)
@@ -353,6 +360,7 @@ func main() {
 	// ── Background workers ────────────────────────────────────────────────────
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	go userEvents.Run(ctx)
 	go crons.NewVideoEditorWorker(videoEditorFacade, 2*time.Second).Start(ctx)
 	go crons.NewVideoEditorAIWorker(editorAIFacade, 2*time.Second).Start(ctx)
 	if imageEnabled {
@@ -404,6 +412,7 @@ func main() {
 
 	<-quit
 	cancel() // stop background workers
+	userEvents.Close()
 	filmFacade.CloseEvents()
 	log.Println("shutting down…")
 	if err := app.ShutdownWithTimeout(10 * time.Second); err != nil {
