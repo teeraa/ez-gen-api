@@ -20,7 +20,7 @@ import (
 const (
 	overviewSignTTL     = time.Hour
 	overviewSamples     = 4
-	overviewSignWorkers = 8
+	overviewSignWorkers = 20
 	// overviewQueryWorkers bounds the dashboard queries running at once.
 	overviewQueryWorkers = 6
 	overviewMaxLimit     = 50
@@ -37,6 +37,7 @@ type overviewSigner interface {
 type OverviewFacade struct {
 	repo    *repo.OverviewRepository
 	storage overviewSigner
+	signed  signedURLs
 }
 
 func NewOverviewFacade(r *repo.OverviewRepository, s overviewSigner) *OverviewFacade {
@@ -94,9 +95,16 @@ func (f *OverviewFacade) sign(c context.Context, items []dto.OverviewItemDTO, ke
 		go func(i int, key string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if u, t, e := f.storage.SignedURL(c, key, overviewSignTTL); e == nil {
-				items[i].URL, items[i].ExpiresAt = &u, &t
+			now := time.Now()
+			u, t, ok := f.signed.get(key, now)
+			if !ok {
+				var e error
+				if u, t, e = f.storage.SignedURL(c, key, overviewSignTTL); e != nil {
+					return
+				}
+				f.signed.put(key, u, t, now)
 			}
+			items[i].URL, items[i].ExpiresAt = &u, &t
 		}(i, key)
 	}
 	wg.Wait()

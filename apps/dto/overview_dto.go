@@ -5,7 +5,7 @@ import "time"
 // OverviewItemDTO is one finished piece of work from any creation menu (dashboard sample or library row).
 type OverviewItemDTO struct {
 	ID string `json:"id"`
-	// Kind: image | video | film_video | film_clip | film_character | voice | product.
+	// Kind: image | video | film_video | film_clip | film_character | promo_video | voice | product.
 	Kind     string `json:"kind"`
 	Title    string `json:"title"`
 	Subtitle string `json:"subtitle"`
@@ -13,7 +13,9 @@ type OverviewItemDTO struct {
 	MediaType string     `json:"mediaType"`
 	URL       *string    `json:"url"`
 	ExpiresAt *time.Time `json:"expiresAt"`
-	Seconds   float64    `json:"seconds"`
+	// PosterURL is a still of a video, to show before it plays; only in the latest videos.
+	PosterURL *string `json:"posterUrl,omitempty"`
+	Seconds   float64 `json:"seconds"`
 	// Href is the studio page the work was made in.
 	Href      string    `json:"href"`
 	CreatedAt time.Time `json:"createdAt"`
@@ -29,6 +31,36 @@ type OverviewMenuDTO struct {
 	Active    int64             `json:"active"`
 	Extra     int64             `json:"extra"`
 	Samples   []OverviewItemDTO `json:"samples"`
+	// LastAt is when the newest work was made; only in the summary.
+	LastAt *time.Time `json:"lastAt,omitempty"`
+}
+
+// OverviewVideosDTO is the newest videos of every menu.
+type OverviewVideosDTO struct {
+	Items []OverviewItemDTO `json:"items"`
+}
+
+// OverviewFilmDTO is how far one film episode is.
+type OverviewFilmDTO struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	EpisodeNumber *int   `json:"episodeNumber"`
+	EpisodeTitle  string `json:"episodeTitle"`
+	// Shots is the state of every shot in film order: ready | working | failed | todo.
+	Shots     []string  `json:"shots"`
+	Planning  bool      `json:"planning"`
+	Outline   bool      `json:"outline"`
+	Exported  bool      `json:"exported"`
+	Href      string    `json:"href"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// OverviewSummaryDTO is the dashboard's first paint: numbers only, menus without samples.
+type OverviewSummaryDTO struct {
+	Menus   []OverviewMenuDTO `json:"menus"`
+	Films   []OverviewFilmDTO `json:"films"`
+	Balance int64             `json:"balance"`
+	Points  OverviewPointsDTO `json:"points"`
 }
 
 type OverviewDTO struct {

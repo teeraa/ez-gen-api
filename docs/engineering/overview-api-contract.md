@@ -23,6 +23,29 @@ Dashboard counts and up to 4 recent results per creation menu.
 
 Film samples are exported films and finished shot clips, filled up with character images.
 
+## GET /overview/summary
+
+The dashboard's first paint, in one response and without media (four parallel queries, nothing is
+signed). The videos under it come from `GET /overview/videos`.
+
+```json
+{ "menus": [{ "key": "film", "total": 892, "succeeded": 790, "failed": 102, "active": 0, "extra": 0, "samples": [], "lastAt": "…" }],
+  "films": [{ "id": "…", "name": "…", "episodeNumber": 2, "episodeTitle": "", "shots": ["ready", "failed", "todo"],
+              "planning": false, "outline": true, "exported": false, "href": "/studio/film/…/…", "updatedAt": "…" }],
+  "balance": 1767, "points": { "…": "as /overview/points?range=day" } }
+```
+
+- `menus` are in the order film, video, image, voice, marketplace; counts follow the rules of `GET /overview`.
+- `films` are the 100 most recently changed episodes. `shots` is one state per shot, in film order:
+  `ready`, `working`, `failed` or `todo`.
+
+## GET /overview/videos?limit=
+
+The newest videos the studio made, `{ "items": [OverviewItem] }`, newest first (default 9, at most 24).
+Kinds: `film_video` or `film_clip` (one per episode: the joined film, else its first finished shot),
+`video` (สร้างวิดีโอ) and `promo_video` (Marketplace promo clips). Product photos, characters, pictures
+and voices are not videos and are left out. `posterUrl` is a still to show before the video plays.
+
 ## GET /overview/points?range=
 
 Point-usage chart: net points (charges minus refunds) each generation menu spent, per period.
