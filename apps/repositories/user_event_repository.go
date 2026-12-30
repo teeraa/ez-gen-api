@@ -2,7 +2,9 @@ package repositories
 
 import (
 	"context"
+	"log"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -22,21 +24,58 @@ var userEventTables = []struct {
 	{"marketplace", []string{"marketplace_contents", "tiktok_posts"}},
 }
 
-var userEventQuery, userEventArgs = func() (string, int) {
+// userEventQuery asks only the tables in has, and takes the user list args times.
+func userEventQuery(has map[string]bool) (query string, args int, missing []string) {
 	var parts []string
 	for _, group := range userEventTables {
 		for _, table := range group.tables {
+			if !has[table] {
+				missing = append(missing, table)
+				continue
+			}
 			parts = append(parts, `SELECT user_id::text AS "user", '`+group.topic+`' AS topic, '`+table+`' AS part, max(updated_at)::text AS version FROM `+table+` WHERE user_id IN ? GROUP BY user_id`)
 		}
 	}
-	parts = append(parts, `SELECT user_id::text, 'points', 'balance', balance::text FROM director_point_accounts WHERE user_id IN ?`)
-	return strings.Join(parts, " UNION ALL ") + ` ORDER BY 1, 2, 3`, len(parts)
-}()
+	parts = append(parts, `SELECT user_id::text AS "user", 'points' AS topic, 'balance' AS part, balance::text AS version FROM director_point_accounts WHERE user_id IN ?`)
+	return strings.Join(parts, " UNION ALL ") + ` ORDER BY 1, 2, 3`, len(parts), missing
+}
 
 // UserEventRepository tells what changed for the users who have a page open.
-type UserEventRepository struct{ db *gorm.DB }
+type UserEventRepository struct {
+	db    *gorm.DB
+	mu    sync.Mutex
+	query string
+	args  int
+}
 
-func NewUserEventRepository(db *gorm.DB) *UserEventRepository { return &UserEventRepository{db} }
+func NewUserEventRepository(db *gorm.DB) *UserEventRepository { return &UserEventRepository{db: db} }
+
+// prepare reads once which tables this database has. One that a migration has not made yet must
+// not stop the events of all the others.
+func (r *UserEventRepository) prepare(ctx context.Context) (string, int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.query != "" {
+		return r.query, r.args, nil
+	}
+	var names []string
+	e := r.db.WithContext(ctx).Raw(`SELECT c.relname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND NOT a.attisdropped
+WHERE c.relkind IN ('r', 'p') AND pg_table_is_visible(c.oid) AND a.attname IN ('user_id', 'updated_at')
+GROUP BY c.oid, c.relname HAVING count(*) = 2`).Scan(&names).Error
+	if e != nil {
+		return "", 0, wrapErr("user event tables", e)
+	}
+	has := make(map[string]bool, len(names))
+	for _, name := range names {
+		has[name] = true
+	}
+	query, args, missing := userEventQuery(has)
+	if len(missing) > 0 {
+		log.Printf("[events] not followed, missing in this database (run the migrations, then restart): %s", strings.Join(missing, ", "))
+	}
+	r.query, r.args = query, args
+	return query, args, nil
+}
 
 // Versions returns, per user and topic, a text that differs once something in the topic changed.
 // It is one query however many users are asked about.
@@ -45,12 +84,16 @@ func (r *UserEventRepository) Versions(ctx context.Context, users []uuid.UUID) (
 	if len(users) == 0 {
 		return out, nil
 	}
-	args := make([]any, userEventArgs)
+	query, n, e := r.prepare(ctx)
+	if e != nil {
+		return nil, e
+	}
+	args := make([]any, n)
 	for i := range args {
 		args[i] = users
 	}
 	var rows []struct{ User, Topic, Part, Version string }
-	if e := r.db.WithContext(ctx).Raw(userEventQuery, args...).Scan(&rows).Error; e != nil {
+	if e := r.db.WithContext(ctx).Raw(query, args...).Scan(&rows).Error; e != nil {
 		return nil, wrapErr("user event versions", e)
 	}
 	for _, user := range users {
